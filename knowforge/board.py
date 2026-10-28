@@ -1,6 +1,6 @@
 """Board geometry: ArUco markers at known positions -> homography from image pixels to board mm."""
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import numpy as np
 import cv2
 
@@ -18,12 +18,19 @@ class Board:
     marker_size_mm: float
     markers: dict  # marker id -> (center x, center y) in mm
     slots: dict    # slot id -> (x0, y0, x1, y1) in mm
+    # slot id -> small (x0, y0, x1, y1) rect at the insertion point. Optional: when set, a wire occupies
+    # a slot only if one of its ends is inside that slot's zone (see observe.py).
+    zones: dict = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d):
+        zones = {k: tuple(v) for k, v in d.get("zones", {}).items()}
+        unknown = set(zones) - set(d["slots"])
+        if unknown:
+            raise ValueError(f"zones for unknown slots: {sorted(unknown)}")
         return cls(int(d["width_mm"]), int(d["height_mm"]), float(d["marker_size_mm"]),
                    {int(k): tuple(v) for k, v in d["markers"].items()},
-                   {k: tuple(v) for k, v in d["slots"].items()})
+                   {k: tuple(v) for k, v in d["slots"].items()}, zones)
 
     @classmethod
     def load(cls, path):
