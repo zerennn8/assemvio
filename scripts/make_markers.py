@@ -44,7 +44,7 @@ def _text(img, s, x, y, scale=1.2, center=False):
     cv2.putText(img, s, (x, y), FONT, scale, BLACK, thick, cv2.LINE_8)
 
 
-def _ruler(img, x0, y, length_mm=RULER_MM):
+def _ruler(img, x0, y, length_mm=RULER_MM, label_dy_mm=9, caption_dx_mm=0):
     """Baseline at row y, ticks hanging down: 2 mm every mm, 3.5 mm every 5, 5 mm every 10."""
     img[y:y + 2, x0 - 1:x0 + mm(length_mm) + 1] = BLACK
     for i in range(length_mm + 1):
@@ -53,8 +53,8 @@ def _ruler(img, x0, y, length_mm=RULER_MM):
         length = mm(5) if i % 10 == 0 else mm(3.5) if i % 5 == 0 else mm(2)
         img[y:y + length, cx - 1:cx + 1] = BLACK
         if i % 10 == 0:
-            _text(img, str(i), cx, y + mm(9), scale=1.0, center=True)
-    _text(img, f"{length_mm} mm: check this against a real ruler", x0, y + mm(15), scale=1.0)
+            _text(img, str(i), cx, y + mm(label_dy_mm), scale=1.0, center=True)
+    _text(img, f"{length_mm} mm: check this against a real ruler", x0 + mm(caption_dx_mm), y + mm(15), scale=1.0)
 
 
 def _dashed_rect(img, x0, y0, x1, y1, dash=20):
