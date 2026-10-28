@@ -95,6 +95,28 @@ tests/         unittest, synthetic scenes (no camera, no API)
 - SAM 3.1 segmenter client (`Detection(label, mask, score)`) and Muse Spark judge, from the official docs.
 - TTS choice; Voice Transcribe language support; team eligibility for Indie.
 
-## 8. Status
+## 8. Status (updated Oct 27, 2026)
 
-See the end of the session log; updated after each working session.
+### Done (no paid API calls made)
+- Core transcribed from the handoff brief: board, observe, plan, verifier, gate. The original tests weren't in the brief, so they were re-created from the behaviors it lists.
+- **Gate/verifier deadlock fixed** (`loop.py`): forced rechecks every 1.0 s while VERIFYING/INCOMPLETE, max 5 per step.
+- **Second witness interface** (`judge.py` + `StepVerifier(judge=...)`): tested with a FakeJudge only.
+- **Wire-safe observation:** insertion zones, wire ends along the principal axis, median-HSV color overriding the label.
+- **Plan from geometry** (`compile.py`): $O_k \setminus O_{k-1}$; no-change steps become `human`.
+- **53 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
+
+### Faked or untested
+- No SAM 3.1 segmenter client and no Muse Spark judge in this repo yet; the loop has only run against fakes.
+- `config/board.json` slots, zones, and markers are placeholders. Color thresholds are guesses, not tuned on real frames.
+- No camera loop, voice, TTS, or UI. `scripts/make_markers.py` and `live_overlay.py` from the brief were not carried over (no source).
+
+### Known edge cases (your call)
+- The recheck cap is per step. A worker who makes several mistakes in one step can exhaust it, and the step then waits for the next gated change.
+- UNKNOWN is not rechecked. After a judge "unsure" on a still scene, the loop waits for movement or a worker confirm.
+- Judge "match" drops the flag (odds unchanged). The alternative is to count it as clean evidence.
+
+### Next
+1. SAM 3.1 segmenter returning `Detection(label, mask, score)`, built from the docs. Replay cached responses in tests.
+2. Measure the real board; set zones; tune color thresholds on 5 to 10 real frames.
+3. Muse Spark judge behind the `Judge` protocol.
+4. Day 3 vertical slice: narration → compile → validate → verify → spoken response.
