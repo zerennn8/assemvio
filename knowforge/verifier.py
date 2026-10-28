@@ -7,9 +7,9 @@ Evidence per slot each check:
 P(error) = odds / (1 + odds). The floor keeps a long clean streak from hiding a new mistake.
 
 Second witness (optional judge): the first flag on a slot comes from the segmenter; every later
-consecutive flag counts only if the judge also says "mismatch". "match" counts as a clean check at the
-judge's rates, odds *= (1-r_judge)/(1-a_judge), floored at the prior; "unsure" makes the slot UNKNOWN
-for this check (see judge.py).
+consecutive flag is the judge's call, weighed at the judge's own rates: "mismatch" -> odds *=
+r_judge/a_judge; "match" -> odds *= (1-r_judge)/(1-a_judge), floored at the prior; "unsure" makes the
+slot UNKNOWN for this check (see judge.py).
 """
 from dataclasses import dataclass, field
 
@@ -38,7 +38,7 @@ class StepVerifier:
         self.expected = plan.expected_after(k)
         self.verification = plan.steps[k].verification
         self.flag, self.clean = r / a, (1 - r) / (1 - a)
-        self.judge_clean = (1 - r_judge) / (1 - a_judge)
+        self.judge_flag, self.judge_clean = r_judge / a_judge, (1 - r_judge) / (1 - a_judge)
         self.prior, self.fail_p, self.settle_p = prior_odds, fail_p, settle_p
         self.pass_frames, self.angle_tol, self.polarity_tol = pass_frames, angle_tol, polarity_tol
         self.odds, self.last_error, self.streak, self.confirmed = {}, {}, 0, False
@@ -67,11 +67,12 @@ class StepVerifier:
         return "clean", None
 
     def _second_witness(self, slot, crop_for):
-        """Ask the judge about a repeat flag. Returns "mismatch", "match", or "unsure"."""
+        """Ask the judge about a repeat flag. Returns (answer, judged): answer is "mismatch", "match",
+        or "unsure"; judged is False when the segmenter's word stands (no judge, or first flag)."""
         if self.judge is None or self.flags.get(slot, 0) == 0:
-            return "mismatch"   # no judge, or this is the first flag: the segmenter's word stands
+            return "mismatch", False
         crop = crop_for(slot) if crop_for else None
-        return self.judge.judge(crop, slot, self.expected.get(slot))
+        return self.judge.judge(crop, slot, self.expected.get(slot)), True
 
     def update(self, obs, crop_for=None):
         """crop_for(slot) -> image of that slot, only needed when a judge is set."""
@@ -86,7 +87,7 @@ class StepVerifier:
                 continue
             odds = self.odds.get(slot, self.prior)
             if kind == "mismatch":
-                answer = self._second_witness(slot, crop_for)
+                answer, judged = self._second_witness(slot, crop_for)
                 if answer == "unsure":
                     unknown.append(slot)
                     continue
@@ -96,7 +97,8 @@ class StepVerifier:
                     # to the judge again instead of restarting as a fresh first flag.
                     self.odds[slot] = max(self.prior, odds * self.judge_clean)
                     continue
-                odds *= self.flag
+                # Whoever raised the flag sets its weight: the judge's mismatch is worth r_J/a_J, not r/a.
+                odds *= self.judge_flag if judged else self.flag
                 self.flags[slot] = self.flags.get(slot, 0) + 1
                 self.last_error[slot] = err
             else:
