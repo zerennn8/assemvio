@@ -90,13 +90,15 @@ knowforge/
   loop.py      CheckLoop: gate + forced rechecks
   compile.py   plan from observations at "next" marks
 scripts/       make_markers.py (printable marker sheet with a mm ruler)
-config/        board.json (placeholder numbers), plan_example.json
+               make_paper_board.py (letter page = whole board: markers, T1-T6, ruler; writes board_paper.json)
+config/        board.json (placeholder numbers), board_paper.json (generated), plan_example.json
 tests/         unittest, synthetic scenes (no camera, no API)
+test_photos/   real photos of the paper board + truth.json (photo -> {zone: part})
 ```
 
 ## 6. Honest scope
 
-- Catches missing, wrong-part, wrong-place, wrong-orientation, and reversed-polarity errors. Orientation is the undirected long axis (mod 180°). Polarity is caught only for parts with a visible mark in `POLARITY_MARKS` (the diode band so far); a polarized part with no listed mark, is **not** checked. If the mark didn't show in the expert's recording, the step falls back to the worker confirming it.
+- Catches missing, wrong-part, wrong-place, wrong-orientation, and reversed-polarity errors. Orientation is the undirected long axis (mod 180°). Polarity is caught only for parts with a visible mark in `POLARITY_MARKS` (the diode band so far); a polarized part with no listed mark is **not** checked. If the mark didn't show in the expert's recording, the step falls back to the worker confirming it.
 - Can't catch seating, crimp, or torque (route to `human`), parts hidden under parts, internal defects. Gloves untested.
 - Tracks steps, never people.
 
@@ -118,12 +120,15 @@ tests/         unittest, synthetic scenes (no camera, no API)
 - **Wire-safe observation:** insertion zones, wire ends along the principal axis, median-HSV color overriding the label.
 - **Plan from geometry** (`compile.py`): $O_k \setminus O_{k-1}$; no-change steps become `human`. Rigid parts now carry the expert's measured orientation into the plan, and the verifier checks it on later builds.
 - **`scripts/make_markers.py`**: DICT_4X4_50 ids 0–3, 300 dpi Letter/A4 PDF, size from `board.json`, 150 mm printed ruler for checking print scale.
-- **79 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
+- **Paper board** (`scripts/make_paper_board.py`): one letter page (215.9 × 279.4 mm) is the whole board, with 30 mm ArUco ids 0–3 at the corners, six labeled slots T1–T6 with dashed 8 × 8 mm insertion zones, and a 150 mm ruler. It writes `config/board_paper.json` from the same constants. Tests find all four markers in the rendered page, map zone centres back within 0.5 mm through the homography, find the slot outlines at the config's mm, observe a wire drawn into T4 as T4 only, and count 151 ruler ticks over 150 mm.
+- **`test_photos/truth.json`** template: photo name → `{zone: part}`, unlisted zones empty. A test keeps it to zones T1–T6.
+- **88 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
 
 ### Faked or untested
 - No SAM 3.1 segmenter client and no Muse Spark judge in this repo yet; the loop has only run against fakes.
 - `r_judge = 0.9`, `a_judge = 0.1` are made-up placeholders, not measured, and both judge answers now depend on them. One "match" clears `settle_p` only if $\frac{1-r_J}{1-a_J} < 0.53$. FAIL takes 3 judge mismatches at $r_J/a_J = 9$ (P = 0.889 after two, just under `fail_p` = 0.9); two would do at $r_J/a_J \ge 9.54$, and below about 2.5 FAIL can't fire within the 5-recheck budget on a still scene.
 - `config/board.json` slots, zones, and markers are placeholders. Color thresholds are guesses, not tuned on real frames.
+- The paper board has only been checked as a rendered image, never printed or photographed. On paper, wires lie flat on boxes instead of going into terminals, so insertion is only simulated.
 - The marker PDF is hand-written. Tests decode it back pixel for pixel and check the xref, but it hasn't been opened in a real PDF viewer or printed yet. Print it and measure the ruler before trusting it.
 - Orientation of rigid parts is only tested on hand-made `Seen` angles, not on real masks of a real part. Polarity is tested on synthetic rectangles only: whether SAM 3.1 returns a usable mask for the prompt "diode band" is untested.
 - No camera loop, voice, TTS, or UI. `live_overlay.py` from the brief was not carried over (no source).
@@ -136,8 +141,16 @@ tests/         unittest, synthetic scenes (no camera, no API)
 - A band hidden during the live build (finger, glare, band face-down) makes the slot UNKNOWN, and UNKNOWN isn't rechecked, so the step waits for movement.
 - `polarity_tol = 90°` and the 2 mm reach for matching a band to its body are guesses.
 
-### Next
-1. SAM 3.1 segmenter returning `Detection(label, mask, score)`, built from the docs. Replay cached responses in tests.
-2. Measure the real board; set zones; tune color thresholds on 5 to 10 real frames.
+### Tomorrow (Oct 29)
+**You (no code):**
+1. `python scripts/make_paper_board.py`, print `markers/paper_board.pdf` at 100% / Actual size. Check that the ruler reads 150 mm and a marker edge reads 30 mm on a real ruler. If either is off, fix the print settings before going on.
+2. Tape the page flat under the overhead camera, with the lamp diffused.
+3. Take 5 to 10 photos: empty board; wires in a few zones; a wire crossing one zone on its way to another; the diode both ways round; a hand over a slot. Put them in `test_photos/` and replace the `example_*` entries in `truth.json` with what is really in each zone.
+4. Set a budget for SAM 3.1 calls on those photos (Rules: no budget means no calls).
+5. Decide whether the generated `markers/` folder should be gitignored.
+
+**Then the agent:**
+1. SAM 3.1 segmenter returning `Detection(label, mask, score)`, built from the official docs, run on `test_photos/` within the budget. Cache every response and replay it in tests.
+2. Score `observe()` against `truth.json` on the paper board; tune zones and color thresholds from the real frames.
 3. Muse Spark judge behind the `Judge` protocol.
 4. Day 3 vertical slice: narration → compile → validate → verify → spoken response.
