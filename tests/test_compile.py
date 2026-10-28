@@ -2,10 +2,10 @@
 import unittest
 
 from knowforge.compile import compile_plan
-from knowforge.observe import Observation, Seen
+from knowforge.observe import Observation, Seen, observe
 from knowforge.plan import Plan, PlanError
 from knowforge.verifier import StepVerifier
-from tests.synth import board
+from tests.synth import IDENTITY, board, det
 
 
 def O(**slots):
@@ -68,14 +68,25 @@ class CompileTest(unittest.TestCase):
         same = Observation({"T2": Seen("diode", 176.0)}, set())
         self.assertEqual([v.update(same).state for _ in range(3)], ["VERIFYING", "VERIFYING", "PASS"])
 
-    def test_known_gap_reversed_polarity_is_not_caught(self):
-        # Orientation is the mask's undirected long axis (mod 180), so a diode put in backwards
-        # looks identical to one put in right. This test pins the gap so it can't be claimed away;
-        # catching polarity needs a directed cue (e.g. the band), which nothing measures yet.
-        plan = Plan.from_dict(compile_plan([Observation({"T2": Seen("diode", 0.0)}, set())]), board())
+    def test_backwards_diode_fails(self):
+        # Replaces the old known-gap test. The body mask is the same either way round, so the
+        # undirected axis (mod 180) can't tell; the band's side of the body centroid can.
+        body = det("diode", 40, 26, 60, 34)
+        expert = observe([body, det("diode band", 54, 26, 57, 34)], IDENTITY, board())
+        step = compile_plan([expert])["steps"][0]
+        self.assertEqual(step["place"], [{"slot": "T2", "part": "diode", "orientation_deg": 0, "polarity_deg": 0}])
+
+        plan = Plan.from_dict({"steps": [step]}, board())
+        backwards = observe([body, det("diode band", 43, 26, 46, 34)], IDENTITY, board())
+        self.assertEqual(backwards.occupied["T2"].theta_deg, expert.occupied["T2"].theta_deg)
         v = StepVerifier(plan, 0)
-        backwards = Observation({"T2": Seen("diode", 0.0)}, set())   # same mask, so the same theta
-        self.assertEqual([v.update(backwards).state for _ in range(3)][-1], "PASS")
+        v.update(backwards)
+        verdict = v.update(backwards)
+        self.assertEqual(verdict.state, "FAIL")
+        self.assertEqual(verdict.errors[0]["kind"], "polarity")
+
+        v = StepVerifier(plan, 0)   # and the right way round still passes
+        self.assertEqual([v.update(expert).state for _ in range(3)][-1], "PASS")
 
     def test_swapped_part_is_caught_by_validation(self):
         # The expert pulled red out of T1 and put green in: the compiler reports it, the validator refuses it.

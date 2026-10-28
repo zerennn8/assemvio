@@ -11,10 +11,16 @@ class Detection:          # one mask from the segmenter (SAM 3.1)
     score: float
 
 
+# Parts whose polarity shows as a visible mark: part -> the segmenter prompt for that mark.
+# The mark is never a part itself; it only gives its body a direction.
+POLARITY_MARKS = {"diode": "diode band"}
+
+
 @dataclass
 class Seen:
     part: str
     theta_deg: float      # principal-axis angle in board coordinates, [0, 180)
+    direction_deg: float | None = None   # body centroid -> polarity mark, [0, 360); None = no mark seen
 
 
 @dataclass
@@ -29,6 +35,30 @@ def orientation_deg(mask):
     if m["m00"] == 0:
         return 0.0
     return float(0.5 * np.degrees(np.arctan2(2 * m["mu11"], m["mu20"] - m["mu02"])) % 180)
+
+
+def _centroid(mask):
+    ys, xs = np.nonzero(mask)
+    return np.array([xs.mean(), ys.mean()])
+
+
+def direction_deg(body, marks, reach_mm=2):
+    """atan2(mark centroid - body centroid), mod 360, in board mm (y grows downward).
+    The mark is the one overlapping the body most, after growing the body by reach_mm, since SAM may
+    cut a differently colored band out of the body mask. None if no mark touches the body, or if the
+    mark sits on the body centroid (a mask of the whole part, not of the band)."""
+    if not body.any():
+        return None
+    k = 2 * reach_mm + 1
+    near = cv2.dilate(body.astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    overlap = [(int((m & near).sum()), m) for m in marks]
+    best = max(overlap, key=lambda o: o[0], default=(0, None))
+    if best[0] == 0:
+        return None
+    dx, dy = _centroid(best[1]) - _centroid(body)
+    if np.hypot(dx, dy) < 1.0:
+        return None
+    return float(np.degrees(np.arctan2(dy, dx)) % 360)
 
 
 def classify_color(hsv, black_v=60, min_s=60):
@@ -92,11 +122,26 @@ def observe(detections, H, board, occupy_frac=0.3, occlude_frac=0.05, min_score=
     Board without zones: the original rule, overlap with the slot rect >= occupy_frac.
     Occlusion (hand or low-confidence mask over a slot rect) works the same either way.
     frame (BGR, optional): read wire color from the median HSV inside each mask.
+    Parts in POLARITY_MARKS also get direction_deg from their mark's mask (a diode's band).
     """
     size = (board.width_mm, board.height_mm)
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV) if frame is not None else None
     warped = [(d, cv2.warpPerspective(d.mask.astype(np.uint8), H, size, flags=cv2.INTER_NEAREST) > 0)
               for d in detections]
+    # Polarity marks are pulled out first: they only orient their body, never occupy or occlude a slot.
+    # A low-confidence mark is dropped, so its part has no direction (the verifier then says UNKNOWN).
+    mark_labels = set(POLARITY_MARKS.values())
+    marks = {}
+    for d, wm in warped:
+        if d.label in mark_labels and d.score >= min_score:
+            marks.setdefault(d.label, []).append(wm)
+    warped = [(d, wm) for d, wm in warped if d.label not in mark_labels]
+
+    def seen(d, wm):
+        part = _part(d, hsv)
+        mark = POLARITY_MARKS.get(part)
+        return Seen(part, orientation_deg(wm), direction_deg(wm, marks.get(mark, [])) if mark else None)
+
     blocker = lambda d: d.label == hand_label or d.score < min_score
     occupied, occluded = {}, set()
     for slot, (x0, y0, x1, y1) in board.slots.items():
@@ -109,7 +154,7 @@ def observe(detections, H, board, occupy_frac=0.3, occlude_frac=0.05, min_score=
             elif frac >= best_frac:
                 best, best_frac = (d, wm), frac
         if best and slot not in occluded and not board.zones:
-            occupied[slot] = Seen(_part(best[0], hsv), orientation_deg(best[1]))
+            occupied[slot] = seen(*best)
 
     if board.zones:
         claims = {}   # slot -> (score, detection, warped mask); highest score wins a contested zone
@@ -122,5 +167,5 @@ def observe(detections, H, board, occupy_frac=0.3, occlude_frac=0.05, min_score=
                         claims[slot] = (d.score, d, wm)
         for slot, (_, d, wm) in claims.items():
             if slot not in occluded:
-                occupied[slot] = Seen(_part(d, hsv), orientation_deg(wm))
+                occupied[slot] = seen(d, wm)
     return Observation(occupied, occluded)
