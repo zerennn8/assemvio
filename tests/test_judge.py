@@ -48,12 +48,42 @@ class JudgeTest(unittest.TestCase):
         _, slot, expected = j.calls[0]
         self.assertEqual((slot, expected.part), ("T1", "red wire"))
 
-    def test_judge_match_vetoes_the_second_flag(self):
-        v = StepVerifier(plan(), 0, judge=FakeJudge("match"))
-        p_after_first = v.update(WRONG).p_error["T1"]
+    def test_judge_match_is_clean_evidence_at_the_judges_rates(self):
+        v = StepVerifier(plan(), 0, judge=FakeJudge("match"), r_judge=0.8, a_judge=0.2)
+        v.update(WRONG)
+        odds_after_first = v.odds["T1"]
         verdict = v.update(WRONG)
         self.assertNotEqual(verdict.state, "FAIL")
-        self.assertAlmostEqual(verdict.p_error["T1"], p_after_first)   # flag dropped: odds unchanged
+        self.assertAlmostEqual(v.odds["T1"], odds_after_first * (1 - 0.8) / (1 - 0.2))
+
+    def test_judge_match_is_floored_at_the_prior(self):
+        # A near-perfect judge would push odds far below the prior; the floor stops that.
+        v = StepVerifier(plan(), 0, judge=FakeJudge("match"), r_judge=0.999, a_judge=0.001)
+        v.update(WRONG)
+        v.update(WRONG)
+        self.assertAlmostEqual(v.odds["T1"], v.prior)
+
+    def test_one_flag_then_judge_match_on_a_still_scene_reaches_pass(self):
+        # The segmenter keeps misreading the same still frame; the judge keeps saying match.
+        # Before: each match left the odds at P ~ 9%, so the step sat in VERIFYING until the
+        # recheck budget ran out. Default judge rates, real loop, frame never changes.
+        class Seg:
+            def segment(self, frame):
+                return [vertical_in("T1", "blue wire")]
+
+        clock = [0.0]
+        frame = np.zeros((H_MM, W, 3), np.uint8)
+        loop = CheckLoop(ChangeGate(), Seg(), StepVerifier(plan(), 0, judge=FakeJudge("match")), board(),
+                         IDENTITY, clock=lambda: clock[0])
+        states = []
+        for t in range(10):
+            clock[0] = float(t)
+            verdict = loop.tick(frame)
+            if verdict:
+                states.append(verdict.state)
+        self.assertEqual(states[0], "VERIFYING")   # the one segmenter flag
+        self.assertEqual(states[-1], "PASS")
+        self.assertLessEqual(loop.rechecks, loop.max_rechecks)
 
     def test_judge_unsure_makes_slot_unknown(self):
         v = StepVerifier(plan(), 0, judge=FakeJudge("unsure"))

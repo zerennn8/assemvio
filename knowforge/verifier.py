@@ -7,8 +7,9 @@ Evidence per slot each check:
 P(error) = odds / (1 + odds). The floor keeps a long clean streak from hiding a new mistake.
 
 Second witness (optional judge): the first flag on a slot comes from the segmenter; every later
-consecutive flag counts only if the judge also says "mismatch". "match" drops the flag, "unsure"
-makes the slot UNKNOWN for this check (see judge.py).
+consecutive flag counts only if the judge also says "mismatch". "match" counts as a clean check at the
+judge's rates, odds *= (1-r_judge)/(1-a_judge), floored at the prior; "unsure" makes the slot UNKNOWN
+for this check (see judge.py).
 """
 from dataclasses import dataclass, field
 
@@ -28,11 +29,14 @@ def angle_diff(a, b):
 
 
 class StepVerifier:
+    # r_judge, a_judge: the judge's own catch and false-alarm rates (placeholders until eval measures
+    # them). A vision model reading one crop is assumed weaker than the segmenter's r, a.
     def __init__(self, plan, k, r=0.99, a=0.01, prior_odds=0.001, fail_p=0.9, settle_p=0.05,
-                 pass_frames=3, angle_tol=20, judge=None):
+                 pass_frames=3, angle_tol=20, judge=None, r_judge=0.9, a_judge=0.1):
         self.expected = plan.expected_after(k)
         self.verification = plan.steps[k].verification
         self.flag, self.clean = r / a, (1 - r) / (1 - a)
+        self.judge_clean = (1 - r_judge) / (1 - a_judge)
         self.prior, self.fail_p, self.settle_p = prior_odds, fail_p, settle_p
         self.pass_frames, self.angle_tol = pass_frames, angle_tol
         self.odds, self.last_error, self.streak, self.confirmed = {}, {}, 0, False
@@ -75,8 +79,12 @@ class StepVerifier:
                 if answer == "unsure":
                     unknown.append(slot)
                     continue
-                if answer != "mismatch":
-                    continue   # judge vetoed: the flag doesn't count, odds stay where they were
+                if answer == "match":
+                    # The judge's "match" is a clean check by a second witness, weighed at its own rates.
+                    # flags[slot] is left as is, so the segmenter's next flag on this still frame goes
+                    # to the judge again instead of restarting as a fresh first flag.
+                    self.odds[slot] = max(self.prior, odds * self.judge_clean)
+                    continue
                 odds *= self.flag
                 self.flags[slot] = self.flags.get(slot, 0) + 1
                 self.last_error[slot] = err
