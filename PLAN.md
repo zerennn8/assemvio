@@ -42,26 +42,28 @@ Read this whole file before doing anything. Everything here is decided unless it
 
 **Loop:** camera → change gate → SAM 3.1 masks → homography to board mm → observed set $O$ → per-slot belief (+ judge) → verdict → chime, then spoken words.
 
-**Step check.** $E_k$ = everything that should be on the board after step $k$ (cumulative). Missing $= E_k \setminus O$; wrong or extra $= O \setminus E_k$. Parts are compared with slot and, when the plan gives one, orientation (mod 180°).
+**Step check.** $E_k$ = everything that should be on the board after step $k$ (cumulative). Missing $= E_k \setminus O$; wrong or extra $= O \setminus E_k$. Parts are compared with slot and, when the plan gives them, orientation (mod 180°) and polarity (mod 360°).
 
-**Observation** (`observe.py`). Each slot has a rect (for occlusion) and a small **insertion zone**. A wire occupies a slot only when one of its **ends** (extremes of the mask's principal axis) is inside that zone, so a wire routed across T2 to T1 counts only for T1. Wire color is the median HSV inside the mask and overrides SAM's text label.
+**Observation** (`observe.py`). Each slot has a rect (for occlusion) and a small **insertion zone**. A wire occupies a slot only when one of its **ends** (extremes of the mask's principal axis) is inside that zone, so a wire routed across T2 to T1 counts only for T1. Wire color is the median HSV inside the mask and overrides SAM's text label. A part with a polarity mark (`POLARITY_MARKS`: diode → "diode band") also gets a directed angle $\operatorname{atan2}(\bar{m} - \bar{b}) \bmod 360°$, mark centroid minus body centroid. The mark mask never occupies or occludes a slot.
 
 **Belief tracker** (`verifier.py`). Per slot: on a flag, $\text{odds} \mathrel{*}= r/a$; on a clean check, $\text{odds} = \max(\text{prior}, \text{odds}\cdot\frac{1-r}{1-a})$. $P = \frac{\text{odds}}{1+\text{odds}}$. Occluded slots get no update.
 
-**Second witness** (`judge.py`). The first flag on a slot comes from the segmenter. A later flag counts only if the Judge looks at the slot's board crop and says `mismatch`; `match` is a clean check at the Judge's own rates, $\text{odds} = \max(\text{prior}, \text{odds}\cdot\frac{1-r_J}{1-a_J})$ (`r_judge`, `a_judge`); `unsure` makes the slot UNKNOWN. Two looks at one still frame by the same model are not independent; a different witness is.
+**Second witness** (`judge.py`). The first flag on a slot comes from the segmenter. A later flag counts only if the Judge looks at the slot's board crop and says `mismatch`, and then it counts at the Judge's own rates, $\text{odds} \mathrel{*}= r_J/a_J$; `match` is a clean check at the same rates, $\text{odds} = \max(\text{prior}, \text{odds}\cdot\frac{1-r_J}{1-a_J})$ (`r_judge`, `a_judge`); `unsure` makes the slot UNKNOWN. Two looks at one still frame by the same model are not independent; a different witness is.
 
 **States:** FAIL > UNKNOWN > VERIFYING > INCOMPLETE > PASS. An empty expected slot is INCOMPLETE, not an error. Voice "next" can't advance a FAIL or UNKNOWN step.
 
 **Recheck loop** (`loop.py`). The gate only fires on change, but the verifier needs several looks. While VERIFYING or INCOMPLETE, the loop forces a recheck every `recheck_s` (1.0 s), at most `max_rechecks` (5) per step.
 
-**Plan from geometry** (`compile.py`). At each "next" mark, $\text{place}_k = O_k \setminus O_{k-1}$. No visible change → `verification: "human"`. Rigid (non-wire) parts keep the expert's measured `orientation_deg`; wires get none, since routing bends them. Instructions are left empty for Spark. Output must pass `Plan.from_dict`.
+**Plan from geometry** (`compile.py`). At each "next" mark, $\text{place}_k = O_k \setminus O_{k-1}$. No visible change → `verification: "human"`. Rigid (non-wire) parts keep the expert's measured `orientation_deg`, plus `polarity_deg` when their mark was seen; wires get none, since routing bends them. Instructions are left empty for Spark. Output must pass `Plan.from_dict`.
 
 **Plan JSON:**
 ```json
 {"steps": [
   {"id": 1, "instruction": "Red wire into terminal 1.",
    "place": [{"slot": "T1", "part": "red wire", "orientation_deg": 90}], "verification": "visual"},
-  {"id": 2, "instruction": "Tighten both screws.", "place": [], "verification": "human"}
+  {"id": 2, "instruction": "Diode into terminal 2, band to the right.",
+   "place": [{"slot": "T2", "part": "diode", "orientation_deg": 0, "polarity_deg": 0}], "verification": "visual"},
+  {"id": 3, "instruction": "Tighten both screws.", "place": [], "verification": "human"}
 ]}
 ```
 
@@ -86,7 +88,7 @@ tests/         unittest, synthetic scenes (no camera, no API)
 
 ## 6. Honest scope
 
-- Catches missing, wrong-part, wrong-place, and wrong-orientation errors. Orientation is the undirected long axis (mod 180°): a polarized part inserted backwards is **not** caught.
+- Catches missing, wrong-part, wrong-place, wrong-orientation, and reversed-polarity errors. Orientation is the undirected long axis (mod 180°). Polarity is caught only for parts with a visible mark in `POLARITY_MARKS` (the diode band so far); a polarized part with no listed mark, or whose mark didn't show in the expert's recording, is **not** checked.
 - Can't catch seating, crimp, or torque (route to `human`), parts hidden under parts, internal defects. Gloves untested.
 - Tracks steps, never people.
 
@@ -103,25 +105,28 @@ tests/         unittest, synthetic scenes (no camera, no API)
 - **Gate/verifier deadlock fixed** (`loop.py`): forced rechecks every 1.0 s while VERIFYING/INCOMPLETE, max 5 per step.
 - **Second witness interface** (`judge.py` + `StepVerifier(judge=...)`): tested with a FakeJudge only.
 - **Judge "match" is clean evidence** at the Judge's own rates, floored at the prior. A still scene the segmenter misreads used to sit in VERIFYING at P ≈ 9% until the recheck budget ran out; now one flag + three "match" answers reach PASS (3 judge calls, 3 of 5 rechecks).
+- **Reversed polarity is caught:** parts with a mark get a directed angle (mark centroid − body centroid, mod 360°); the plan stores `polarity_deg`; a direction more than `polarity_tol` (90°) off is a `polarity` mismatch, and a mark that is expected but not seen makes the slot UNKNOWN. `test_backwards_diode_fails` replaces the old known-gap test.
+- **Judge "mismatch" uses the Judge's own ratio** $r_J/a_J$ (9× at the placeholders), not the segmenter's 99×. Still-scene trace with a judge that always says mismatch: P = 0.090 (segmenter) → 0.471 → 0.889 → **0.986 FAIL**, so 3 judge calls and 3 of 5 rechecks (pinned by `test_judge_mismatch_trace_to_fail_on_a_still_scene`).
 - **Wire-safe observation:** insertion zones, wire ends along the principal axis, median-HSV color overriding the label.
 - **Plan from geometry** (`compile.py`): $O_k \setminus O_{k-1}$; no-change steps become `human`. Rigid parts now carry the expert's measured orientation into the plan, and the verifier checks it on later builds.
 - **`scripts/make_markers.py`**: DICT_4X4_50 ids 0–3, 300 dpi Letter/A4 PDF, size from `board.json`, 150 mm printed ruler for checking print scale.
-- **64 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
+- **77 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
 
 ### Faked or untested
 - No SAM 3.1 segmenter client and no Muse Spark judge in this repo yet; the loop has only run against fakes.
-- `r_judge = 0.9`, `a_judge = 0.1` are made-up placeholders, not measured. They only need $\frac{1-r_J}{1-a_J} < 0.53$ for one "match" to clear `settle_p`, so the still-scene PASS depends on that guess.
+- `r_judge = 0.9`, `a_judge = 0.1` are made-up placeholders, not measured, and both judge answers now depend on them. One "match" clears `settle_p` only if $\frac{1-r_J}{1-a_J} < 0.53$. FAIL takes 3 judge mismatches at $r_J/a_J = 9$ (P = 0.889 after two, just under `fail_p` = 0.9); two would do at $r_J/a_J \ge 9.54$, and below about 2.5 FAIL can't fire within the 5-recheck budget on a still scene.
 - `config/board.json` slots, zones, and markers are placeholders. Color thresholds are guesses, not tuned on real frames.
 - The marker PDF is hand-written. Tests decode it back pixel for pixel and check the xref, but it hasn't been opened in a real PDF viewer or printed yet. Print it and measure the ruler before trusting it.
-- Orientation of rigid parts is only tested on hand-made `Seen` angles, not on real masks of a real part.
+- Orientation of rigid parts is only tested on hand-made `Seen` angles, not on real masks of a real part. Polarity is tested on synthetic rectangles only: whether SAM 3.1 returns a usable mask for the prompt "diode band" is untested.
 - No camera loop, voice, TTS, or UI. `live_overlay.py` from the brief was not carried over (no source).
 
 ### Known edge cases (your call)
 - The recheck cap is per step. A worker who makes several mistakes in one step can exhaust it, and the step then waits for the next gated change.
 - UNKNOWN is not rechecked. After a judge "unsure" on a still scene, the loop waits for movement or a worker confirm.
-- Judge "mismatch" still multiplies odds by the segmenter's $r/a$ (99×), not the Judge's $r_J/a_J$ (9× at the placeholders). Using the Judge's own rates for both answers would be consistent, but it changes how fast FAIL fires.
 - After a "match", the slot's flag count is kept, so every recheck on a still misread scene is another (paid) judge call, bounded by `max_rechecks`.
-- Reversed polarity passes (pinned by `test_known_gap_reversed_polarity_is_not_caught`). Catching it needs a directed cue, such as a diode's band.
+- If the band doesn't show in the expert's recording, the compiled step has no `polarity_deg` and a backwards diode passes silently. The compiler could refuse or warn instead.
+- A band hidden during the live build (finger, glare, band face-down) makes the slot UNKNOWN, and UNKNOWN isn't rechecked, so the step waits for movement.
+- `polarity_tol = 90°` and the 2 mm reach for matching a band to its body are guesses.
 
 ### Next
 1. SAM 3.1 segmenter returning `Detection(label, mask, score)`, built from the docs. Replay cached responses in tests.
