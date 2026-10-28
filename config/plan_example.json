@@ -1,0 +1,7 @@
+{"steps": [
+  {"id": 1, "instruction": "Red wire into terminal 1.",
+   "place": [{"slot": "T1", "part": "red wire", "orientation_deg": 90}], "verification": "visual"},
+  {"id": 2, "instruction": "Blue wire into terminal 3.",
+   "place": [{"slot": "T3", "part": "blue wire", "orientation_deg": 90}], "verification": "visual"},
+  {"id": 3, "instruction": "Tighten both screws.", "place": [], "verification": "human"}
+]}

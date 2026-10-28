@@ -1,0 +1,14 @@
+{
+  "_note": "PLACEHOLDER numbers. Measure the real board after printing markers and replace.",
+  "width_mm": 300,
+  "height_mm": 200,
+  "marker_size_mm": 30,
+  "markers": {"0": [25, 25], "1": [275, 25], "2": [275, 175], "3": [25, 175]},
+  "slots": {
+    "T1": [70, 80, 90, 120],
+    "T2": [110, 80, 130, 120],
+    "T3": [150, 80, 170, 120],
+    "T4": [190, 80, 210, 120],
+    "T5": [230, 80, 250, 120]
+  }
+}

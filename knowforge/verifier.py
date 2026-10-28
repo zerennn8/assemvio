@@ -1,0 +1,91 @@
+"""Step verifier: set comparison + per-slot belief tracker -> PASS / FAIL / UNKNOWN / INCOMPLETE / VERIFYING.
+
+Evidence per slot each check:
+  mismatch (wrong part, wrong orientation, or part where none belongs) -> odds *= r/a
+  clean or empty-but-expected                                          -> odds *= (1-r)/(1-a), floored at the prior
+  occluded                                                             -> no update (we can't see, so we don't guess)
+P(error) = odds / (1 + odds). The floor keeps a long clean streak from hiding a new mistake.
+"""
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Verdict:
+    state: str
+    errors: list = field(default_factory=list)   # structured, for Muse Spark to put into words
+    missing: list = field(default_factory=list)
+    p_error: dict = field(default_factory=dict)
+    reason: str = ""
+
+
+def angle_diff(a, b):
+    d = abs(a - b) % 180
+    return min(d, 180 - d)
+
+
+class StepVerifier:
+    def __init__(self, plan, k, r=0.99, a=0.01, prior_odds=0.001, fail_p=0.9, settle_p=0.05,
+                 pass_frames=3, angle_tol=20):
+        self.expected = plan.expected_after(k)
+        self.verification = plan.steps[k].verification
+        self.flag, self.clean = r / a, (1 - r) / (1 - a)
+        self.prior, self.fail_p, self.settle_p = prior_odds, fail_p, settle_p
+        self.pass_frames, self.angle_tol = pass_frames, angle_tol
+        self.odds, self.last_error, self.streak, self.confirmed = {}, {}, 0, False
+
+    def confirm(self):
+        self.confirmed = True
+
+    def _evidence(self, slot, obs):
+        exp, seen = self.expected.get(slot), obs.occupied.get(slot)
+        if seen is None:
+            return ("missing", None) if exp else ("clean", None)
+        if exp is None:
+            return "mismatch", {"slot": slot, "kind": "unexpected", "expected": None, "observed": seen.part}
+        if seen.part != exp.part:
+            return "mismatch", {"slot": slot, "kind": "wrong_part", "expected": exp.part, "observed": seen.part}
+        if exp.orientation_deg is not None and angle_diff(seen.theta_deg, exp.orientation_deg) > self.angle_tol:
+            return "mismatch", {"slot": slot, "kind": "orientation",
+                                "expected": exp.orientation_deg, "observed": round(seen.theta_deg)}
+        return "clean", None
+
+    def update(self, obs):
+        unknown, missing = [], []
+        for slot in sorted(set(self.expected) | set(obs.occupied) | set(self.odds) | obs.occluded):
+            if slot in obs.occluded:
+                unknown.append(slot)
+                continue
+            kind, err = self._evidence(slot, obs)
+            odds = self.odds.get(slot, self.prior)
+            if kind == "mismatch":
+                odds *= self.flag
+                self.last_error[slot] = err
+            else:
+                odds = max(self.prior, odds * self.clean)
+                if kind == "missing":
+                    missing.append(slot)
+            self.odds[slot] = odds
+
+        p = {s: o / (1 + o) for s, o in self.odds.items()}
+        failing = [s for s in sorted(p) if p[s] >= self.fail_p]
+        suspect = any(v > self.settle_p for v in p.values())
+
+        state, reason = None, ""
+        if failing:
+            state, reason = "FAIL", "mistake confirmed"
+        elif unknown:
+            state, reason = "UNKNOWN", f"can't see: {', '.join(unknown)}"
+        elif suspect:
+            state, reason = "VERIFYING", "possible mistake, looking again"
+        elif missing:
+            state, reason = "INCOMPLETE", f"waiting for: {', '.join(missing)}"
+
+        self.streak = self.streak + 1 if state is None else 0
+        if state is None:
+            if self.streak < self.pass_frames:
+                state, reason = "VERIFYING", "looks right, confirming"
+            elif self.verification == "human" and not self.confirmed:
+                state, reason = "UNKNOWN", "camera can't verify this step, worker must confirm"
+            else:
+                state, reason = "PASS", "step verified"
+        return Verdict(state, [self.last_error[s] for s in failing], missing, p, reason)
