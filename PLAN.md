@@ -54,7 +54,7 @@ Read this whole file before doing anything. Everything here is decided unless it
 
 **Recheck loop** (`loop.py`). The gate only fires on change, but the verifier needs several looks. While VERIFYING or INCOMPLETE, the loop forces a recheck every `recheck_s` (1.0 s), at most `max_rechecks` (5) per step.
 
-**Plan from geometry** (`compile.py`). At each "next" mark, $\text{place}_k = O_k \setminus O_{k-1}$. No visible change → `verification: "human"`. Rigid (non-wire) parts keep the expert's measured `orientation_deg`, plus `polarity_deg` when their mark was seen; wires get none, since routing bends them. Instructions are left empty for Spark. Output must pass `Plan.from_dict`.
+**Plan from geometry** (`compile.py`). At each "next" mark, $\text{place}_k = O_k \setminus O_{k-1}$. No visible change → `verification: "human"`. Rigid (non-wire) parts keep the expert's measured `orientation_deg`, plus `polarity_deg` when their mark was seen; wires get none, since routing bends them. If a part's polarity mark wasn't seen, the step becomes `human` and the output's `warnings` names the slot. Instructions are left empty for Spark. Output must pass `Plan.from_dict`.
 
 **Plan JSON:**
 ```json
@@ -88,7 +88,7 @@ tests/         unittest, synthetic scenes (no camera, no API)
 
 ## 6. Honest scope
 
-- Catches missing, wrong-part, wrong-place, wrong-orientation, and reversed-polarity errors. Orientation is the undirected long axis (mod 180°). Polarity is caught only for parts with a visible mark in `POLARITY_MARKS` (the diode band so far); a polarized part with no listed mark, or whose mark didn't show in the expert's recording, is **not** checked.
+- Catches missing, wrong-part, wrong-place, wrong-orientation, and reversed-polarity errors. Orientation is the undirected long axis (mod 180°). Polarity is caught only for parts with a visible mark in `POLARITY_MARKS` (the diode band so far); a polarized part with no listed mark, is **not** checked. If the mark didn't show in the expert's recording, the step falls back to the worker confirming it.
 - Can't catch seating, crimp, or torque (route to `human`), parts hidden under parts, internal defects. Gloves untested.
 - Tracks steps, never people.
 
@@ -105,12 +105,12 @@ tests/         unittest, synthetic scenes (no camera, no API)
 - **Gate/verifier deadlock fixed** (`loop.py`): forced rechecks every 1.0 s while VERIFYING/INCOMPLETE, max 5 per step.
 - **Second witness interface** (`judge.py` + `StepVerifier(judge=...)`): tested with a FakeJudge only.
 - **Judge "match" is clean evidence** at the Judge's own rates, floored at the prior. A still scene the segmenter misreads used to sit in VERIFYING at P ≈ 9% until the recheck budget ran out; now one flag + three "match" answers reach PASS (3 judge calls, 3 of 5 rechecks).
-- **Reversed polarity is caught:** parts with a mark get a directed angle (mark centroid − body centroid, mod 360°); the plan stores `polarity_deg`; a direction more than `polarity_tol` (90°) off is a `polarity` mismatch, and a mark that is expected but not seen makes the slot UNKNOWN. `test_backwards_diode_fails` replaces the old known-gap test.
+- **Reversed polarity is caught:** parts with a mark get a directed angle (mark centroid − body centroid, mod 360°); the plan stores `polarity_deg`; a direction more than `polarity_tol` (90°) off is a `polarity` mismatch, and a mark that is expected but not seen makes the slot UNKNOWN. `test_backwards_diode_fails` replaces the old known-gap test. If the expert's recording doesn't show the mark, the compiler makes that step `human` and adds a `polarity_mark_not_seen` warning instead of dropping polarity.
 - **Judge "mismatch" uses the Judge's own ratio** $r_J/a_J$ (9× at the placeholders), not the segmenter's 99×. Still-scene trace with a judge that always says mismatch: P = 0.090 (segmenter) → 0.471 → 0.889 → **0.986 FAIL**, so 3 judge calls and 3 of 5 rechecks (pinned by `test_judge_mismatch_trace_to_fail_on_a_still_scene`).
 - **Wire-safe observation:** insertion zones, wire ends along the principal axis, median-HSV color overriding the label.
 - **Plan from geometry** (`compile.py`): $O_k \setminus O_{k-1}$; no-change steps become `human`. Rigid parts now carry the expert's measured orientation into the plan, and the verifier checks it on later builds.
 - **`scripts/make_markers.py`**: DICT_4X4_50 ids 0–3, 300 dpi Letter/A4 PDF, size from `board.json`, 150 mm printed ruler for checking print scale.
-- **77 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
+- **79 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
 
 ### Faked or untested
 - No SAM 3.1 segmenter client and no Muse Spark judge in this repo yet; the loop has only run against fakes.
@@ -124,7 +124,7 @@ tests/         unittest, synthetic scenes (no camera, no API)
 - The recheck cap is per step. A worker who makes several mistakes in one step can exhaust it, and the step then waits for the next gated change.
 - UNKNOWN is not rechecked. After a judge "unsure" on a still scene, the loop waits for movement or a worker confirm.
 - After a "match", the slot's flag count is kept, so every recheck on a still misread scene is another (paid) judge call, bounded by `max_rechecks`.
-- If the band doesn't show in the expert's recording, the compiled step has no `polarity_deg` and a backwards diode passes silently. The compiler could refuse or warn instead.
+- A band unseen in the expert's recording makes the whole step `human`, including any other parts it places. Nothing yet shows `warnings` to the expert.
 - A band hidden during the live build (finger, glare, band face-down) makes the slot UNKNOWN, and UNKNOWN isn't rechecked, so the step waits for movement.
 - `polarity_tol = 90°` and the 2 mm reach for matching a band to its body are guesses.
 

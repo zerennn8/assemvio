@@ -52,12 +52,12 @@ class CompileTest(unittest.TestCase):
         self.assertEqual(steps[1]["place"], [{"slot": "T2", "part": "diode", "orientation_deg": 4}])
 
     def test_recorded_orientation_is_checked_on_the_next_build(self):
-        expert = [Observation({"T2": Seen("diode", 3.6)}, set())]
+        expert = [Observation({"T2": Seen("diode", 3.6, 3.6)}, set())]
         plan = Plan.from_dict(compile_plan(expert), board())
 
         # New hire puts the diode in turned 90 degrees: two flags, FAIL on orientation.
         v = StepVerifier(plan, 0)
-        turned = Observation({"T2": Seen("diode", 92.0)}, set())
+        turned = Observation({"T2": Seen("diode", 92.0, 92.0)}, set())
         v.update(turned)
         verdict = v.update(turned)
         self.assertEqual(verdict.state, "FAIL")
@@ -65,7 +65,7 @@ class CompileTest(unittest.TestCase):
 
         # Same axis within tolerance, across the 0/180 wrap: passes.
         v = StepVerifier(plan, 0)
-        same = Observation({"T2": Seen("diode", 176.0)}, set())
+        same = Observation({"T2": Seen("diode", 176.0, 356.0)}, set())
         self.assertEqual([v.update(same).state for _ in range(3)], ["VERIFYING", "VERIFYING", "PASS"])
 
     def test_backwards_diode_fails(self):
@@ -87,6 +87,31 @@ class CompileTest(unittest.TestCase):
 
         v = StepVerifier(plan, 0)   # and the right way round still passes
         self.assertEqual([v.update(expert).state for _ in range(3)][-1], "PASS")
+
+    def test_unseen_polarity_mark_makes_the_step_human_with_a_warning(self):
+        # The expert's band was hidden (finger, glare, face-down). Dropping polarity would let a
+        # backwards diode pass on every later build, so the worker confirms it instead, and we say so.
+        expert = observe([det("diode", 40, 26, 60, 34)], IDENTITY, board())   # no band mask
+        out = compile_plan([O(T1="red wire"), expert])
+        self.assertEqual(out["steps"][0]["verification"], "visual")
+        self.assertEqual(out["steps"][1]["verification"], "human")
+        self.assertEqual(out["steps"][1]["place"], [{"slot": "T2", "part": "diode", "orientation_deg": 0}])
+        self.assertEqual(out["warnings"], [{"step": 2, "slot": "T2", "part": "diode",
+                                            "kind": "polarity_mark_not_seen",
+                                            "message": "diode band not seen in T2; worker must confirm polarity"}])
+
+        # On a later build the camera still checks part and axis, but only the worker can PASS it.
+        v = StepVerifier(Plan.from_dict(out, board()), 1)
+        right = Observation({"T1": Seen("red wire", 90), "T2": Seen("diode", 0.0)}, set())
+        self.assertEqual([v.update(right).state for _ in range(3)][-1], "UNKNOWN")
+        v.confirm()
+        self.assertEqual(v.update(right).state, "PASS")
+
+    def test_no_warnings_when_every_mark_is_seen(self):
+        expert = observe([det("diode", 40, 26, 60, 34), det("diode band", 54, 26, 57, 34)], IDENTITY, board())
+        out = compile_plan([O(T1="red wire"), expert])
+        self.assertEqual(out["warnings"], [])
+        self.assertEqual([s["verification"] for s in out["steps"]], ["visual", "visual"])
 
     def test_swapped_part_is_caught_by_validation(self):
         # The expert pulled red out of T1 and put green in: the compiler reports it, the validator refuses it.
