@@ -15,10 +15,14 @@ def _pairs(obs):
 
 def _placement(obs, slot, part):
     """Rigid parts keep the expert's measured axis; wires don't, because routing bends them and the
-    angle would flag correct builds. The angle is undirected (mod 180), so it can't encode polarity."""
+    angle would flag correct builds. The axis is undirected (mod 180), so polarity comes from the
+    part's mark instead (direction_deg, mod 360), when one was seen."""
     p = {"slot": slot, "part": part}
     if not is_wire(part):
-        p["orientation_deg"] = round(obs.occupied[slot].theta_deg)
+        seen = obs.occupied[slot]
+        p["orientation_deg"] = round(seen.theta_deg)
+        if seen.direction_deg is not None:
+            p["polarity_deg"] = round(seen.direction_deg) % 360
     return p
 
 

@@ -1,9 +1,9 @@
 """Step verifier: set comparison + per-slot belief tracker -> PASS / FAIL / UNKNOWN / INCOMPLETE / VERIFYING.
 
 Evidence per slot each check:
-  mismatch (wrong part, wrong orientation, or part where none belongs) -> odds *= r/a
-  clean or empty-but-expected                                          -> odds *= (1-r)/(1-a), floored at the prior
-  occluded                                                             -> no update (we can't see, so we don't guess)
+  mismatch (wrong part, orientation, polarity, or part where none belongs) -> odds *= r/a
+  clean or empty-but-expected                                              -> odds *= (1-r)/(1-a), floored at the prior
+  occluded, or polarity expected but no mark seen                          -> no update, slot UNKNOWN
 P(error) = odds / (1 + odds). The floor keeps a long clean streak from hiding a new mistake.
 
 Second witness (optional judge): the first flag on a slot comes from the segmenter; every later
@@ -23,22 +23,24 @@ class Verdict:
     reason: str = ""
 
 
-def angle_diff(a, b):
-    d = abs(a - b) % 180
-    return min(d, 180 - d)
+def angle_diff(a, b, period=180):
+    d = abs(a - b) % period
+    return min(d, period - d)
 
 
 class StepVerifier:
     # r_judge, a_judge: the judge's own catch and false-alarm rates (placeholders until eval measures
     # them). A vision model reading one crop is assumed weaker than the segmenter's r, a.
+    # polarity_tol: once the axis is within angle_tol, the direction is either ~0 or ~180 off, so 90
+    # just asks "which end is the mark on", which survives a noisy band centroid.
     def __init__(self, plan, k, r=0.99, a=0.01, prior_odds=0.001, fail_p=0.9, settle_p=0.05,
-                 pass_frames=3, angle_tol=20, judge=None, r_judge=0.9, a_judge=0.1):
+                 pass_frames=3, angle_tol=20, judge=None, r_judge=0.9, a_judge=0.1, polarity_tol=90):
         self.expected = plan.expected_after(k)
         self.verification = plan.steps[k].verification
         self.flag, self.clean = r / a, (1 - r) / (1 - a)
         self.judge_clean = (1 - r_judge) / (1 - a_judge)
         self.prior, self.fail_p, self.settle_p = prior_odds, fail_p, settle_p
-        self.pass_frames, self.angle_tol = pass_frames, angle_tol
+        self.pass_frames, self.angle_tol, self.polarity_tol = pass_frames, angle_tol, polarity_tol
         self.odds, self.last_error, self.streak, self.confirmed = {}, {}, 0, False
         self.judge, self.flags = judge, {}   # flags: slot -> consecutive mismatches that counted
 
@@ -56,6 +58,12 @@ class StepVerifier:
         if exp.orientation_deg is not None and angle_diff(seen.theta_deg, exp.orientation_deg) > self.angle_tol:
             return "mismatch", {"slot": slot, "kind": "orientation",
                                 "expected": exp.orientation_deg, "observed": round(seen.theta_deg)}
+        if exp.polarity_deg is not None:
+            if seen.direction_deg is None:
+                return "unseen_mark", None   # can't see which way round, so we don't guess
+            if angle_diff(seen.direction_deg, exp.polarity_deg, 360) > self.polarity_tol:
+                return "mismatch", {"slot": slot, "kind": "polarity",
+                                    "expected": exp.polarity_deg, "observed": round(seen.direction_deg) % 360}
         return "clean", None
 
     def _second_witness(self, slot, crop_for):
@@ -73,6 +81,9 @@ class StepVerifier:
                 unknown.append(slot)
                 continue
             kind, err = self._evidence(slot, obs)
+            if kind == "unseen_mark":
+                unknown.append(slot)
+                continue
             odds = self.odds.get(slot, self.prior)
             if kind == "mismatch":
                 answer = self._second_witness(slot, crop_for)

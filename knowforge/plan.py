@@ -12,7 +12,8 @@ class PlanError(ValueError):
 @dataclass(frozen=True)
 class Placement:
     part: str
-    orientation_deg: float | None = None
+    orientation_deg: float | None = None   # undirected long axis, compared mod 180
+    polarity_deg: float | None = None      # body -> polarity mark, compared mod 360
 
 
 @dataclass
@@ -42,7 +43,7 @@ class Plan:
                     if slot in used:
                         raise PlanError(f"step {s['id']}: slot {slot!r} is already filled by an earlier step")
                     used.add(slot)
-                    place[slot] = Placement(p["part"], p.get("orientation_deg"))
+                    place[slot] = Placement(p["part"], p.get("orientation_deg"), p.get("polarity_deg"))
                 steps.append(Step(s["id"], s.get("instruction", ""), place, s["verification"]))
         except (KeyError, TypeError) as e:
             raise PlanError(f"malformed plan: {e!r}") from e
