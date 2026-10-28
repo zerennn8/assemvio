@@ -70,9 +70,14 @@ def _inside(pt, rect):
     return x0 <= pt[0] < x1 and y0 <= pt[1] < y1
 
 
+def is_wire(part):
+    """Flexible parts are named "<color> wire" (the prompt, or the color override below)."""
+    return "wire" in part
+
+
 def _part(d, hsv):
     """The mask's own color beats the text prompt: SAM often returns the right wire for the wrong word."""
-    if hsv is None or "wire" not in d.label:
+    if hsv is None or not is_wire(d.label):
         return d.label
     color = classify_color(np.median(hsv[d.mask], axis=0))
     return f"{color} wire" if color else d.label
