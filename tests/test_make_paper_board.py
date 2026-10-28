@@ -9,12 +9,20 @@ import numpy as np
 from knowforge.board import Board, estimate_homography
 from knowforge.observe import Detection, observe
 from scripts.make_markers import DPI
-from scripts.make_paper_board import CONFIG, ZONE_IDS, board_dict, build_page
+from scripts.make_paper_board import BOARD_ORIGIN_MM, CONFIG, ZONE_IDS, board_dict, build_page
 from tests.test_make_markers import dark_runs, marker_sides
 
 ROOT = Path(__file__).resolve().parent.parent
 TRUTH = ROOT / "test_photos" / "truth.json"
 PX_PER_MM = DPI / 25.4
+
+
+OX, OY = BOARD_ORIGIN_MM
+
+
+def page_px(x_mm, y_mm):
+    """Board mm -> page px (the board sits at BOARD_ORIGIN_MM on the letter page)."""
+    return (OX + x_mm) * PX_PER_MM, (OY + y_mm) * PX_PER_MM
 
 
 def to_board_mm(H, x, y):
@@ -42,8 +50,8 @@ class PaperBoardTest(unittest.TestCase):
         # ArUco order the homography relies on: 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left.
         m = self.board.markers
         self.assertTrue(m[0][0] < m[1][0] and m[3][0] < m[2][0] and m[0][1] < m[3][1] and m[1][1] < m[2][1])
-        self.assertTrue(min(xs) - self.board.marker_size_mm / 2 >= 10)   # clear of the printer's dead margin
-        self.assertTrue(min(ys) - self.board.marker_size_mm / 2 >= 10)
+        self.assertTrue(OX + min(xs) - self.board.marker_size_mm / 2 >= 10)   # clear of the printer's dead margin
+        self.assertTrue(OY + min(ys) - self.board.marker_size_mm / 2 >= 10)
 
     def test_six_zones_t1_to_t6(self):
         self.assertEqual(ZONE_IDS, ("T1", "T2", "T3", "T4", "T5", "T6"))
@@ -64,14 +72,14 @@ class PaperBoardTest(unittest.TestCase):
         self.assertIsNotNone(H)
         for t, (x0, y0, x1, y1) in self.board.zones.items():
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-            got = to_board_mm(H, cx * PX_PER_MM, cy * PX_PER_MM)
+            got = to_board_mm(H, *page_px(cx, cy))
             self.assertLess(np.hypot(*(got - (cx, cy))), 0.5, t)
 
     def test_zone_outlines_are_printed_where_the_config_says(self):
         # The slot rect's left and right edges show up as dark runs across the slot's middle row.
         for t, (x0, y0, x1, y1) in self.board.slots.items():
-            row = self.img[round((y0 + y1) / 2 * PX_PER_MM)]
-            runs = [r / PX_PER_MM for r in dark_runs(row)]
+            row = self.img[round(page_px(0, (y0 + y1) / 2)[1])]
+            runs = [r / PX_PER_MM - OX for r in dark_runs(row)]
             self.assertTrue(any(abs(r - x0) < 0.5 for r in runs), t)
             self.assertTrue(any(abs(r - x1) < 0.5 for r in runs), t)
 
@@ -81,18 +89,64 @@ class PaperBoardTest(unittest.TestCase):
         zx0, zy0, zx1, zy1 = self.board.zones["T4"]
         mask = np.zeros(self.img.shape, bool)
         cx = (zx0 + zx1) / 2
-        mask[round((zy0 + 2) * PX_PER_MM):round((zy0 + 60) * PX_PER_MM),
-             round((cx - 2) * PX_PER_MM):round((cx + 2) * PX_PER_MM)] = True
+        xa, ya = page_px(cx - 1.5, zy0 + 2)
+        xb, yb = page_px(cx + 1.5, zy0 + 60)
+        mask[round(ya):round(yb), round(xa):round(xb)] = True
         obs = observe([Detection("red wire", mask, 0.9)], H, self.board)
         self.assertEqual(set(obs.occupied), {"T4"})
 
-    def test_ruler_is_150_true_millimetres(self):
+    def test_ruler_is_100_true_millimetres_at_the_configured_spot(self):
         x0, y, length = self.layout["ruler_x0"], self.layout["ruler_y"], self.layout["ruler_mm"]
-        self.assertEqual(length, 150)
+        self.assertEqual(length, 100)
+        self.assertAlmostEqual(x0 / PX_PER_MM - OX, 35, delta=0.1)
+        self.assertAlmostEqual(y / PX_PER_MM - OY, 155, delta=0.1)
         span = self.img[:, x0 - 20: x0 + round(length * PX_PER_MM) + 20]
         ticks = dark_runs(span[y + round(1 * PX_PER_MM)])
         self.assertEqual(len(ticks), length + 1)
         self.assertAlmostEqual((ticks[-1] - ticks[0]) / PX_PER_MM, length, delta=0.1)
+
+    def test_board_is_170_mm_square_centred_on_the_letter_page(self):
+        d = board_dict()
+        self.assertEqual((d["width_mm"], d["height_mm"]), (170, 170))
+        self.assertAlmostEqual(OX, (215.9 - 170) / 2, places=6)
+        self.assertAlmostEqual(OY, (279.4 - 170) / 2, places=6)
+        # Marker edges sit on the board's corners: top-left corners (0,0) (140,0) (140,140) (0,140).
+        for k, (x, y) in {0: (0, 0), 1: (140, 0), 2: (140, 140), 3: (0, 140)}.items():
+            self.assertEqual(self.board.markers[k], (x + 15, y + 15))
+
+    def test_config_has_the_specified_zones_strip_park_and_polarity(self):
+        d = board_dict()
+        self.assertEqual(d["zones"]["T1"], [65.5, 86, 69.5, 92])
+        self.assertEqual(d["zones"]["T6"], [90.5, 86, 94.5, 92])
+        self.assertEqual(d["strip_body"], [65, 76, 105, 86])
+        self.assertEqual(d["battery_park"], [54, 32, 116, 68])
+        self.assertEqual(d["polarity"], {"T1": "+ (red lead)", "T2": "- (black lead)"})
+
+    def test_strip_body_and_battery_park_outlines_are_printed_where_the_config_says(self):
+        d = board_dict()
+        for name in ("strip_body", "battery_park"):
+            x0, y0, x1, y1 = d[name]
+            row = self.img[round(page_px(0, y0 + 2)[1])]    # a row just inside the top edge, clear of labels
+            runs = [r / PX_PER_MM - OX for r in dark_runs(row)]
+            self.assertTrue(any(abs(r - x0) < 0.5 for r in runs), name)
+            self.assertTrue(any(abs(r - x1) < 0.5 for r in runs), name)
+            col = self.img[:, round(page_px((x0 + x1) / 2 + 3, 0)[0])]
+            runs = [r / PX_PER_MM - OY for r in dark_runs(col)]
+            self.assertTrue(any(abs(r - y0) < 0.5 for r in runs), name)
+            self.assertTrue(any(abs(r - y1) < 0.5 for r in runs), name)
+
+    def test_7_5_mm_white_margin_around_each_marker(self):
+        # Nothing printed within 7.5 mm of a marker's edge. The 100 mm ruler is specified 5 mm from markers
+        # 2 and 3, so the lower markers are checked above the ruler's row only.
+        m, ring = 30, 7.5
+        for k, (x, y) in {0: (0, 0), 1: (140, 0), 2: (140, 140), 3: (0, 140)}.items():
+            xa, ya = page_px(x - ring, y - ring)
+            xb, yb = page_px(x + m + ring, min(y + m + ring, 154.9))
+            region = self.img[round(ya):round(yb), round(xa):round(xb)].copy()
+            mx0, my0 = page_px(x, y)
+            mx1, my1 = page_px(x + m, y + m)
+            region[round(my0 - ya):round(my1 - ya), round(mx0 - xa):round(mx1 - xa)] = 255   # the marker itself
+            self.assertTrue((region == 255).all(), f"marker {k}")
 
 
 class TruthTemplateTest(unittest.TestCase):
