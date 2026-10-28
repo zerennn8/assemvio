@@ -2,7 +2,7 @@
 
     python scripts/check_rig.py frame.png [config/board_paper.json]   # one saved frame
     python scripts/check_rig.py --list                                # delivered resolution of cameras 0-4
-    python scripts/check_rig.py --live [--cam N] [--config PATH]      # live overlay, 's' saves to frames/, 'q' quits
+    python scripts/check_rig.py --live [--cam N] [--min-rows N] [--config PATH]   # live overlay, 's' saves to frames/, 'q' quits
 
 rho is the camera's pixels per board mm measured along the printed ruler. It fails (exit 1) if the config
 has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
@@ -142,12 +142,26 @@ def render_overlay(frame, board, report):
     return out
 
 
-def open_camera(index, factory=cv2.VideoCapture):
-    """Open with DirectShow, ask for 3840x2160, print what was really delivered; fail unless it is 2160 rows."""
-    cap = factory(index, cv2.CAP_DSHOW)
+BACKENDS = (("DSHOW", cv2.CAP_DSHOW), ("MSMF", cv2.CAP_MSMF))
+
+
+def _fourcc_str(cap):
+    try:
+        v = int(cap.get(cv2.CAP_PROP_FOURCC))
+        s = v.to_bytes(4, "little").decode("latin1") if v > 0 else ""
+    except (OverflowError, ValueError):
+        s = ""
+    return s if s.isprintable() and s.strip() else "?"
+
+
+def _negotiate(index, factory, name, backend):
+    """Open one backend, set MJPG BEFORE width/height (many UVC cameras only offer 4K in MJPG), ask for
+    3840x2160 and read what is really delivered. (cap or None, info); info["size"] None if no frames."""
+    cap = factory(index, backend)
     if not cap.isOpened():
         cap.release()
-        raise RigError(f"camera {index} did not open")
+        return None, {"size": None, "fourcc": "?", "backend": name}
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, WANT_W)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, WANT_H)
     frame = None
@@ -155,36 +169,83 @@ def open_camera(index, factory=cv2.VideoCapture):
         ok, f = cap.read()
         if ok and f is not None:
             frame = f
-    if frame is None:
-        cap.release()
-        raise RigError(f"camera {index} opened but delivered no frames")
-    h, w = frame.shape[:2]
-    print(f"camera {index} delivered {w}x{h} (asked {WANT_W}x{WANT_H})")
-    if h != WANT_H:
-        cap.release()
-        raise RigError(f"camera {index} delivered {w}x{h}, need {WANT_H} rows")
+    size = (frame.shape[1], frame.shape[0]) if frame is not None else None
+    return cap, {"size": size, "fourcc": _fourcc_str(cap), "backend": name}
+
+
+def _rows(info):
+    return info["size"][1] if info["size"] else 0
+
+
+def _open_best(index, factory, reopen_min=None):
+    """DSHOW first; if it doesn't deliver 2160 rows, retry the index on MSMF. Returns (cap, info, tried).
+
+    cap is the best backend's open capture. If MSMF was worse than DSHOW, DSHOW is reopened only when it
+    has at least reopen_min rows (None: never, list mode doesn't need the capture), else cap is None. The
+    camera is never held open on two backends at once.
+    """
+    cap, info = _negotiate(index, factory, *BACKENDS[0])
+    tried = [info]
+    if cap is None or _rows(info) >= WANT_H:
+        return cap, info, tried
+    cap.release()
+    cap2, info2 = _negotiate(index, factory, *BACKENDS[1])
+    tried.append(info2)
+    if cap2 is not None and _rows(info2) >= _rows(info):
+        return cap2, info2, tried
+    if cap2 is not None:
+        cap2.release()
+    if reopen_min is None or _rows(info) < reopen_min:
+        return None, info, tried
+    cap3, info3 = _negotiate(index, factory, *BACKENDS[0])   # MSMF was worse: go back to DSHOW
+    return cap3, info3, tried
+
+
+def open_camera(index, factory=cv2.VideoCapture, min_rows=WANT_H):
+    """Open camera `index`, ask for MJPG 3840x2160, print what was delivered and by which backend.
+
+    DSHOW first, MSMF if DSHOW stays below 2160 rows. Fewer than min_rows rows is a RigError; between
+    min_rows and 2160 it only prints a WARNING (use --min-rows 1080 to look at a feed and identify it).
+    """
+    cap, info, tried = _open_best(index, factory, reopen_min=min_rows)
+    if all(t["size"] is None for t in tried):
+        raise RigError(f"camera {index} did not open or delivered no frames")
+    for t in tried[:-1] if cap is not None and info is tried[-1] else tried:
+        if t["size"]:
+            print(f"camera {index}: {t['backend']} delivered {t['size'][0]}x{t['size'][1]} {t['fourcc']}")
+    if cap is None or _rows(info) < min_rows:
+        if cap is not None:
+            cap.release()
+        got = ", ".join(f"{t['backend']} {t['size'][0]}x{t['size'][1]}" for t in tried if t["size"])
+        raise RigError(f"camera {index} delivered {got}; need {min_rows} rows (asked {WANT_W}x{WANT_H})")
+    w, h = info["size"]
+    print(f"camera {index} delivered {w}x{h} {info['fourcc']} via {info['backend']} (asked {WANT_W}x{WANT_H})")
+    if h < WANT_H:
+        print(f"WARNING: camera {index} gives {h} rows, below the {WANT_H} the rig needs; "
+              f"fine for finding the camera, not for checking the rig")
     return cap
 
 
 def list_cameras(factory=cv2.VideoCapture, indices=range(5)):
-    """Try each index, asking for 4K, and print the size it delivers. {index: (w, h) or None}."""
+    """Try each index the way open_camera does (MJPG, 4K, DSHOW then MSMF) and print what each delivers.
+
+    {index: {"size", "fourcc", "backend"} or None}. The camera is released straight away.
+    """
     result = {}
     for i in indices:
-        cap = factory(i, cv2.CAP_DSHOW)
-        size = None
-        if cap.isOpened():
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, WANT_W)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, WANT_H)
-            frame = None
-            for _ in range(3):
-                ok, f = cap.read()
-                if ok and f is not None:
-                    frame = f
-            if frame is not None:
-                size = (frame.shape[1], frame.shape[0])
-        cap.release()
-        result[i] = size
-        print(f"camera {i}: {size[0]}x{size[1]}" if size else f"camera {i}: not available")
+        cap, info, tried = _open_best(i, factory)
+        if cap is not None:
+            cap.release()
+        best = max((t for t in tried if t["size"]), key=_rows, default=None)
+        result[i] = best
+        if best is None:
+            print(f"camera {i}: not available")
+            continue
+        for t in tried:
+            if t is not best and t["size"]:
+                print(f"camera {i}: {t['size'][0]}x{t['size'][1]} {t['fourcc']} via {t['backend']} (not used)")
+        w, h = best["size"]
+        print(f"camera {i}: {w}x{h} {best['fourcc']} via {best['backend']}")
     return result
 
 
@@ -235,6 +296,8 @@ def main(argv):
     ap.add_argument("--live", action="store_true", help="live camera overlay")
     ap.add_argument("--list", action="store_true", help="list cameras 0-4 and their delivered resolution")
     ap.add_argument("--cam", type=int, default=0, help="camera index for --live")
+    ap.add_argument("--min-rows", type=int, default=WANT_H,
+                    help="fewest frame rows --live accepts (default 2160); below 2160 it only warns")
     args = ap.parse_args(argv[1:])
     if args.live + args.list + (args.frame is not None) != 1:
         ap.error("give exactly one of: a frame file, --live, --list")
@@ -245,7 +308,7 @@ def main(argv):
     try:
         board = Board.load(args.config or args.config_pos or DEFAULT_CONFIG)
         if args.live:
-            cap = open_camera(args.cam)
+            cap = open_camera(args.cam, min_rows=args.min_rows)
             try:
                 return run_live(cap, board)
             finally:
