@@ -172,6 +172,14 @@ class RunLiveTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
 
+class SaveLocationTest(unittest.TestCase):
+    def test_default_save_dir_is_the_gitignored_frames_folder_not_test_photos(self):
+        root = Path(check_rig.__file__).resolve().parent.parent
+        self.assertEqual(check_rig.PHOTO_DIR, root / "frames")
+        ignored = (root / ".gitignore").read_text().splitlines()
+        self.assertIn("frames/", ignored)
+
+
 class MainTest(unittest.TestCase):
     def test_file_mode_still_works(self):
         with tempfile.TemporaryDirectory() as d:
