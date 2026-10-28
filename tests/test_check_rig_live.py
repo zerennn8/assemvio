@@ -18,15 +18,22 @@ from tests.test_check_rig import board_px, warped_page
 
 class FakeCap:
     """Stands in for cv2.VideoCapture: delivers `frames` in turn (the last one repeats)."""
-    def __init__(self, frames, opened=True):
+    def __init__(self, frames, opened=True, fourcc="MJPG"):
         self.frames, self.opened, self.sets, self.released, self.n = frames, opened, {}, False, 0
+        self.order, self.fourcc = [], fourcc     # order: props in the sequence they were set
 
     def isOpened(self):
         return self.opened
 
     def set(self, prop, value):
         self.sets[prop] = value
+        self.order.append(prop)
         return True
+
+    def get(self, prop):
+        if prop == cv2.CAP_PROP_FOURCC:
+            return float(int.from_bytes(self.fourcc.encode(), "little"))
+        return 0.0
 
     def read(self):
         f = self.frames[min(self.n, len(self.frames) - 1)]
@@ -61,11 +68,75 @@ class OpenCameraTest(unittest.TestCase):
         self.assertEqual((cap.sets[cv2.CAP_PROP_FRAME_WIDTH], cap.sets[cv2.CAP_PROP_FRAME_HEIGHT]), (3840, 2160))
         self.assertIn("3840x2160", out)
 
-    def test_anything_but_2160_rows_fails_loudly_and_releases(self):
-        cap = FakeCap([frame_of(1920, 1080)])
-        with self.assertRaisesRegex(RigError, "1920x1080.*2160"):
-            capture(open_camera, 0, lambda i, b: cap)
-        self.assertTrue(cap.released)
+    def test_fourcc_mjpg_is_set_before_width_and_height(self):
+        cap = FakeCap([frame_of(3840, 2160)])
+        capture(open_camera, 0, lambda i, b: cap)
+        self.assertEqual(cap.order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT])
+        self.assertEqual(cap.sets[cv2.CAP_PROP_FOURCC], cv2.VideoWriter_fourcc(*"MJPG"))
+
+    def test_prints_the_delivered_fourcc_and_backend(self):
+        _, out = capture(open_camera, 0, lambda i, b: FakeCap([frame_of(3840, 2160)], fourcc="MJPG"))
+        self.assertIn("MJPG", out)
+        self.assertIn("DSHOW", out)
+
+    def test_dshow_stuck_at_1080p_retries_with_msmf_and_reports_which_backend_won(self):
+        calls, caps = [], {cv2.CAP_DSHOW: FakeCap([frame_of(1920, 1080)]),
+                           cv2.CAP_MSMF: FakeCap([frame_of(3840, 2160)])}
+
+        def factory(i, backend):
+            calls.append((i, backend))
+            return caps[backend]
+
+        cap, out = capture(open_camera, 2, factory)
+        self.assertEqual(calls, [(2, cv2.CAP_DSHOW), (2, cv2.CAP_MSMF)])
+        self.assertIs(cap, caps[cv2.CAP_MSMF])
+        self.assertTrue(caps[cv2.CAP_DSHOW].released)
+        self.assertFalse(caps[cv2.CAP_MSMF].released)
+        self.assertIn("1920x1080", out)               # what DSHOW gave is still reported
+        self.assertRegex(out, r"3840x2160.*MSMF")
+        self.assertEqual(caps[cv2.CAP_MSMF].order[0], cv2.CAP_PROP_FOURCC)   # same negotiation on MSMF
+
+    def test_anything_but_2160_rows_on_both_backends_fails_loudly_and_releases(self):
+        caps = [FakeCap([frame_of(1920, 1080)]), FakeCap([frame_of(1280, 720)])]
+        it = iter(caps)
+        with self.assertRaisesRegex(RigError, "DSHOW 1920x1080.*MSMF 1280x720.*2160"):
+            capture(open_camera, 0, lambda i, b: next(it))
+        self.assertTrue(all(c.released for c in caps))
+
+    def test_min_rows_1080_warns_instead_of_failing_when_both_backends_give_1080p(self):
+        made = []
+
+        def factory(i, b):
+            made.append(FakeCap([frame_of(1920, 1080)]))
+            return made[-1]
+
+        cap, out = capture(open_camera, 0, factory, min_rows=1080)
+        self.assertIs(cap, made[-1])
+        self.assertFalse(cap.released)
+        self.assertIn("WARNING", out)
+        self.assertIn("1920x1080", out)
+
+    def test_min_rows_keeps_the_better_backend_when_neither_reaches_2160(self):
+        made = []
+
+        def factory(i, backend):
+            rows = 1080 if backend == cv2.CAP_DSHOW else 720
+            made.append((backend, FakeCap([frame_of(rows * 16 // 9, rows)])))
+            return made[-1][1]
+
+        cap, out = capture(open_camera, 0, factory, min_rows=1080)
+        self.assertEqual([b for b, _ in made], [cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_DSHOW])   # reopened DSHOW
+        self.assertIs(cap, made[-1][1])
+        self.assertTrue(made[0][1].released and made[1][1].released)
+        self.assertIn("WARNING", out)
+
+    def test_below_min_rows_still_fails_even_when_min_rows_is_lowered(self):
+        with self.assertRaisesRegex(RigError, "need 1080 rows"):
+            capture(open_camera, 0, lambda i, b: FakeCap([frame_of(1280, 720)]), min_rows=1080)
+
+    def test_2160_gives_no_warning(self):
+        _, out = capture(open_camera, 0, lambda i, b: FakeCap([frame_of(3840, 2160)]), min_rows=1080)
+        self.assertNotIn("WARNING", out)
 
     def test_camera_that_will_not_open_fails(self):
         with self.assertRaisesRegex(RigError, "camera 3"):
@@ -82,12 +153,26 @@ class ListCamerasTest(unittest.TestCase):
             return caps.get(i, FakeCap([], opened=False))
 
         result, out = capture(list_cameras, factory)
-        self.assertEqual(tried, [0, 1, 2, 3, 4])
-        self.assertEqual(result, {0: (1280, 720), 1: None, 2: (3840, 2160), 3: None, 4: None})
+        self.assertEqual(tried[:3], [0, 0, 1])        # camera 0 is retried on MSMF (stuck at 720p), then 1
+        self.assertEqual(sorted(set(tried)), [0, 1, 2, 3, 4])
+        self.assertEqual(result[2], {"size": (3840, 2160), "fourcc": "MJPG", "backend": "DSHOW"})
+        self.assertEqual(result[0]["size"], (1280, 720))
+        self.assertIsNone(result[1])
+        self.assertIn("camera 2: 3840x2160 MJPG via DSHOW", out)
         self.assertIn("camera 0: 1280x720", out)
-        self.assertIn("camera 2: 3840x2160", out)
         self.assertIn("camera 1: not available", out)
         self.assertTrue(all(c.released for c in caps.values()))
+
+    def test_list_requests_4k_mjpg_in_order_and_retries_a_1080p_index_on_msmf(self):
+        caps = {cv2.CAP_DSHOW: FakeCap([frame_of(1920, 1080)], fourcc="YUY2"),
+                cv2.CAP_MSMF: FakeCap([frame_of(3840, 2160)], fourcc="MJPG")}
+        result, out = capture(list_cameras, lambda i, b: caps[b] if i == 0 else FakeCap([], opened=False))
+        self.assertEqual(caps[cv2.CAP_DSHOW].order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH,
+                                                     cv2.CAP_PROP_FRAME_HEIGHT])
+        self.assertEqual(caps[cv2.CAP_DSHOW].sets[cv2.CAP_PROP_FRAME_HEIGHT], 2160)
+        self.assertEqual(result[0], {"size": (3840, 2160), "fourcc": "MJPG", "backend": "MSMF"})
+        self.assertIn("1920x1080 YUY2 via DSHOW", out)   # DSHOW's answer is still shown
+        self.assertIn("camera 0: 3840x2160 MJPG via MSMF", out)
 
 
 class RigReportTest(unittest.TestCase):
@@ -193,6 +278,19 @@ class MainTest(unittest.TestCase):
         self.assertIn("rho =", out)
         self.assertEqual(bad, 1)
         self.assertIn("FAIL", bad_out)
+
+    def test_min_rows_defaults_to_2160_and_is_passed_to_open_camera(self):
+        seen = []
+        orig = (check_rig.open_camera, check_rig.run_live, check_rig.Board.load)
+        check_rig.open_camera = lambda idx, factory=None, min_rows=None: seen.append((idx, min_rows)) or FakeCap([])
+        check_rig.run_live = lambda cap, board, **k: 0
+        check_rig.Board.load = classmethod(lambda cls, p: Board.from_dict(board_dict()))
+        try:
+            capture(main, ["check_rig.py", "--live"])
+            capture(main, ["check_rig.py", "--live", "--cam", "2", "--min-rows", "1080"])
+        finally:
+            check_rig.open_camera, check_rig.run_live, check_rig.Board.load = orig
+        self.assertEqual(seen, [(0, 2160), (2, 1080)])
 
     def test_list_flag_needs_no_frame(self):
         orig = check_rig.list_cameras
