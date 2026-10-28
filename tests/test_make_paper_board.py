@@ -76,8 +76,9 @@ class PaperBoardTest(unittest.TestCase):
             self.assertLess(np.hypot(*(got - (cx, cy))), 0.5, t)
 
     def test_zone_outlines_are_printed_where_the_config_says(self):
-        # The slot rect's left and right edges show up as dark runs across the slot's middle row.
-        for t, (x0, y0, x1, y1) in self.board.slots.items():
+        # Each zone's left and right edges show up as dark runs across its middle row. Slots are
+        # occlusion rects (5 x 18 mm, touching) and are not printed.
+        for t, (x0, y0, x1, y1) in self.board.zones.items():
             row = self.img[round(page_px(0, (y0 + y1) / 2)[1])]
             runs = [r / PX_PER_MM - OX for r in dark_runs(row)]
             self.assertTrue(any(abs(r - x0) < 0.5 for r in runs), t)
@@ -99,7 +100,7 @@ class PaperBoardTest(unittest.TestCase):
         x0, y, length = self.layout["ruler_x0"], self.layout["ruler_y"], self.layout["ruler_mm"]
         self.assertEqual(length, 100)
         self.assertAlmostEqual(x0 / PX_PER_MM - OX, 35, delta=0.1)
-        self.assertAlmostEqual(y / PX_PER_MM - OY, 155, delta=0.1)
+        self.assertAlmostEqual(y / PX_PER_MM - OY, 125, delta=0.1)
         span = self.img[:, x0 - 20: x0 + round(length * PX_PER_MM) + 20]
         ticks = dark_runs(span[y + round(1 * PX_PER_MM)])
         self.assertEqual(len(ticks), length + 1)
@@ -122,6 +123,19 @@ class PaperBoardTest(unittest.TestCase):
         self.assertEqual(d["battery_park"], [54, 32, 116, 68])
         self.assertEqual(d["polarity"], {"T1": "+ (red lead)", "T2": "- (black lead)"})
 
+    def test_slots_are_5_by_18_occlusion_rects_around_each_zone(self):
+        d = board_dict()
+        for t in ZONE_IDS:
+            zx0, _, zx1, _ = d["zones"][t]
+            xi = (zx0 + zx1) / 2
+            self.assertEqual(d["slots"][t], [xi - 2.5, 76, xi + 2.5, 94])
+            self.assertEqual(d["zones"][t][3] - d["zones"][t][1], 6)   # zones stay 4 x 6 for detection
+            self.assertEqual(d["zones"][t][2] - d["zones"][t][0], 4)
+
+    def test_ruler_in_config_is_100_mm_at_y_125(self):
+        self.assertEqual(board_dict()["ruler"],
+                         {"from": [35, 125], "to": [135, 125], "length_mm": 100, "tol_mm": 1})
+
     def test_strip_body_and_battery_park_outlines_are_printed_where_the_config_says(self):
         d = board_dict()
         for name in ("strip_body", "battery_park"):
@@ -136,17 +150,34 @@ class PaperBoardTest(unittest.TestCase):
             self.assertTrue(any(abs(r - y1) < 0.5 for r in runs), name)
 
     def test_7_5_mm_white_margin_around_each_marker(self):
-        # Nothing printed within 7.5 mm of a marker's edge. The 100 mm ruler is specified 5 mm from markers
-        # 2 and 3, so the lower markers are checked above the ruler's row only.
+        # Nothing printed within 7.5 mm of a marker's edge, ruler and its labels included.
         m, ring = 30, 7.5
         for k, (x, y) in {0: (0, 0), 1: (140, 0), 2: (140, 140), 3: (0, 140)}.items():
             xa, ya = page_px(x - ring, y - ring)
-            xb, yb = page_px(x + m + ring, min(y + m + ring, 154.9))
+            xb, yb = page_px(x + m + ring, y + m + ring)
             region = self.img[round(ya):round(yb), round(xa):round(xb)].copy()
             mx0, my0 = page_px(x, y)
             mx1, my1 = page_px(x + m, y + m)
             region[round(my0 - ya):round(my1 - ya), round(mx0 - xa):round(mx1 - xa)] = 255   # the marker itself
             self.assertTrue((region == 255).all(), f"marker {k}")
+
+
+class BoardLoadsExtrasTest(unittest.TestCase):
+    def test_from_dict_loads_ruler_strip_park_and_polarity(self):
+        b = Board.from_dict(board_dict())
+        self.assertEqual(b.ruler["length_mm"], 100)
+        self.assertEqual(b.strip_body, (65, 76, 105, 86))
+        self.assertEqual(b.battery_park, (54, 32, 116, 68))
+        self.assertEqual(b.polarity, {"T1": "+ (red lead)", "T2": "- (black lead)"})
+
+    def test_boards_without_the_extras_still_load(self):
+        d = board_dict()
+        for k in ("ruler", "strip_body", "battery_park", "polarity"):
+            del d[k]
+        b = Board.from_dict(d)
+        self.assertIsNone(b.ruler)
+        self.assertIsNone(b.strip_body)
+        self.assertEqual(b.polarity, {})
 
 
 class TruthTemplateTest(unittest.TestCase):

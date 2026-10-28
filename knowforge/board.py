@@ -21,6 +21,13 @@ class Board:
     # slot id -> small (x0, y0, x1, y1) rect at the insertion point. Optional: when set, a wire occupies
     # a slot only if one of its ends is inside that slot's zone (see observe.py).
     zones: dict = field(default_factory=dict)
+    # Printed-board extras (all optional; board.json has none). ruler: {"from", "to", "length_mm", "tol_mm"}
+    # in board mm, read by scripts/check_rig.py. strip_body / battery_park: (x0, y0, x1, y1) mm.
+    # polarity: slot id -> label such as "+ (red lead)".
+    ruler: dict = None
+    strip_body: tuple = None
+    battery_park: tuple = None
+    polarity: dict = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d):
@@ -30,7 +37,11 @@ class Board:
             raise ValueError(f"zones for unknown slots: {sorted(unknown)}")
         return cls(int(d["width_mm"]), int(d["height_mm"]), float(d["marker_size_mm"]),
                    {int(k): tuple(v) for k, v in d["markers"].items()},
-                   {k: tuple(v) for k, v in d["slots"].items()}, zones)
+                   {k: tuple(v) for k, v in d["slots"].items()}, zones,
+                   ruler=d.get("ruler"),
+                   strip_body=tuple(d["strip_body"]) if "strip_body" in d else None,
+                   battery_park=tuple(d["battery_park"]) if "battery_park" in d else None,
+                   polarity=dict(d.get("polarity", {})))
 
     @classmethod
     def load(cls, path):
