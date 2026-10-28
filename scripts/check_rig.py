@@ -2,7 +2,7 @@
 
     python scripts/check_rig.py frame.png [config/board_paper.json]   # one saved frame
     python scripts/check_rig.py --list                                # delivered resolution of cameras 0-4
-    python scripts/check_rig.py --live [--cam N] [--config PATH]      # live overlay, 's' saves, 'q' quits
+    python scripts/check_rig.py --live [--cam N] [--config PATH]      # live overlay, 's' saves to frames/, 'q' quits
 
 rho is the camera's pixels per board mm measured along the printed ruler. It fails (exit 1) if the config
 has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the pac
 from knowforge.board import ARUCO_DICT, Board  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
-PHOTO_DIR = ROOT / "test_photos"
+PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
 WANT_W, WANT_H = 3840, 2160
 PANEL_PX_PER_MM = 4          # warped board view: 170 mm -> 680 px
 REPORT_EVERY_S = 1.0
