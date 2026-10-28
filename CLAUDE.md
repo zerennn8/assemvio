@@ -1,5 +1,13 @@
 # Knowforge: project context for the coding agent
 
+## Rules
+
+1. **No paid API calls without a stated budget.** The builder names the budget (calls or dollars) in that session; no budget means zero calls.
+2. **Never print keys**, in output, code, logs, or commit messages.
+3. **Test-first.** Write the failing test, show it fail, then fix.
+4. **Commit per fix.** One fix, one commit.
+5. **Push at the end** of the session, after confirming `.env` is not tracked.
+
 Read this whole file before doing anything. Everything here is decided unless it is under "Open items." This repo will be **public**, so this file holds no keys, emails, or account details. The longer handoff brief (`KNOWFORGE.md`) stays local and gitignored.
 
 ---
@@ -30,7 +38,7 @@ Read this whole file before doing anything. Everything here is decided unless it
 - **Keys** only from `.env` via `python-dotenv`. Never print a key, write one into code, or put one in a commit message.
 - **Before every push:** `git status`; confirm `.env`, `KNOWFORGE.md`, `frames/`, and `eval/recordings/` are not tracked.
 - **Check the official docs before writing any Meta API client.** Don't guess endpoints or model IDs.
-- **No paid API calls unless the builder asks for them in that session.**
+- **No paid API calls without a stated budget** (see Rules).
 - **Test-first.** Write the failing test, show it fail, then fix. `python -m unittest discover -v`.
 - **Small commits, every day.** The public history is the proof it was built during the event.
 - **Explain non-obvious choices** in short comments; the builder must be able to defend every line.
