@@ -48,13 +48,13 @@ Read this whole file before doing anything. Everything here is decided unless it
 
 **Belief tracker** (`verifier.py`). Per slot: on a flag, $\text{odds} \mathrel{*}= r/a$; on a clean check, $\text{odds} = \max(\text{prior}, \text{odds}\cdot\frac{1-r}{1-a})$. $P = \frac{\text{odds}}{1+\text{odds}}$. Occluded slots get no update.
 
-**Second witness** (`judge.py`). The first flag on a slot comes from the segmenter. A later flag counts only if the Judge looks at the slot's board crop and says `mismatch`; `match` drops the flag; `unsure` makes the slot UNKNOWN. Two looks at one still frame by the same model are not independent; a different witness is.
+**Second witness** (`judge.py`). The first flag on a slot comes from the segmenter. A later flag counts only if the Judge looks at the slot's board crop and says `mismatch`; `match` is a clean check at the Judge's own rates, $\text{odds} = \max(\text{prior}, \text{odds}\cdot\frac{1-r_J}{1-a_J})$ (`r_judge`, `a_judge`); `unsure` makes the slot UNKNOWN. Two looks at one still frame by the same model are not independent; a different witness is.
 
 **States:** FAIL > UNKNOWN > VERIFYING > INCOMPLETE > PASS. An empty expected slot is INCOMPLETE, not an error. Voice "next" can't advance a FAIL or UNKNOWN step.
 
 **Recheck loop** (`loop.py`). The gate only fires on change, but the verifier needs several looks. While VERIFYING or INCOMPLETE, the loop forces a recheck every `recheck_s` (1.0 s), at most `max_rechecks` (5) per step.
 
-**Plan from geometry** (`compile.py`). At each "next" mark, $\text{place}_k = O_k \setminus O_{k-1}$. No visible change → `verification: "human"`. Instructions are left empty for Spark. Output must pass `Plan.from_dict`.
+**Plan from geometry** (`compile.py`). At each "next" mark, $\text{place}_k = O_k \setminus O_{k-1}$. No visible change → `verification: "human"`. Rigid (non-wire) parts keep the expert's measured `orientation_deg`; wires get none, since routing bends them. Instructions are left empty for Spark. Output must pass `Plan.from_dict`.
 
 **Plan JSON:**
 ```json
@@ -79,13 +79,14 @@ knowforge/
   gate.py      change gate
   loop.py      CheckLoop: gate + forced rechecks
   compile.py   plan from observations at "next" marks
+scripts/       make_markers.py (printable marker sheet with a mm ruler)
 config/        board.json (placeholder numbers), plan_example.json
 tests/         unittest, synthetic scenes (no camera, no API)
 ```
 
 ## 6. Honest scope
 
-- Catches missing, wrong-part, wrong-place, and wrong-orientation errors.
+- Catches missing, wrong-part, wrong-place, and wrong-orientation errors. Orientation is the undirected long axis (mod 180°): a polarized part inserted backwards is **not** caught.
 - Can't catch seating, crimp, or torque (route to `human`), parts hidden under parts, internal defects. Gloves untested.
 - Tracks steps, never people.
 
@@ -95,25 +96,32 @@ tests/         unittest, synthetic scenes (no camera, no API)
 - SAM 3.1 segmenter client (`Detection(label, mask, score)`) and Muse Spark judge, from the official docs.
 - TTS choice; Voice Transcribe language support; team eligibility for Indie.
 
-## 8. Status (updated Oct 27, 2026)
+## 8. Status (updated Oct 28, 2026)
 
 ### Done (no paid API calls made)
 - Core transcribed from the handoff brief: board, observe, plan, verifier, gate. The original tests weren't in the brief, so they were re-created from the behaviors it lists.
 - **Gate/verifier deadlock fixed** (`loop.py`): forced rechecks every 1.0 s while VERIFYING/INCOMPLETE, max 5 per step.
 - **Second witness interface** (`judge.py` + `StepVerifier(judge=...)`): tested with a FakeJudge only.
+- **Judge "match" is clean evidence** at the Judge's own rates, floored at the prior. A still scene the segmenter misreads used to sit in VERIFYING at P ≈ 9% until the recheck budget ran out; now one flag + three "match" answers reach PASS (3 judge calls, 3 of 5 rechecks).
 - **Wire-safe observation:** insertion zones, wire ends along the principal axis, median-HSV color overriding the label.
-- **Plan from geometry** (`compile.py`): $O_k \setminus O_{k-1}$; no-change steps become `human`.
-- **53 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
+- **Plan from geometry** (`compile.py`): $O_k \setminus O_{k-1}$; no-change steps become `human`. Rigid parts now carry the expert's measured orientation into the plan, and the verifier checks it on later builds.
+- **`scripts/make_markers.py`**: DICT_4X4_50 ids 0–3, 300 dpi Letter/A4 PDF, size from `board.json`, 150 mm printed ruler for checking print scale.
+- **64 tests pass** (`python -m unittest discover -v`). Every test is synthetic: no camera, no API.
 
 ### Faked or untested
 - No SAM 3.1 segmenter client and no Muse Spark judge in this repo yet; the loop has only run against fakes.
+- `r_judge = 0.9`, `a_judge = 0.1` are made-up placeholders, not measured. They only need $\frac{1-r_J}{1-a_J} < 0.53$ for one "match" to clear `settle_p`, so the still-scene PASS depends on that guess.
 - `config/board.json` slots, zones, and markers are placeholders. Color thresholds are guesses, not tuned on real frames.
-- No camera loop, voice, TTS, or UI. `scripts/make_markers.py` and `live_overlay.py` from the brief were not carried over (no source).
+- The marker PDF is hand-written. Tests decode it back pixel for pixel and check the xref, but it hasn't been opened in a real PDF viewer or printed yet. Print it and measure the ruler before trusting it.
+- Orientation of rigid parts is only tested on hand-made `Seen` angles, not on real masks of a real part.
+- No camera loop, voice, TTS, or UI. `live_overlay.py` from the brief was not carried over (no source).
 
 ### Known edge cases (your call)
 - The recheck cap is per step. A worker who makes several mistakes in one step can exhaust it, and the step then waits for the next gated change.
 - UNKNOWN is not rechecked. After a judge "unsure" on a still scene, the loop waits for movement or a worker confirm.
-- Judge "match" drops the flag (odds unchanged). The alternative is to count it as clean evidence.
+- Judge "mismatch" still multiplies odds by the segmenter's $r/a$ (99×), not the Judge's $r_J/a_J$ (9× at the placeholders). Using the Judge's own rates for both answers would be consistent, but it changes how fast FAIL fires.
+- After a "match", the slot's flag count is kept, so every recheck on a still misread scene is another (paid) judge call, bounded by `max_rechecks`.
+- Reversed polarity passes (pinned by `test_known_gap_reversed_polarity_is_not_caught`). Catching it needs a directed cue, such as a diode's band.
 
 ### Next
 1. SAM 3.1 segmenter returning `Detection(label, mask, score)`, built from the docs. Replay cached responses in tests.
