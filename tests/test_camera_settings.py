@@ -1,0 +1,140 @@
+"""camera_settings: save the UVC properties to config/camera.json, apply them (with read-back) on every open."""
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import cv2
+
+from scripts import camera_settings
+from scripts.camera_settings import PROPS, apply_settings, read_settings, save
+from scripts.check_rig import open_camera
+from tests.test_check_rig_live import FakeCap, capture, frame_of
+
+REAL = {"auto_exposure": 0.25, "exposure": -6.0, "auto_wb": 0.0, "wb_temperature": 4600.0, "brightness": 128.0,
+        "contrast": 32.0, "saturation": 64.0, "sharpness": 3.0, "zoom": 150.0, "pan": 0.0, "tilt": 0.0}
+
+
+class PropsCap(FakeCap):
+    """FakeCap with real property memory. `refuse` names props the driver silently ignores on set."""
+    def __init__(self, values=None, refuse=()):
+        super().__init__([frame_of(1920, 1080)])
+        self.values = {PROPS[k]: v for k, v in (values or {}).items()}
+        self.refuse = {PROPS[k] for k in refuse}
+
+    def set(self, prop, value):
+        super().set(prop, value)
+        if prop not in self.refuse:
+            self.values[prop] = value
+        return True
+
+    def get(self, prop):
+        return self.values[prop] if prop in self.values else super().get(prop)
+
+
+class SaveTest(unittest.TestCase):
+    def test_props_cover_the_requested_controls(self):
+        self.assertEqual(set(PROPS), set(REAL))
+
+    def test_save_opens_cam_1_dshow_1080p_and_writes_every_prop(self):
+        cap, calls = PropsCap(REAL), []
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "camera.json"
+            capture(save, factory=lambda i, b: calls.append((i, b)) or cap, path=path)
+            data = json.loads(path.read_text())
+        self.assertEqual(calls[0], (1, cv2.CAP_DSHOW))
+        self.assertEqual(data["props"], REAL)
+        self.assertEqual(data["size"], [1920, 1080])
+        self.assertTrue(cap.released)
+
+    def test_save_reads_the_camera_as_it_is_without_applying_an_old_config(self):
+        cap = PropsCap(REAL)
+        with tempfile.TemporaryDirectory() as d:
+            capture(save, factory=lambda i, b: cap, path=Path(d) / "camera.json")
+        self.assertEqual(cap.order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT])
+
+    def test_read_settings_returns_floats_by_name(self):
+        self.assertEqual(read_settings(PropsCap(REAL)), REAL)
+
+
+class ApplyTest(unittest.TestCase):
+    def test_auto_flags_are_set_before_the_manual_values(self):
+        cap = PropsCap()
+        capture(apply_settings, cap, REAL)
+        self.assertEqual(cap.order[:2], [PROPS["auto_exposure"], PROPS["auto_wb"]])
+        self.assertEqual(sorted(cap.order), sorted(PROPS.values()))
+
+    def test_values_are_read_back_and_zoom_is_printed(self):
+        cap = PropsCap()
+        bad, out = capture(apply_settings, cap, REAL)
+        self.assertEqual(bad, [])
+        self.assertNotIn("WARNING", out)
+        self.assertRegex(out, r"zoom\D*150")
+
+    def test_a_value_the_driver_ignores_warns_with_both_numbers(self):
+        cap = PropsCap({"exposure": -3.0}, refuse=["exposure"])
+        bad, out = capture(apply_settings, cap, REAL)
+        self.assertEqual(bad, ["exposure"])
+        self.assertRegex(out, r"WARNING.*exposure.*-6.*-3")
+
+    def test_unsaved_props_are_left_alone(self):
+        cap = PropsCap()
+        capture(apply_settings, cap, {"zoom": 120.0})
+        self.assertEqual(cap.order, [PROPS["zoom"]])
+
+
+class OpenCameraAppliesConfigTest(unittest.TestCase):
+    def test_open_camera_applies_the_config_and_prints_zoom(self):
+        cap = PropsCap()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "camera.json"
+            path.write_text(json.dumps({"props": REAL}))
+            got, out = capture(open_camera, 1, lambda i, b: cap, settings_path=path)
+        self.assertIs(got, cap)
+        self.assertEqual(cap.values[PROPS["zoom"]], 150.0)
+        self.assertRegex(out, r"zoom\D*150")
+
+    def test_open_camera_warns_on_mismatch_but_still_opens(self):
+        cap = PropsCap(refuse=["zoom"])
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "camera.json"
+            path.write_text(json.dumps({"props": REAL}))
+            got, out = capture(open_camera, 1, lambda i, b: cap, settings_path=path)
+        self.assertIs(got, cap)
+        self.assertRegex(out, r"WARNING.*zoom")
+
+    def test_no_config_file_is_said_once_and_not_an_error(self):
+        cap = PropsCap()
+        got, out = capture(open_camera, 1, lambda i, b: cap, settings_path=Path("nope") / "camera.json")
+        self.assertIs(got, cap)
+        self.assertIn("no camera settings", out)
+
+    def test_settings_path_none_skips_it_silently(self):
+        _, out = capture(open_camera, 1, lambda i, b: PropsCap(), settings_path=None)
+        self.assertNotIn("camera settings", out)
+
+
+class CliTest(unittest.TestCase):
+    def test_save_subcommand_passes_cam_and_size(self):
+        seen, orig = [], camera_settings.save
+        camera_settings.save = lambda **k: seen.append(k)
+        try:
+            camera_settings.main(["camera_settings.py", "save", "--cam", "2", "--size", "1280x720"])
+        finally:
+            camera_settings.save = orig
+        self.assertEqual((seen[0]["index"], seen[0]["size"]), (2, (1280, 720)))
+
+    def test_cam_defaults_to_1_and_1080p(self):
+        seen, orig = [], camera_settings.save
+        camera_settings.save = lambda **k: seen.append(k)
+        try:
+            camera_settings.main(["camera_settings.py", "save"])
+        finally:
+            camera_settings.save = orig
+        self.assertEqual((seen[0]["index"], seen[0]["size"]), (1, (1920, 1080)))
+
+
+if __name__ == "__main__":
+    unittest.main()
