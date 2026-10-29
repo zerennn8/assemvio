@@ -1,3 +1,7 @@
 numpy==2.5.4
 # contrib build includes ArUco. Do not also install opencv-python: both provide cv2.
 opencv-contrib-python==5.0.0.93
+python-dotenv==1.2.4
+requests==2.34.2
+# Meta's parser for SAM 3.1 Responses output (record markup, base85 masks): knowforge/perceive.py
+meta-sam-parser==0.1.0
