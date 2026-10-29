@@ -82,6 +82,13 @@ class SayInstructionTests(unittest.TestCase):
                          "Not sure: clear terminal 2, press n.")
         self.assertEqual(say_instruction(PLAN.steps[0], Verdict("VERIFYING")), "Not sure yet. Press n again.")
 
+    def test_a_disagreement_left_after_the_recheck_names_the_terminal(self):
+        # Builder, Oct 29: instead of looping VERIFYING, point the worker at the terminal.
+        v = Verdict("VERIFYING", reason="SAM and colour disagree: T2")
+        self.assertEqual(say_instruction(PLAN.steps[0], v), "Not sure about terminal 2. Check it.")
+        v = Verdict("VERIFYING", reason="SAM and colour disagree: T3, T5")
+        self.assertEqual(say_instruction(PLAN.steps[1], v), "Not sure about terminal 3. Check it.")
+
     def test_every_fix_is_one_action_of_at_most_8_words(self):
         said = [self.fail(1, self.E2, ("T3", "wrong_part", "red wire"), missing=["T2"]),
                 self.fail(0, self.E1, ("T6", "unexpected", "battery holder")),
@@ -349,7 +356,7 @@ class MentorTests(unittest.TestCase):
                       split({"T2": "red wire"}, {}), look(T2="red wire"))
         self.press_n(m)
         self.assertEqual(self.perceive.calls, 2)   # look, disagree, look again, disagree: stop
-        self.assertEqual(self.said()[-1], "Not sure yet. Press n again.")
+        self.assertEqual(self.said()[-1], "Not sure about terminal 2. Check it.")
         self.press_n(m)
         self.assertEqual(self.perceive.calls, 4)   # disagree, then agree
         self.assertEqual(self.said()[-2:], ["Step 1 done.", "Blue wire into terminal 3."])

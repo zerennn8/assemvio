@@ -18,6 +18,9 @@ from .verifier import StepVerifier, Verdict
 
 
 
+DISAGREE = "SAM and colour disagree:"   # Verdict.reason prefix; the slots follow, first one first
+
+
 @dataclass
 class Look:
     sam: Observation
@@ -84,7 +87,7 @@ class CrossCheckVerifier:
             return Verdict("UNKNOWN", reason=f"can't see: {slots}", expected=expected)
         split = disagreements(obs, look.colour)
         if split:
-            return Verdict("VERIFYING", reason=f"SAM and colour disagree: {', '.join(split)}", expected=expected)
+            return Verdict("VERIFYING", reason=f"{DISAGREE} {', '.join(split)}", expected=expected)
         errors, missing, unknown = [], [], []
         for slot in sorted(set(self.expected) | set(obs.occupied), key=lambda s: (len(s), s)):
             kind, err = self._step._evidence(slot, obs)
