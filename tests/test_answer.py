@@ -112,7 +112,8 @@ class AnswerTests(unittest.TestCase):
         self.assertIs(ask.calls[0]["image"], crop)
 
     def test_the_rules_say_who_decides(self):
-        for rule in ("2 sentences", "terminal", "not sure", "verdict"):
+        for rule in ("Answer only the question asked, in one or two sentences.", "terminal", "not sure",
+                     "verdict"):
             self.assertIn(rule, SYSTEM)
 
     def test_json_wins_and_the_image_is_for_appearance(self):
