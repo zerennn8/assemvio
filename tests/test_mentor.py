@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from knowforge.board import Board
+from knowforge.block import BlockUnsure
 from knowforge.budget import BudgetExceeded
 from knowforge.crosscheck import Look
 from knowforge.mentor import Mentor, Stillness, View, ViewGate, find_board, say_instruction
@@ -108,17 +109,20 @@ class SayInstructionTests(unittest.TestCase):
 GREEN = (40, 170, 40)
 
 
-def page_frame(block_at=(59, 74), angle_deg=0.0):
-    """The rendered letter page as a BGR "camera frame" with the green 53 x 18 mm block, its back-left
-    corner at block_at (board mm), turned by angle_deg; block_at None leaves it off."""
+def page_frame(block_at=(59, 74), angle_deg=0.0, body=43.0, latch=5.0):
+    """The rendered letter page as a BGR "camera frame" with the green block as the camera sees it: a full-depth
+    body (`body` mm x 18 mm, back-left corner at block_at, board mm, turned by angle_deg) and the narrow latch
+    tab past its far end. block_at None leaves it off."""
     gray, _ = mpb.build_page()
     frame = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
     if block_at is not None:
         a = np.radians(angle_deg)
         u, n = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
         o = np.array(block_at, float)
-        corners = [o, o + 53 * u, o + 53 * u + 18 * n, o + 18 * n]
-        cv2.fillPoly(frame, [np.array([board_px(frame, *c) for c in corners], np.int32)], GREEN)
+        parts = [(0, body, 0, 18)] + ([(body, body + latch, 6, 10)] if latch else [])
+        for a0, a1, n0, n1 in parts:
+            corners = [o + a0 * u + n0 * n, o + a1 * u + n0 * n, o + a1 * u + n1 * n, o + a0 * u + n1 * n]
+            cv2.fillPoly(frame, [np.array([board_px(frame, *c) for c in corners], np.int32)], GREEN)
     return frame
 
 
@@ -201,6 +205,11 @@ class ViewGateTests(unittest.TestCase):
         _, view = self.assess_still(page_frame(block_at=None))
         self.assertFalse(view.ready)
         self.assertEqual(view.reason, "terminal block not found")
+
+    def test_block_ends_not_sure_blocks_before_any_sam_call(self):
+        # A 53 mm full-depth body with no latch: 10 mm off L and nothing vouches for the far end.
+        _, view = self.assess_still(page_frame(body=53.0, latch=0.0))
+        self.assertEqual((view.ready, view.reason), (False, "block ends not sure"))
 
     def test_moved_block_real_photo_is_ready(self):
         frame = cv2.imread(str(ROOT / "test_photos" / "02_block_moved.png"), cv2.IMREAD_COLOR)
@@ -425,6 +434,12 @@ class MentorTests(unittest.TestCase):
         self.press_n(m)
         self.assertEqual(self.perceive.calls, 1)
         self.assertEqual(self.said()[-1], "I can't check: today's API calls are used up.")
+
+    def test_block_ends_not_sure_is_said_not_guessed(self):
+        m = self.make(BlockUnsure("block ends not sure (body measured 53.0 mm vs 43.0, latch 0.0 mm vs 5.0)"))
+        self.press_n(m)
+        self.assertEqual(self.said()[-1], "Not sure where the holes are.")
+        self.assertEqual(m.k, 0)
 
     def test_a_failed_check_is_said_not_raised(self):
         m = self.make(RuntimeError("paper normalization skipped this photo"))

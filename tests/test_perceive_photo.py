@@ -203,6 +203,19 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertRegex(out, r"T3 = red wire\s.*truth empty.*FAIL")
 
+    def test_block_ends_not_sure_is_an_error_not_a_guess(self):
+        global BODY_MM, LATCH_MM
+        saved = BODY_MM, LATCH_MM
+        BODY_MM = [(P0X, 74), (P0X + 53, 74), (P0X + 53, 92), (P0X, 92)]     # 10 mm too long, no latch
+        LATCH_MM = BODY_MM
+        try:
+            code, out, _ = self.run_main({"T3": "red wire", "T4": "blue wire"})
+        finally:
+            BODY_MM, LATCH_MM = saved
+        self.assertEqual(code, 2)
+        self.assertIn("ends not sure", out)
+        self.assertNotIn("terminal T", out)          # no wire was assigned to a hole
+
     def test_no_block_is_an_error_not_a_guess(self):
         code, out, _ = self.run_main({"T3": "red wire", "T4": "blue wire"}, block=False)
         self.assertEqual(code, 2)
