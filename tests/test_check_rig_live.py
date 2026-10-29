@@ -2,6 +2,8 @@
 import contextlib
 import io
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -141,6 +143,71 @@ class OpenCameraTest(unittest.TestCase):
     def test_camera_that_will_not_open_fails(self):
         with self.assertRaisesRegex(RigError, "camera 3"):
             capture(open_camera, 3, lambda i, b: FakeCap([], opened=False))
+
+
+class HangingCap(FakeCap):
+    """A camera whose read() blocks until `gate` is set, like a driver that never answers."""
+    def __init__(self, gate):
+        super().__init__([frame_of(3840, 2160)])
+        self.gate = gate
+
+    def read(self):
+        self.gate.wait(10)
+        return super().read()
+
+
+class TimeoutTest(unittest.TestCase):
+    def setUp(self):
+        self.gate = threading.Event()
+        self.orig = check_rig.OPEN_TIMEOUT_S
+        check_rig.OPEN_TIMEOUT_S = 0.2
+        self.addCleanup(self.gate.set)
+        self.addCleanup(setattr, check_rig, "OPEN_TIMEOUT_S", self.orig)
+
+    def test_hanging_read_times_out_on_each_backend_and_says_which(self):
+        caps = []
+
+        def factory(i, b):
+            caps.append(HangingCap(self.gate))
+            return caps[-1]
+
+        _, out = capture(self._swallow, open_camera, 2, factory)
+        self.assertIn("camera 2: timed out via DSHOW", out)
+        self.assertIn("camera 2: timed out via MSMF", out)
+
+    def test_hanging_factory_times_out_too(self):
+        def factory(i, b):
+            self.gate.wait(10)
+            return FakeCap([frame_of(3840, 2160)])
+
+        _, out = capture(self._swallow, open_camera, 0, factory)
+        self.assertIn("camera 0: timed out via DSHOW", out)
+
+    def test_timed_out_capture_is_released(self):
+        cap = HangingCap(self.gate)
+        capture(self._swallow, open_camera, 0, lambda i, b: cap)
+        self.gate.set()
+        for _ in range(50):
+            if cap.released:
+                break
+            time.sleep(0.02)
+        self.assertTrue(cap.released)
+
+    def test_list_moves_on_to_the_next_camera(self):
+        def factory(i, b):
+            return HangingCap(self.gate) if i == 0 else FakeCap([frame_of(3840, 2160)])
+
+        result, out = capture(list_cameras, factory, range(2))
+        self.assertIsNone(result[0])
+        self.assertEqual(result[1]["size"], (3840, 2160))
+        self.assertIn("camera 0: timed out via DSHOW", out)
+
+    @staticmethod
+    def _swallow(fn, *a):
+        try:
+            fn(*a)
+        except RigError:
+            pass
 
 
 class ListCamerasTest(unittest.TestCase):

@@ -11,6 +11,7 @@ computation (rig_report -> _fit).
 """
 import argparse
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -24,7 +25,8 @@ from knowforge.board import ARUCO_DICT, Board  # noqa: E402
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
 PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
 WANT_W, WANT_H = 3840, 2160
-PANEL_PX_PER_MM = 4          # warped board view: 170 mm -> 680 px
+OPEN_TIMEOUT_S = 5.0         # per backend, for open + first reads; a hung driver can't be interrupted
+PANEL_PX_PER_MM = 4        # warped board view: 170 mm -> 680 px
 REPORT_EVERY_S = 1.0
 RED, GREEN, YELLOW, WHITE, BLACK = (0, 0, 255), (0, 200, 0), (0, 255, 255), (255, 255, 255), (0, 0, 0)
 
@@ -154,23 +156,53 @@ def _fourcc_str(cap):
     return s if s.isprintable() and s.strip() else "?"
 
 
-def _negotiate(index, factory, name, backend):
+def _negotiate_blocking(index, factory, name, backend, abandoned):
     """Open one backend, set MJPG BEFORE width/height (many UVC cameras only offer 4K in MJPG), ask for
-    3840x2160 and read what is really delivered. (cap or None, info); info["size"] None if no frames."""
+    3840x2160 and read what is really delivered. (cap or None, info); info["size"] None if no frames.
+
+    `abandoned` is set by the caller on timeout: the capture is then released here, once the driver lets go."""
     cap = factory(index, backend)
-    if not cap.isOpened():
-        cap.release()
-        return None, {"size": None, "fourcc": "?", "backend": name}
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, WANT_W)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, WANT_H)
-    frame = None
-    for _ in range(3):   # the first frames after a mode change can still be the old size
-        ok, f = cap.read()
-        if ok and f is not None:
-            frame = f
-    size = (frame.shape[1], frame.shape[0]) if frame is not None else None
-    return cap, {"size": size, "fourcc": _fourcc_str(cap), "backend": name}
+    try:
+        if not cap.isOpened():
+            cap.release()
+            return None, {"size": None, "fourcc": "?", "backend": name}
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, WANT_W)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, WANT_H)
+        frame = None
+        for _ in range(3):   # the first frames after a mode change can still be the old size
+            ok, f = cap.read()
+            if ok and f is not None:
+                frame = f
+        size = (frame.shape[1], frame.shape[0]) if frame is not None else None
+        return cap, {"size": size, "fourcc": _fourcc_str(cap), "backend": name}
+    finally:
+        if abandoned.is_set():
+            cap.release()
+
+
+def _negotiate(index, factory, name, backend):
+    """_negotiate_blocking under a timeout. A camera driver can hang in open or read (it froze VS Code),
+    and nothing in OpenCV can interrupt that, so the work runs in a daemon thread we stop waiting for.
+    On timeout: print "camera N: timed out via X" and return (None, info with timed_out=True)."""
+    abandoned, box = threading.Event(), {}
+
+    def work():
+        try:
+            box["result"] = _negotiate_blocking(index, factory, name, backend, abandoned)
+        except BaseException as e:   # re-raised in the caller's thread
+            box["error"] = e
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(OPEN_TIMEOUT_S)
+    if t.is_alive():
+        abandoned.set()   # if the thread finishes after this, it releases the capture itself
+        print(f"camera {index}: timed out via {name}")
+        return None, {"size": None, "fourcc": "?", "backend": name, "timed_out": True}
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
 
 
 def _rows(info):
@@ -186,9 +218,10 @@ def _open_best(index, factory, reopen_min=None):
     """
     cap, info = _negotiate(index, factory, *BACKENDS[0])
     tried = [info]
-    if cap is None or _rows(info) >= WANT_H:
-        return cap, info, tried
-    cap.release()
+    if (cap is None and not info.get("timed_out")) or _rows(info) >= WANT_H:
+        return cap, info, tried   # not opened at all: MSMF won't do better; a hang is worth one MSMF try
+    if cap is not None:
+        cap.release()
     cap2, info2 = _negotiate(index, factory, *BACKENDS[1])
     tried.append(info2)
     if cap2 is not None and _rows(info2) >= _rows(info):
