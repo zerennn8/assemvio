@@ -134,6 +134,17 @@ class RealPhotoTests(unittest.TestCase):
     def test_todays_frame_has_no_phantom_blue_from_printed_ink(self):
         self.assertNotIn("T4", self.colour_obs("04_edge_shadow.png"))
 
+    def test_oct29_live_run_frames_match_truth(self):
+        # Regression: the Oct 29 live run (red in T2, lamp falloff, label ink and shroud reading blue, red at
+        # hue 168-169). Two looks had the wire out of the board: their truth is empty.
+        import json
+        truth = json.loads((ROOT / "test_photos" / "truth.json").read_text())
+        names = sorted(n for n in truth if n.startswith("oct29_")) + ["04_edge_shadow.png"]
+        self.assertEqual(len(names), 8)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(self.colour_obs(name), truth[name])
+
     def test_overnight_static_scene(self):
         self.assertEqual(self.colour_obs("03_overnight_static.png"), {"T2": "red wire", "T3": "blue wire"})
 

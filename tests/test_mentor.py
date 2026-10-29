@@ -218,6 +218,14 @@ class ViewGateTests(unittest.TestCase):
         _, view = self.assess_still(frame)
         self.assertTrue(view.ready, view.reason)
 
+    def test_oct29_live_run_frames_have_no_hand(self):
+        names = sorted(f.name for f in (ROOT / "test_photos").glob("oct29_*.png"))
+        self.assertEqual(len(names), 7)
+        for name in names:
+            with self.subTest(name=name):
+                _, view = self.assess_still(cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR))
+                self.assertTrue(view.ready, view.reason)
+
     def test_todays_edge_shadow_photo_is_ready(self):
         frame = cv2.imread(str(ROOT / "test_photos" / "04_edge_shadow.png"), cv2.IMREAD_COLOR)
         _, view = self.assess_still(frame)
