@@ -80,18 +80,26 @@ def classify_color(hsv, black_v=60, min_s=60):
     return None
 
 
+def axis_projection(mask):
+    """(pts, proj): the mask's pixel centers (x, y) and each one's position along the principal (long) axis,
+    in the mask's own pixel units. proj is None for fewer than 2 pixels."""
+    ys, xs = np.nonzero(mask)
+    pts = np.column_stack([xs, ys]).astype(np.float64) + 0.5   # pixel centers
+    if len(pts) < 2:
+        return pts, None
+    c = pts.mean(axis=0)
+    _, vecs = np.linalg.eigh(np.cov((pts - c).T))
+    return pts, (pts - c) @ vecs[:, -1]   # eigenvector of the largest eigenvalue = long axis
+
+
 def wire_ends(mask, tip_mm=2.0):
     """The two ends of a mask along its principal axis, in board mm.
     Each end is the centroid of the pixels within tip_mm of the extreme, so one stray pixel can't move it."""
-    ys, xs = np.nonzero(mask)
-    if len(xs) == 0:
+    pts, proj = axis_projection(mask)
+    if len(pts) == 0:
         return []
-    pts = np.column_stack([xs, ys]).astype(np.float64) + 0.5   # pixel centers
-    c = pts.mean(axis=0)
-    if len(pts) < 2:
-        return [c]
-    _, vecs = np.linalg.eigh(np.cov((pts - c).T))
-    proj = (pts - c) @ vecs[:, -1]   # eigenvector of the largest eigenvalue = long axis
+    if proj is None:
+        return [pts.mean(axis=0)]
     return [pts[proj <= proj.min() + tip_mm].mean(axis=0), pts[proj >= proj.max() - tip_mm].mean(axis=0)]
 
 
