@@ -200,6 +200,42 @@ class ViewGateTests(unittest.TestCase):
         _, view = self.assess_still(frame)
         self.assertTrue(view.ready, view.reason)
 
+    def test_lamp_falloff_at_the_board_edge_is_not_a_hand(self):
+        # Oct 29 live run: paper at the board's x = 0 edge read ~60 levels under the paper target, so the gate
+        # saw a ragged 200-580 mm2 "not paper" band there and sometimes said "hand in view".
+        frame = page_frame().astype(np.float32)
+        x0, _ = board_px(page_frame(), 0, 0)
+        x1, _ = board_px(page_frame(), 35, 0)
+        ramp = np.clip((np.arange(frame.shape[1]) - x0) / (x1 - x0), 0, 1) * 0.5 + 0.5    # half as bright at the edge
+        frame = (frame * ramp[None, :, None]).astype(np.uint8)
+        _, view = self.assess_still(frame)
+        self.assertTrue(view.ready, view.reason)
+
+    def test_todays_edge_shadow_photo_is_ready(self):
+        frame = cv2.imread(str(ROOT / "test_photos" / "04_edge_shadow.png"), cv2.IMREAD_COLOR)
+        _, view = self.assess_still(frame)
+        self.assertTrue(view.ready, view.reason)
+
+    def blob(self, x0, y0, x1, y1):
+        frame = page_frame()
+        cv2.rectangle(frame, board_px(frame, x0, y0), board_px(frame, x1, y1), (120, 150, 210), -1)
+        return self.assess_still(frame)[1]
+
+    def test_a_thin_elongated_object_is_never_a_hand(self):
+        # 7 mm wide (a wire with its shadow survives the 5 mm opening) and 80 mm long, across the board edge.
+        self.assertTrue(self.blob(100, 95, 107, 170).ready)
+
+    def test_wide_at_the_edge_is_a_hand(self):
+        view = self.blob(100, 150, 116, 170)          # 16 mm wide where it crosses the edge, only 320 mm2
+        self.assertEqual((view.ready, view.reason), (False, "hand in view"))
+
+    def test_narrow_at_the_edge_and_small_is_not_a_hand(self):
+        self.assertTrue(self.blob(100, 140, 112, 170).ready)   # 12 mm wide at the edge, 360 mm2
+
+    def test_a_big_wide_blob_inside_the_board_is_a_hand(self):
+        view = self.blob(100, 100, 122, 122)          # 484 mm2, touches no edge
+        self.assertEqual((view.ready, view.reason), (False, "hand in view"))
+
     def test_real_photo_is_ready(self):
         # The one real frame: 4/4 markers, two wires, the green block, no hand.
         frame = cv2.imread(str(ROOT / "test_photos" / "01_baseline.png"), cv2.IMREAD_COLOR)
