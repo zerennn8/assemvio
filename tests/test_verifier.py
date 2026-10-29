@@ -32,6 +32,13 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(second.state, "FAIL")
         self.assertEqual(second.errors[0]["kind"], "wrong_part")
 
+    def test_verdict_carries_what_belongs_where(self):
+        # E_k by part name, so the words for a fix can say where a misplaced part goes (mentor.say_instruction).
+        two = Plan.from_dict({"steps": [
+            {"id": 1, "place": [{"slot": "T1", "part": "red wire"}], "verification": "visual"},
+            {"id": 2, "place": [{"slot": "T2", "part": "blue wire"}], "verification": "visual"}]}, board())
+        self.assertEqual(StepVerifier(two, 1).update(obs()).expected, {"T1": "red wire", "T2": "blue wire"})
+
     def test_recovers_after_fix(self):
         v = StepVerifier(plan(), 0)
         v.update(WRONG)
