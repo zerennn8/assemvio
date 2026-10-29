@@ -24,6 +24,7 @@ class FakeGate:
 class FakeMentor:
     def __init__(self):
         self.keys, self.asked, self.frames, self.done, self.status, self.k = [], [], 0, False, "", 0
+        self.message = ""
 
     def key(self, ch):
         self.keys.append(ch)
@@ -117,6 +118,27 @@ class OverlayTests(unittest.TestCase):
         img = self.shown(View(False, "block ends not sure", self.H, replace(self.pose, ok=False, anchor="not sure")))
         patch = self.near(img, 64 + 20, 92 - 18, 3)
         self.assertGreater(int(patch[..., 2].max()), int(patch[..., 1].max()))   # red outline, not green
+
+
+class MessageTests(unittest.TestCase):
+    """The last words said are drawn big across the bottom, readable from arm's length."""
+
+    def test_the_message_is_drawn_big_at_the_bottom(self):
+        from scripts.mentor_demo import render
+        mentor = FakeMentor()
+        mentor.message = "Step 2 done early. Now red wire into terminal 2."
+        img = render(np.zeros((1080, 1920, 3), np.uint8), View(True, "clear"), mentor, lambda: "")
+        bottom = img[img.shape[0] // 2:]
+        rows = np.where((bottom > 200).all(axis=2).any(axis=1))[0]
+        self.assertGreater(len(rows), 0)
+        self.assertGreaterEqual(rows.max() - rows.min(), 28)    # status lines are ~15 px tall; this is twice that
+        cols = np.where((bottom > 200).all(axis=2).any(axis=0))[0]
+        self.assertLessEqual(cols.max(), img.shape[1] - 1)      # fits: wrapped, not cut off at the edge
+
+    def test_no_message_draws_nothing_at_the_bottom(self):
+        from scripts.mentor_demo import render
+        img = render(np.zeros((1080, 1920, 3), np.uint8), View(True, "clear"), FakeMentor(), lambda: "")
+        self.assertFalse(img[img.shape[0] // 2:].any())
 
 
 if __name__ == "__main__":
