@@ -25,22 +25,34 @@ def tick_samples(rate=RATE):
     return (LEVEL * 32767 * envelope * np.sin(2 * np.pi * TICK_HZ * t)).astype(np.int16), rate
 
 
-def _play(play):
+PREWARM_S = 0.05
+
+
+def _play(play, make, what):
     try:
         if play is None:
             import sounddevice   # lazy: tests and machines without audio never load it
 
             def play(data, rate, blocking):
                 sounddevice.play(data, rate, blocking=blocking)
-        samples, rate = tick_samples()
+        samples, rate = make()
         play(samples, rate, blocking=False)
     except Exception as exc:
-        log.warning("tick failed (%s): %s", type(exc).__name__, exc)
+        log.warning("%s failed (%s): %s", what, type(exc).__name__, exc)
+
+
+def _start(play, make, what):
+    thread = threading.Thread(target=_play, args=(play, make, what), daemon=True)
+    thread.start()
+    return thread
 
 
 def tick(play=None):
     """Start the tick and return without waiting for it (the thread, for tests to join).
     play(data, rate, blocking) defaults to sounddevice's."""
-    thread = threading.Thread(target=_play, args=(play,), daemon=True)
-    thread.start()
-    return thread
+    return _start(play, tick_samples, "tick")
+
+
+def prewarm(play=None):
+    """Play PREWARM_S of silence now, so PortAudio is open (~1.4 s the first time) before the first tick."""
+    return _start(play, lambda: (np.zeros(int(PREWARM_S * RATE), np.int16), RATE), "audio prewarm")
