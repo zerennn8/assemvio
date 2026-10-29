@@ -23,6 +23,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the package
 from knowforge.board import ARUCO_DICT, Board  # noqa: E402
+from knowforge.hcache import HomographyCache  # noqa: E402
 from knowforge.normalize import PAPER_PATCH_MM, normalize_paper, warp_board  # noqa: E402
 from scripts.camera_settings import (CAMERA_CONFIG, ZOOM_SETTLE_S, apply_config, load_camera_json,  # noqa: E402
                                      set_zoom)
@@ -42,6 +43,7 @@ PANEL_PX_PER_MM = 4        # warped board view: 170 mm -> 680 px
 REPORT_EVERY_S = 1.0
 SCREEN_FILL = 0.9          # shown overlay uses at most this share of the screen (title bar, taskbar)
 RED, GREEN, YELLOW, WHITE, BLACK = (0, 0, 255), (0, 200, 0), (0, 255, 255), (255, 255, 255), (0, 0, 0)
+ORANGE = (0, 165, 255)     # "H cached" label only
 
 
 class RigError(Exception):
@@ -149,15 +151,18 @@ def edge_width(gray, corners):
     return (float(np.median(widths)) if widths else None), widths
 
 
-def rig_report(image, board, baseline_w=None):
+def rig_report(image, board, baseline_w=None, hcache=None):
     """Everything the live overlay shows, without raising: ids, rho, w, rho_eff, H, sharpness, brightness, error.
 
     rho_eff = rho * baseline_w / w: rho counts pixels, and a digital zoom adds pixels without detail. w (edge
-    width in px) grows with that zoom by the same factor, so rho_eff stays at the camera's real resolution."""
+    width in px) grows with that zoom by the same factor, so rho_eff stays at the camera's real resolution.
+    With an hcache (HomographyCache), a frame missing markers gets the last full solve as H (h_cached True) so
+    the board can still be drawn; it is still an error with no rho, so it never passes."""
     gray = _gray(image)
     lap = cv2.Laplacian(gray, cv2.CV_64F)
     report = {"ids": [], "corners": {}, "H": None, "rho": None, "w": None, "rho_eff": None, "error": None,
-              "baseline_w": baseline_w, "sharpness": float(lap.var()), "brightness": float(gray.mean())}
+              "baseline_w": baseline_w, "sharpness": float(lap.var()), "brightness": float(gray.mean()),
+              "h_cached": False, "h_shift_mm": None, "h_warning": None}
     try:
         if not board.ruler:
             raise RigError("config has no ruler")
@@ -171,6 +176,9 @@ def rig_report(image, board, baseline_w=None):
             report["rho_eff"] = report["rho"] * baseline_w / report["w"]
     except RigError as e:
         report["error"] = str(e)
+    if hcache is not None:
+        s = hcache.update(report["H"])
+        report["H"], report["h_cached"], report["h_shift_mm"], report["h_warning"] = s
     return report
 
 
@@ -205,6 +213,10 @@ def render_overlay(frame, board, report):
         for im in (panel, norm):
             x0, y0, x1, y1 = PAPER_PATCH_MM
             cv2.rectangle(im, p(x0, y0), p(x1, y1), (255, 255, 0), 1)   # where the paper is sampled
+        if report.get("h_cached"):
+            # below the red "ONLY n/4 MARKERS" banner (top 40 px), which a cached H always comes with
+            cv2.rectangle(panel, (0, 48), (150, 80), ORANGE, -1)
+            cv2.putText(panel, "H cached", (8, 71), cv2.FONT_HERSHEY_SIMPLEX, 0.7, BLACK, 2, cv2.LINE_AA)
     else:
         panel = norm = np.zeros((side, round(board.width_mm * PANEL_PX_PER_MM), 3), np.uint8)
         gains = None
@@ -387,7 +399,7 @@ def rho_ok(report, min_rho_eff=MIN_RHO_EFF):
 
 def _summary(r, min_rho_eff=MIN_RHO_EFF):
     if r["rho"] is None:
-        return f"no rho: {r['error']}  (ids {r['ids']})"
+        return f"no rho: {r['error']}  (ids {r['ids']})" + ("  H cached" if r.get("h_cached") else "")
     w = f"w {r['w']:.2f} px" if r["w"] is not None else "w n/a"
     if r["rho_eff"] is None:
         eff = "rho_eff n/a FAIL (" + (NO_BASELINE if not r["baseline_w"] else "no marker edge measured") + ")"
@@ -437,6 +449,7 @@ def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOT
     What is shown is scaled to fit `screen` (default: this screen); 's' saves the full-size overlay.
     Returns 0 if the last report had rho_eff >= min_rho_eff, else 1."""
     screen = screen or screen_size()
+    hcache = HomographyCache(board)
     if show is None:
         def show(img):
             cv2.imshow("check_rig", img)
@@ -459,7 +472,9 @@ def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOT
                 return 1
             continue
         if last is None or now - last >= REPORT_EVERY_S:
-            report, last = rig_report(frame, board, baseline_w=baseline_w), now
+            report, last = rig_report(frame, board, baseline_w=baseline_w, hcache=hcache), now
+            if report["h_warning"]:
+                print(report["h_warning"])
             print(_summary(report, min_rho_eff))
         overlay = render_overlay(frame, board, report)
         show(fit_to_screen(overlay, screen))
