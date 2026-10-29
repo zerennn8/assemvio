@@ -371,10 +371,11 @@ class RhoGateTest(unittest.TestCase):
     def setUp(self):
         self.board = Board.from_dict(board_dict())
 
-    def test_min_rho_is_4_5(self):
-        self.assertEqual(check_rig.MIN_RHO, 4.5)
+    def test_min_rho_eff_defaults_to_4(self):
+        self.assertEqual(check_rig.MIN_RHO_EFF, 4.0)
+        self.assertFalse(hasattr(check_rig, "MIN_RHO"))   # no second gate on raw rho
 
-    def test_file_mode_fails_below_min_rho_and_says_so(self):
+    def test_file_mode_fails_below_min_rho_eff_and_says_so(self):
         small = cv2.resize(warped_page(), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "small.png"
@@ -383,7 +384,39 @@ class RhoGateTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertRegex(out, r"rho = \d\.\d+ px/mm")
         self.assertIn("FAIL", out)
-        self.assertIn("4.5", out)
+        self.assertIn("rho_eff >= 4)", out)
+
+    def test_min_rho_eff_flag_moves_the_threshold_in_file_mode(self):
+        # the page has rho_eff 5.34 against its own baseline
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "ok.png"
+            cv2.imwrite(str(path), warped_page())
+            base = ["check_rig.py", str(path), "--baseline-w", str(own_w(warped_page()))]
+            hi, hi_out = capture(main, base + ["--min-rho-eff", "6"])
+            lo, _ = capture(main, base + ["--min-rho-eff", "5"])
+        self.assertEqual((hi, lo), (1, 0))
+        self.assertIn("rho_eff >= 6", hi_out)
+
+    def test_min_rho_eff_flag_reaches_run_live(self):
+        seen = []
+        orig = (check_rig.open_camera, check_rig.run_live, check_rig.Board.load)
+        check_rig.open_camera = lambda idx, factory=None, min_rows=None, size=None: FakeCap([])
+        check_rig.run_live = lambda cap, board, **k: seen.append(k["min_rho_eff"]) or 0
+        check_rig.Board.load = classmethod(lambda cls, p: Board.from_dict(board_dict()))
+        try:
+            capture(main, ["check_rig.py", "--live"])
+            capture(main, ["check_rig.py", "--live", "--min-rho-eff", "3.5"])
+        finally:
+            check_rig.open_camera, check_rig.run_live, check_rig.Board.load = orig
+        self.assertEqual(seen, [4.0, 3.5])
+
+    def test_run_live_exit_code_uses_the_given_threshold(self):
+        frame = bgr(warped_page())
+        code, out = capture(run_live, FakeCap([frame]), self.board, show=lambda i: None, key=lambda: ord("q"),
+                            clock=lambda: 0.0, out_dir=Path("."), stamp=lambda: "x", baseline_w=own_w(frame),
+                            min_rho_eff=6.0)
+        self.assertEqual(code, 1)
+        self.assertIn("need 6", out)
 
     def test_file_mode_passes_at_or_above_min_rho(self):
         with tempfile.TemporaryDirectory() as d:

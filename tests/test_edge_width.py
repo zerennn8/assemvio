@@ -97,10 +97,12 @@ class RhoEffTest(unittest.TestCase):
 
     def test_gate_is_on_rho_eff_not_rho(self):
         r = rig_report(self.page, self.board, baseline_w=self.w1 / 2)     # same rho, half the effective detail
-        self.assertGreater(r["rho"], check_rig.MIN_RHO)
-        self.assertLess(r["rho_eff"], check_rig.MIN_RHO)
+        self.assertGreater(r["rho"], check_rig.MIN_RHO_EFF)
+        self.assertLess(r["rho_eff"], check_rig.MIN_RHO_EFF)
         self.assertFalse(rho_ok(r))
-        self.assertTrue(rho_ok(rig_report(self.page, self.board, baseline_w=self.w1)))
+        good = rig_report(self.page, self.board, baseline_w=self.w1)
+        self.assertTrue(rho_ok(good))
+        self.assertFalse(rho_ok(good, min_rho_eff=good["rho_eff"] + 0.1))
 
     def test_without_a_baseline_there_is_no_rho_eff_and_no_pass(self):
         r = rig_report(self.page, self.board)
