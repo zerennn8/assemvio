@@ -177,6 +177,19 @@ class RealPhotoTests(unittest.TestCase):
         self.assertEqual(assign(np.array([71.3, 100.6]), pose, BLOCK, 15)[0], "T2")
         self.assertEqual(assign(np.array([77.5, 99.6]), pose, BLOCK, 15)[0], "T3")
 
+    def test_oct29_after_the_block_moved_holes_are_not_shifted(self):
+        # Live bug, Oct 29: the mask lost the hole-1 end piece (49-51 mm) and every wire read one hole toward
+        # T1. Truth read by eye (sockets counted from the hole-1 end). Ends: SAM's, recorded from the cache.
+        cases = {"oct29_144512.png": [((72.5, 123.1), "T2")],                          # red T2 -> T2
+                 "oct29_144847.png": [((75.5, 118.4), "T3"), ((82.4, 110.5), "T4")],  # red T3, blue T4
+                 "oct29_145116.png": [((77.2, 110.6), "T3"), ((83.3, 110.4), "T4")]}  # mask 4.2 mm short
+        for name, ends in cases.items():
+            pose = self.pose(name)
+            with self.subTest(name=name):
+                self.assertTrue(pose.ok, str(pose))
+                for end, want in ends:
+                    self.assertEqual(assign(np.array(end), pose, BLOCK, 15)[0], want)
+
     def test_moved_block_red_t2_blue_t3(self):
         # The false FAIL: the block turned -8.9 deg and slid; the paper columns read these ends as T3 and T4.
         pose = self.pose("02_block_moved.png")

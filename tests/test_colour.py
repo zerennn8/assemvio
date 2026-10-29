@@ -139,11 +139,15 @@ class RealPhotoTests(unittest.TestCase):
         # hue 168-169). Two looks had the wire out of the board: their truth is empty.
         import json
         truth = json.loads((ROOT / "test_photos" / "truth.json").read_text())
-        names = sorted(n for n in truth if n.startswith("oct29_")) + ["04_edge_shadow.png"]
+        names = sorted(n for n in truth if n.startswith("oct29_140")) + ["04_edge_shadow.png"]   # the 14:05 run
         self.assertEqual(len(names), 8)
         for name in names:
             with self.subTest(name=name):
                 self.assertEqual(self.colour_obs(name), truth[name])
+
+    def test_oct29_after_the_block_moved(self):
+        self.assertEqual(self.colour_obs("oct29_144512.png"), {"T2": "red wire"})
+        self.assertEqual(self.colour_obs("oct29_145116.png"), {"T3": "red wire", "T4": "blue wire"})
 
     def test_overnight_static_scene(self):
         self.assertEqual(self.colour_obs("03_overnight_static.png"), {"T2": "red wire", "T3": "blue wire"})

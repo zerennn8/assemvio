@@ -236,7 +236,7 @@ class ViewGateTests(unittest.TestCase):
         self.assertTrue(view.ready, view.reason)
 
     def test_oct29_live_run_frames_have_no_hand(self):
-        names = sorted(f.name for f in (ROOT / "test_photos").glob("oct29_*.png"))
+        names = sorted(f.name for f in (ROOT / "test_photos").glob("oct29_140*.png"))   # the 14:05 run
         self.assertEqual(len(names), 7)
         for name in names:
             with self.subTest(name=name):
