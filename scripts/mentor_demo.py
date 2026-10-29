@@ -21,6 +21,8 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from knowforge.block import Block  # noqa: E402
+from knowforge.colour import colour_observation  # noqa: E402
+from knowforge.crosscheck import Look  # noqa: E402
 from knowforge.board import Board  # noqa: E402
 from knowforge.budget import BUDGET_ENV, DailyBudget  # noqa: E402
 from knowforge.mentor import Mentor, ViewGate  # noqa: E402
@@ -94,8 +96,12 @@ def main(argv):
         for r in rows:
             log.info("  %s (score %.2f): terminal %s, %s mm in front", r["part"], r["score"], r["zone"] or "none",
                      "n/a" if r["dist_mm"] is None else f"{r['dist_mm']:.1f}")
+        colour, colour_rows = colour_observation(norm, pose, block, SEG_PX_PER_MM)   # same frame, no API call
+        for r in colour_rows:
+            log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
+                     r["dist_mm"], r["area_mm2"])
         log.info("  saved %s.png and _ends.png; %s", stem, status())
-        return obs
+        return Look(obs, colour)
 
     try:
         cap = open_camera(cam)
