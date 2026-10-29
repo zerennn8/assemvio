@@ -1,0 +1,112 @@
+"""knowforge/colour.py: wires found by HSV alone (no SAM), assigned to block holes, as SAM's second witness."""
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from knowforge.block import Block, find_block
+from knowforge.board import Board
+from knowforge.colour import WIRE_COLOURS, colour_mask, colour_observation
+from knowforge.observe import classify_color
+
+ROOT = Path(__file__).resolve().parent.parent
+BOARD = Board.load(ROOT / "config" / "board_paper.json")
+BLOCK = Block.load(ROOT / "config" / "terminal_block.json")
+PX = 6
+GREEN, RED, BLUE, YELLOW, BLACK = (40, 170, 40), (40, 40, 200), (200, 80, 30), (30, 200, 220), (25, 25, 25)
+
+
+def scene(wires=(), block=True):
+    """Normalized board (paper 190) at PX px/mm: the block square to the paper with its hole-1 front corner at
+    (59, 92), and wires [(hole, color)] each with a black shroud from the block to 7 mm out, then the colored
+    insulation running away from the block."""
+    img = np.full((170 * PX, 170 * PX, 3), 190, np.uint8)
+    if block:
+        cv2.rectangle(img, (59 * PX, 74 * PX), (112 * PX, 92 * PX), GREEN, -1)
+    for hole, color in wires:
+        x = 59 + BLOCK.hole1_mm + (hole - 1) * BLOCK.pitch_mm
+        cv2.line(img, (round(x * PX), 92 * PX), (round(x * PX), 99 * PX), BLACK, round(2.5 * PX))
+        cv2.line(img, (round(x * PX), 99 * PX), (round((x - 20) * PX), 165 * PX), color, round(1.5 * PX))
+    return img
+
+
+def observe(img):
+    pose = find_block(img, PX, BOARD, BLOCK)
+    return colour_observation(img, pose, BLOCK, PX)
+
+
+class ColourMaskTests(unittest.TestCase):
+    def test_mask_is_a_stricter_classify_color(self):
+        # Everything the witness calls a colour, classify_color calls the same colour; not the other way round.
+        hsv = np.array([[[0, 200, 200], [175, 200, 200], [110, 200, 200], [28, 200, 200], [60, 200, 200],
+                         [0, 30, 200], [0, 200, 40], [110, 200, 40], [5, 80, 78], [110, 73, 92]]], np.uint8)
+        for colour in WIRE_COLOURS:
+            for pixel, hit in zip(hsv[0], colour_mask(hsv, colour)[0]):
+                if hit:
+                    self.assertEqual(classify_color(pixel), colour, (colour, pixel))
+
+    def test_shroud_pixels_are_not_wire(self):
+        # Medians of black-shroud pixels that read red / blue after the paper gains (10 Oct 28 frames):
+        # red-hued S 82 V 78, blue-hued S 73 V 92. Real insulation medians: red S 140 V 156, blue S 137 V 96.
+        hsv = np.array([[[5, 82, 78], [110, 73, 92], [175, 140, 156], [105, 137, 96]]], np.uint8)
+        self.assertEqual(list(colour_mask(hsv, "red")[0]), [False, False, True, False])
+        self.assertEqual(list(colour_mask(hsv, "blue")[0]), [False, False, False, True])
+
+    def test_black_and_green_are_not_wire_colours(self):
+        # Shrouds are black and the block is green: colour alone can't tell those from wires.
+        self.assertEqual(set(WIRE_COLOURS), {"red", "blue", "yellow"})
+
+
+class ColourObservationTests(unittest.TestCase):
+    def test_red_t2_blue_t3(self):
+        obs, rows = observe(scene([(2, RED), (3, BLUE)]))
+        self.assertEqual({s: o.part for s, o in obs.occupied.items()}, {"T2": "red wire", "T3": "blue wire"})
+        self.assertEqual(obs.occluded, set())
+        self.assertTrue(all(r["dist_mm"] < 9 for r in rows), rows)    # the colour starts 7 mm out
+
+    def test_yellow_and_a_far_hole(self):
+        obs, _ = observe(scene([(6, YELLOW)]))
+        self.assertEqual({s: o.part for s, o in obs.occupied.items()}, {"T6": "yellow wire"})
+
+    def test_a_thin_broken_up_wire_is_still_one_wire(self):
+        # Overnight frames: the red insulation shows ~0.6 mm wide in short pieces (~3 mm2 in all after the
+        # thresholds). A 1 mm close joins pieces 0.5 mm apart; the 2 mm2 floor keeps the joined wire.
+        img = scene()
+        x = round((59 + BLOCK.hole1_mm + BLOCK.pitch_mm) * PX)   # hole 2
+        for y0 in range(99, 107, 2):                              # 1.5 mm pieces, 0.5 mm gaps, 0.7 mm wide
+            cv2.rectangle(img, (x - 2, y0 * PX), (x + 2, round((y0 + 1.5) * PX)), RED, -1)
+        self.assertEqual({s: o.part for s, o in observe(img)[0].occupied.items()}, {"T2": "red wire"})
+
+    def test_black_wire_and_empty_board_are_not_seen(self):
+        self.assertEqual(observe(scene([(4, BLACK)]))[0].occupied, {})
+        self.assertEqual(observe(scene())[0].occupied, {})
+
+    def test_a_wire_lying_beyond_reach_is_not_in_a_hole(self):
+        img = scene()
+        cv2.line(img, (80 * PX, 110 * PX), (60 * PX, 160 * PX), RED, round(1.5 * PX))   # 18 mm out
+        self.assertEqual(observe(img)[0].occupied, {})
+
+
+class RealPhotoTests(unittest.TestCase):
+    def colour_obs(self, name):
+        from knowforge.normalize import normalize_paper, warp_board
+        from scripts.check_rig import _fit, _gray
+        img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
+        _, H = _fit(_gray(img), BOARD)
+        norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
+        obs, _ = colour_observation(norm, find_block(norm, PX, BOARD, BLOCK), BLOCK, PX)
+        return {s: o.part for s, o in obs.occupied.items()}
+
+    def test_baseline(self):
+        self.assertEqual(self.colour_obs("01_baseline.png"), {"T2": "red wire", "T3": "blue wire"})
+
+    def test_moved_block(self):
+        self.assertEqual(self.colour_obs("02_block_moved.png"), {"T2": "red wire", "T3": "blue wire"})
+
+    def test_overnight_static_scene(self):
+        self.assertEqual(self.colour_obs("03_overnight_static.png"), {"T2": "red wire", "T3": "blue wire"})
+
+
+if __name__ == "__main__":
+    unittest.main()
