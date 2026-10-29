@@ -24,7 +24,7 @@ from knowforge.board import ARUCO_DICT, Board  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
 PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
-WANT_W, WANT_H = 3840, 2160   # what we ask the camera for
+DEFAULT_SIZE = (1920, 1080)   # what we ask the camera for; 4K only when --size says so (USB 2 can't carry it)
 MIN_ROWS = 1080                # fewest rows accepted; the real requirement is rho
 MIN_RHO = 4.5                  # px per board mm the rig needs (fail below)
 OPEN_TIMEOUT_S = 5.0         # per backend, for open + first reads; a hung driver can't be interrupted
@@ -158,9 +158,9 @@ def _fourcc_str(cap):
     return s if s.isprintable() and s.strip() else "?"
 
 
-def _negotiate_blocking(index, factory, name, backend, abandoned):
-    """Open one backend, set MJPG BEFORE width/height (many UVC cameras only offer 4K in MJPG), ask for
-    3840x2160 and read what is really delivered. (cap or None, info); info["size"] None if no frames.
+def _negotiate_blocking(index, factory, name, backend, abandoned, size, set_fourcc):
+    """Open one backend, set MJPG BEFORE width/height (many UVC cameras only offer their big modes in MJPG;
+    skipped when set_fourcc is False), ask for `size` and read what is really delivered. (cap or None, info); info["size"] None if no frames.
 
     `abandoned` is set by the caller on timeout: the capture is then released here, once the driver lets go."""
     cap = factory(index, backend)
@@ -168,9 +168,10 @@ def _negotiate_blocking(index, factory, name, backend, abandoned):
         if not cap.isOpened():
             cap.release()
             return None, {"size": None, "fourcc": "?", "backend": name}
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, WANT_W)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, WANT_H)
+        if set_fourcc:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
         frame = None
         for _ in range(3):   # the first frames after a mode change can still be the old size
             ok, f = cap.read()
@@ -183,7 +184,7 @@ def _negotiate_blocking(index, factory, name, backend, abandoned):
             cap.release()
 
 
-def _negotiate(index, factory, name, backend):
+def _negotiate(index, factory, name, backend, size, set_fourcc=True):
     """_negotiate_blocking under a timeout. A camera driver can hang in open or read (it froze VS Code),
     and nothing in OpenCV can interrupt that, so the work runs in a daemon thread we stop waiting for.
     On timeout: print "camera N: timed out via X" and return (None, info with timed_out=True)."""
@@ -191,7 +192,7 @@ def _negotiate(index, factory, name, backend):
 
     def work():
         try:
-            box["result"] = _negotiate_blocking(index, factory, name, backend, abandoned)
+            box["result"] = _negotiate_blocking(index, factory, name, backend, abandoned, size, set_fourcc)
         except BaseException as e:   # re-raised in the caller's thread
             box["error"] = e
 
@@ -207,24 +208,34 @@ def _negotiate(index, factory, name, backend):
     return box["result"]
 
 
+def _negotiate_with_retry(index, factory, name, backend, size):
+    """_negotiate with MJPG first; if that times out (some drivers hang on the FOURCC request), try the
+    same backend once more without touching FOURCC."""
+    cap, info = _negotiate(index, factory, name, backend, size)
+    if info.get("timed_out"):
+        print(f"camera {index}: retrying {name} without setting FOURCC")
+        cap, info = _negotiate(index, factory, name, backend, size, set_fourcc=False)
+    return cap, info
+
+
 def _rows(info):
     return info["size"][1] if info["size"] else 0
 
 
-def _open_best(index, factory, reopen_min=None):
-    """DSHOW first; if it doesn't deliver 2160 rows, retry the index on MSMF. Returns (cap, info, tried).
+def _open_best(index, factory, size, reopen_min=None):
+    """DSHOW first; if it doesn't deliver the requested rows, retry the index on MSMF. Returns (cap, info, tried).
 
     cap is the best backend's open capture. If MSMF was worse than DSHOW, DSHOW is reopened only when it
     has at least reopen_min rows (None: never, list mode doesn't need the capture), else cap is None. The
     camera is never held open on two backends at once.
     """
-    cap, info = _negotiate(index, factory, *BACKENDS[0])
+    cap, info = _negotiate_with_retry(index, factory, *BACKENDS[0], size)
     tried = [info]
-    if (cap is None and not info.get("timed_out")) or _rows(info) >= WANT_H:
+    if (cap is None and not info.get("timed_out")) or _rows(info) >= size[1]:
         return cap, info, tried   # not opened at all: MSMF won't do better; a hang is worth one MSMF try
     if cap is not None:
         cap.release()
-    cap2, info2 = _negotiate(index, factory, *BACKENDS[1])
+    cap2, info2 = _negotiate_with_retry(index, factory, *BACKENDS[1], size)
     tried.append(info2)
     if cap2 is not None and _rows(info2) >= _rows(info):
         return cap2, info2, tried
@@ -232,17 +243,17 @@ def _open_best(index, factory, reopen_min=None):
         cap2.release()
     if reopen_min is None or _rows(info) < reopen_min:
         return None, info, tried
-    cap3, info3 = _negotiate(index, factory, *BACKENDS[0])   # MSMF was worse: go back to DSHOW
+    cap3, info3 = _negotiate_with_retry(index, factory, *BACKENDS[0], size)   # MSMF was worse: go back to DSHOW
     return cap3, info3, tried
 
 
-def open_camera(index, factory=cv2.VideoCapture, min_rows=MIN_ROWS):
-    """Open camera `index`, ask for MJPG 3840x2160, print what was delivered and by which backend.
+def open_camera(index, factory=cv2.VideoCapture, min_rows=MIN_ROWS, size=DEFAULT_SIZE):
+    """Open camera `index`, ask for MJPG at `size` (default 1920x1080), print what was delivered and by which backend.
 
-    DSHOW first, MSMF if DSHOW stays below 2160 rows. Fewer than min_rows rows is a RigError. Rows are
+    DSHOW first, MSMF if DSHOW delivers fewer rows than asked. Fewer than min_rows rows is a RigError. Rows are
     only a sanity floor: whether the rig is good enough is decided by rho (MIN_RHO), not by the size.
     """
-    cap, info, tried = _open_best(index, factory, reopen_min=min_rows)
+    cap, info, tried = _open_best(index, factory, size, reopen_min=min_rows)
     if all(t["size"] is None for t in tried):
         raise RigError(f"camera {index} did not open or delivered no frames")
     for t in tried[:-1] if cap is not None and info is tried[-1] else tried:
@@ -252,20 +263,20 @@ def open_camera(index, factory=cv2.VideoCapture, min_rows=MIN_ROWS):
         if cap is not None:
             cap.release()
         got = ", ".join(f"{t['backend']} {t['size'][0]}x{t['size'][1]}" for t in tried if t["size"])
-        raise RigError(f"camera {index} delivered {got}; need {min_rows} rows (asked {WANT_W}x{WANT_H})")
+        raise RigError(f"camera {index} delivered {got}; need {min_rows} rows (asked {size[0]}x{size[1]})")
     w, h = info["size"]
-    print(f"camera {index} delivered {w}x{h} {info['fourcc']} via {info['backend']} (asked {WANT_W}x{WANT_H})")
+    print(f"camera {index} delivered {w}x{h} {info['fourcc']} via {info['backend']} (asked {size[0]}x{size[1]})")
     return cap
 
 
-def list_cameras(factory=cv2.VideoCapture, indices=range(5)):
-    """Try each index the way open_camera does (MJPG, 4K, DSHOW then MSMF) and print what each delivers.
+def list_cameras(factory=cv2.VideoCapture, indices=range(5), size=DEFAULT_SIZE):
+    """Try each index the way open_camera does (MJPG, `size`, DSHOW then MSMF) and print what each delivers.
 
     {index: {"size", "fourcc", "backend"} or None}. The camera is released straight away.
     """
     result = {}
     for i in indices:
-        cap, _, tried = _open_best(i, factory)
+        cap, _, tried = _open_best(i, factory, size)
         if cap is not None:
             cap.release()
         best = max((t for t in tried if t["size"]), key=_rows, default=None)
@@ -327,6 +338,16 @@ def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOT
             return 0 if rho_ok(report) else 1
 
 
+def _size_arg(text):
+    try:
+        w, h = (int(v) for v in text.lower().split("x"))
+        if w > 0 and h > 0:
+            return w, h
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"{text!r} is not WxH, e.g. 1920x1080")
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="check_rig.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("frame", nargs="?", help="saved frame (file mode)")
@@ -335,6 +356,8 @@ def main(argv):
     ap.add_argument("--live", action="store_true", help="live camera overlay")
     ap.add_argument("--list", action="store_true", help="list cameras 0-4 and their delivered resolution")
     ap.add_argument("--cam", type=int, default=0, help="camera index for --live")
+    ap.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH",
+                    help="resolution to request (default 1920x1080); 4K only if you say 3840x2160")
     ap.add_argument("--min-rows", type=int, default=MIN_ROWS,
                     help="fewest frame rows --live accepts (default 1080); rho decides pass/fail")
     args = ap.parse_args(argv[1:])
@@ -342,12 +365,12 @@ def main(argv):
         ap.error("give exactly one of: a frame file, --live, --list")
 
     if args.list:
-        list_cameras()
+        list_cameras(size=args.size)
         return 0
     try:
         board = Board.load(args.config or args.config_pos or DEFAULT_CONFIG)
         if args.live:
-            cap = open_camera(args.cam, min_rows=args.min_rows)
+            cap = open_camera(args.cam, min_rows=args.min_rows, size=args.size)
             try:
                 return run_live(cap, board)
             finally:
