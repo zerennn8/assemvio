@@ -6,7 +6,7 @@
 
 Spending rules (builder's calls, Oct 28): SAM runs only after the worker says the step is done (key n), and
 only on a frame that has been still for STILL_S, shows all four markers, and has no hand on the board. Each
-step gets at most MAX_RECHECKS automatic re-looks; after that the worker presses n again. "Checking." is
+n press gets at most MAX_RECHECKS automatic re-looks; after that the worker presses n again. "Checking." is
 said before every SAM call, so the pause has a reason.
 
 Rechecks only follow VERIFYING (the verifier wants another look at a scene it already has a reading of).
@@ -29,7 +29,7 @@ from .verifier import StepVerifier
 
 log = logging.getLogger("knowforge.mentor")
 
-MAX_RECHECKS = 2      # per step (builder, Oct 28). A clean step needs pass_frames = 3 looks: n + 2 rechecks.
+MAX_RECHECKS = 1      # per n press (builder, Oct 29). With pass_frames = 3 a clean step takes two presses.
 STILL_S = 1.0         # the frame must have been still this long before SAM sees it
 # Mean absolute grey-level change, on a 160 px wide copy, that counts as motion. Sensor noise averages
 # out to well under 1 level at that size; a hand moving through the view is tens. A guess: tune on the rig.
@@ -90,7 +90,7 @@ def say_instruction(step, verdict=None):
         return f"Not sure what's in {' and '.join(slots)}. Clear the view, then press n."
     if verdict.state == "UNKNOWN":
         return "Not sure. The camera can't check this step."
-    return "Not sure yet. Press n to look again."   # VERIFYING with no rechecks left
+    return "Not sure yet. Press n again."   # VERIFYING with no rechecks left
 
 
 # ---------------------------------------------------------------- view gate
@@ -211,7 +211,7 @@ class Mentor:
         if self.done:
             return
         if ch == "n":
-            self.wanted = True
+            self.wanted, self.rechecks = True, 0
             self.status = f"step {self.step.id}: waiting for a clear view"
         elif ch == "?":
             # Repeat what matters now: the problem if the last check found one, else the instruction.

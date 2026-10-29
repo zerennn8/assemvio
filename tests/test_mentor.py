@@ -245,21 +245,33 @@ class MentorTests(unittest.TestCase):
             if e == "SAM":
                 self.assertEqual(self.events[i - 1], "Checking.")
 
-    def test_clean_step_passes_in_three_looks_and_says_the_next_step(self):
-        m = self.make(obs(T2="red wire"))
+    def press_n(self, m):
         m.key("n")
         self.run_frames(m)
-        self.assertEqual(self.perceive.calls, 3)   # pass_frames = 3: the first look + 2 rechecks
+
+    def test_one_press_is_at_most_two_looks(self):
+        # Builder, Oct 29: max 1 recheck per n press. pass_frames = 3, so a clean step is not done yet.
+        m = self.make(obs(T2="red wire"))
+        self.press_n(m)
+        self.assertEqual(self.perceive.calls, 2)
+        self.assertEqual(self.said()[-1], "Not sure yet. Press n again.")
+        self.assertEqual(m.k, 0)
+
+    def test_clean_step_passes_on_the_second_press_and_says_the_next_step(self):
+        m = self.make(obs(T2="red wire"))
+        self.press_n(m)
+        self.press_n(m)
+        self.assertEqual(self.perceive.calls, 3)   # pass_frames = 3: 2 looks, then 1 on the second press
         self.assertEqual(self.said()[-2:], ["Step 1 done.", "Blue wire into terminal 3."])
         self.assertEqual(m.k, 1)
 
     def test_full_run_through_both_steps(self):
         m = self.make(obs(T2="red wire"))
-        m.key("n")
-        self.run_frames(m)
+        self.press_n(m)
+        self.press_n(m)
         self.perceive.results = [obs(T2="red wire", T3="blue wire")]
-        m.key("n")
-        self.run_frames(m)
+        self.press_n(m)
+        self.press_n(m)
         self.assertEqual(self.perceive.calls, 6)
         self.assertEqual(self.said()[-2:], ["Step 2 done.", "All steps done."])
         self.assertTrue(m.done)
@@ -275,15 +287,13 @@ class MentorTests(unittest.TestCase):
         self.assertEqual(self.said()[-1], "Terminal 2 has the blue wire. It needs the red wire. Fix it, then press n.")
         self.assertEqual(m.k, 0)
 
-    def test_no_more_than_two_rechecks_per_step(self):
-        # clean, flag, clean: still VERIFYING after the 2 rechecks, so it stops and says so.
-        m = self.make(obs(T2="red wire"), obs(T2="blue wire"), obs(T2="red wire"), obs(T2="red wire"))
-        m.key("n")
-        self.run_frames(m)
-        self.assertEqual(self.perceive.calls, 3)
+    def test_each_press_gets_its_own_recheck(self):
+        # flag, clean: VERIFYING after 2 looks, so it stops; the next press may look twice again.
+        m = self.make(obs(T2="blue wire"), obs(T2="red wire"), obs(T2="red wire"), obs(T2="red wire"))
+        self.press_n(m)
+        self.assertEqual(self.perceive.calls, 2)
         self.assertTrue(self.said()[-1].startswith("Not sure"))
-        m.key("n")                                 # the worker asks again: one more look, no new rechecks
-        self.run_frames(m)
+        self.press_n(m)
         self.assertEqual(self.perceive.calls, 4)
 
     def test_empty_slot_says_what_is_missing_without_rechecking(self):
