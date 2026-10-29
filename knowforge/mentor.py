@@ -62,34 +62,56 @@ def _placement_words(step):
     return " ".join(f"{p.part[:1].upper()}{p.part[1:]} into {_terminal(s)}." for s, p in step.place.items())
 
 
+def _cap(text):
+    return text[:1].upper() + text[1:]
+
+
+def _number(slot):
+    return slot[1:] if slot[:1] == "T" and slot[1:].isdigit() else slot
+
+
+def _fix(verdict):
+    """One action for a FAIL, at most 8 words (builder, Oct 29). Priority: a misplaced part whose own slot is
+    empty (one move fixes both, and names the empty slot); a part with no place yet comes out; a wrong part
+    with nowhere to go is named by what the slot needs; a turned part is turned."""
+    errors = sorted(verdict.errors, key=lambda e: (len(e["slot"]), e["slot"]))
+    for e in errors:
+        if e["kind"] in ("wrong_part", "unexpected"):
+            home = next((s for s, part in sorted(verdict.expected.items())
+                         if part == e["observed"] and s != e["slot"]), None)
+            if home in verdict.missing:
+                return f"Move {e['observed']} from {_terminal(e['slot'])} to {_number(home)}."
+    for e in errors:
+        if e["kind"] == "unexpected":
+            return f"Take {e['observed']} out of {_terminal(e['slot'])}."
+    for e in errors:
+        if e["kind"] == "wrong_part":
+            return f"{_cap(_terminal(e['slot']))} needs the {e['expected']}."
+    return f"Turn the part in {_terminal(errors[0]['slot'])}."   # orientation or polarity
+
+
 def say_instruction(step, verdict=None):
     """The words for a step: its instruction (verdict None), or what the verdict on it means.
 
     Templates for now. Muse Spark replaces this function with the same arguments and a string back; the
-    verdict's structured errors are what it puts into words. Code has already decided everything said here."""
+    verdict's structured errors and expected map are what it puts into words. Code has already decided
+    everything said here. A fix is one action of at most 8 words; the worker hears the next one after the
+    next check."""
     if verdict is None:
         return step.instruction or _placement_words(step)
     if verdict.state == "PASS":
         return f"Step {step.id} done."
     if verdict.state == "FAIL":
-        words = []
-        for e in verdict.errors:
-            t = _terminal(e["slot"])
-            if e["kind"] == "wrong_part":
-                words.append(f"{t[:1].upper()}{t[1:]} has the {e['observed']}. It needs the {e['expected']}.")
-            elif e["kind"] == "unexpected":
-                words.append(f"Take the {e['observed']} out of {t}. Nothing goes there yet.")
-            else:   # orientation or polarity
-                words.append(f"The part in {t} is the wrong way round.")
-        return " ".join(words + ["Fix it, then press n."])
+        return _fix(verdict)
     if verdict.state == "INCOMPLETE":
-        return " ".join(f"I don't see the {step.place[s].part} in {_terminal(s)} yet." if s in step.place
-                        else f"I don't see anything in {_terminal(s)} yet." for s in verdict.missing)
+        s = verdict.missing[0]
+        part = verdict.expected.get(s) or (step.place[s].part if s in step.place else None)
+        return f"{_cap(_terminal(s))} is empty: add {part}." if part else f"{_cap(_terminal(s))} is empty."
     if verdict.state == "UNKNOWN" and verdict.reason.startswith("can't see:"):
-        slots = [_terminal(s.strip()) for s in verdict.reason.split(":", 1)[1].split(",")]
-        return f"Not sure what's in {' and '.join(slots)}. Clear the view, then press n."
+        first = verdict.reason.split(":", 1)[1].split(",")[0].strip()
+        return f"Not sure: clear {_terminal(first)}, press n."
     if verdict.state == "UNKNOWN":
-        return "Not sure. The camera can't check this step."
+        return "Not sure: camera can't check this."
     return "Not sure yet. Press n again."   # VERIFYING with no rechecks left
 
 
