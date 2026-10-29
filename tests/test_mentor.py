@@ -227,7 +227,7 @@ class MentorTests(unittest.TestCase):
     def make(self, *results):
         self.events = []
         self.perceive = FakePerceive(self.events, *results)
-        m = Mentor(PLAN, perceive=self.perceive, speak=self.events.append)
+        m = Mentor(PLAN, perceive=self.perceive, speak=self.events.append, cue=lambda: self.events.append("TICK"))
         m.start()
         return m
 
@@ -236,7 +236,7 @@ class MentorTests(unittest.TestCase):
             m.frame("frame", view)
 
     def said(self):
-        return [e for e in self.events if e != "SAM"]
+        return [e for e in self.events if e not in ("SAM", "TICK")]
 
     def test_start_says_step_one(self):
         self.make(obs())
@@ -255,13 +255,16 @@ class MentorTests(unittest.TestCase):
         m.frame("frame", READY)
         self.assertEqual(self.perceive.calls, 1)
 
-    def test_checking_is_said_before_every_sam_call(self):
+    def test_a_tick_starts_every_sam_call_and_nothing_is_said(self):
+        # Builder, Oct 29: a short tick, played in parallel with the SAM call, replaces the spoken "Checking.".
         m = self.make(obs(T2="red wire"))
         m.key("n")
         self.run_frames(m)
+        self.assertEqual(self.events.count("TICK"), self.events.count("SAM"))
         for i, e in enumerate(self.events):
             if e == "SAM":
-                self.assertEqual(self.events[i - 1], "Checking.")
+                self.assertEqual(self.events[i - 1], "TICK")
+        self.assertNotIn("Checking.", self.events)
 
     def press_n(self, m):
         m.key("n")
