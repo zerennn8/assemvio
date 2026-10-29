@@ -22,7 +22,7 @@ The voice packages (`sounddevice`, `pynput`, `pyttsx3`) are pinned in the main `
 `.env` (never commit it):
 
 ```
-MODEL_API_KEY=<from Zeren>
+META_API_KEY=<from Zeren>
 MAX_API_CALLS=30
 # optional
 VOICE_KEYWORDS=JST connector,breadboard   # bias recognition toward part names

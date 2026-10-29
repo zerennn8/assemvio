@@ -5,7 +5,7 @@ is never logged and never shown in ``repr``.
 
 Keys read from ``.env``:
 
-    MODEL_API_KEY=...          required for any API call
+    META_API_KEY=...           required for any API call
     MAX_API_CALLS=30           hard cap on billed API calls per process
     VOICE_SILENCE_DBFS=-42     optional: frame level that counts as "voice"
     VOICE_KEYWORDS=a,b,c       optional: words to bias recognition toward
@@ -112,16 +112,16 @@ def load_config(env_file: Path | None = None) -> VoiceConfig:
     path = env_file or find_env_file()
     env: dict[str, str] = {}
     if path is None:
-        log.warning("No .env file found; copy .env.example to .env and fill in MODEL_API_KEY")
+        log.warning("No .env file found; create .env at the repo root with META_API_KEY")
     else:
         try:
             env = parse_env_file(path)
         except OSError as exc:
             log.error("Could not read %s: %s", path, exc)
 
-    api_key = env.get("MODEL_API_KEY") or None
+    api_key = env.get("META_API_KEY") or None
     if not api_key:
-        log.warning("MODEL_API_KEY is not set in .env; API calls will be skipped")
+        log.warning("META_API_KEY is not set in .env; API calls will be skipped")
 
     max_calls_raw = env.get("MAX_API_CALLS", os.environ.get("MAX_API_CALLS"))
     if max_calls_raw is None:
