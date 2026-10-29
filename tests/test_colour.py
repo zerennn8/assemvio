@@ -90,6 +90,14 @@ class ColourObservationTests(unittest.TestCase):
         cv2.rectangle(img, (round((x - 2.5) * PX), round(99 * PX)), (round((x + 2.5) * PX), round(99.7 * PX)), BLUE, -1)
         self.assertEqual(observe(img)[0].occupied, {})
 
+    def test_a_shroud_at_the_block_face_is_not_a_wire(self):
+        # Oct 29: the red wire's black shroud read blue from ~1 mm to 6-9 mm out (runs 5-8 mm, so the 4 mm rule
+        # keeps it). Builder: insulation must reach >= 10 mm from the block face. Every real wire reached > 12 mm.
+        img = scene()
+        x = 59 + BLOCK.hole1_mm + BLOCK.pitch_mm                           # hole 2
+        cv2.rectangle(img, (round((x - 1) * PX), round(93 * PX)), (round((x + 1) * PX), round(100 * PX)), BLUE, -1)
+        self.assertEqual(observe(img)[0].occupied, {})
+
     def test_a_wire_that_starts_near_the_reach_limit_still_counts(self):
         # Its 4 mm run is measured past the 15 mm reach, so a wire first seen 13 mm out isn't cut short.
         img = scene()

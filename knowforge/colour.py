@@ -34,9 +34,11 @@ MIN_AREA_MM2 = 2.0
 # Real insulation runs away from the block; printed ink in front of it (zone labels, ticks) doesn't. Oct 29 live
 # run: the label "T2 - (black lead)" read blue in front of T4 as a stroke 0.5-0.7 mm tall, while real wires ran
 # 3-56 mm. A blob must run >= MIN_RUN_MM away from the block (builder), measured out to reach + CONTINUE_MM so
-# a wire first seen near the reach limit isn't cut short. Black shrouds also run 5-8 mm from the block face and
-# are NOT caught by this rule.
+# a wire first seen near the reach limit isn't cut short. Black shrouds can read as a colour too, running 5-8 mm
+# from the block face, which the run rule keeps; so insulation must also reach >= MIN_REACH_MM from the face
+# (builder, Oct 29): shrouds ended by 8.7 mm, every real wire reached past 12 mm.
 MIN_RUN_MM = 4.0
+MIN_REACH_MM = 10.0
 CONTINUE_MM = 10.0
 
 
@@ -78,6 +80,8 @@ def colour_observation(norm, pose, block, px_per_mm, reach_mm=15.0):
             run = float(front[blob].max() - front[blob].min())
             if run < MIN_RUN_MM:
                 continue   # a stroke with no continuation away from the block: ink, not insulation
+            if front[blob].max() < MIN_REACH_MM:
+                continue   # ends at the block face: a shroud, not insulation
             end = pts[blob][np.argmin(front[blob])]
             slot, _, dist = assign(end, pose, block, reach_mm)
             part = f"{colour} wire"
