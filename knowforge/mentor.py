@@ -26,7 +26,7 @@ from .answer import build_context
 from .block import Block, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
-from .normalize import PAPER_TARGET, normalize_paper, warp_board
+from .normalize import normalize_paper, warp_board
 from .crosscheck import CrossCheckVerifier
 
 log = logging.getLogger("knowforge.mentor")
@@ -39,17 +39,25 @@ STILL_TAU = 3.0
 STILL_WIDTH = 160
 
 # Hand check, on the paper-normalized board at GATE_PX_PER_MM. A pixel is "not paper" if any channel is more
-# than NOT_PAPER_DEV from the paper target (190). The terminal block, found by color where it is now (grown by
+# than NOT_PAPER_DEV from the LOCAL paper colour: the median of a BG_MM window around it. One paper target
+# (190) was not enough: on Oct 29 the lamp's falloff left paper at the board's edge ~60 levels off it, and the
+# gate saw a 200-580 mm2 "not paper" band there and said "hand in view". A 60 mm window follows smooth lamp
+# gradients but not a finger (a 25 mm finger covers under half of it). The terminal block, found by color where it is now (grown by
 # BLOCK_GROW_MM to cover its shrouds and plugs), and the markers (+ MARKER_MARGIN_MM) are ignored. An
-# opening of OPEN_MM wipes out wires and printed lines (1-2 mm wide); what survives and covers at least
-# HAND_MIN_MM2 is a hand. On test_photos/01_baseline.png the largest blob left is 63 mm2; 600 mm2 is about a
-# fingertip (15 x 40 mm). Your call to tune: there is no real photo with a hand yet.
+# opening of OPEN_MM wipes out wires and printed lines (1-2 mm wide). What survives is a hand only if it is
+# WIDE (builder, Oct 29): at least THIN_MM across at its widest (a wire with its shadow is ~6 mm, a fingertip
+# ~15 mm; thinner things are never hands), and either EDGE_WIDTH_MM wide where it crosses the board edge (a
+# hand reaches in from outside) or HAND_MIN_MM2 in area. No real photo with a hand yet: tune on one.
 GATE_PX_PER_MM = 2
 NOT_PAPER_DEV = 60
+BG_MM = 60
 BLOCK_GROW_MM = 10
 MARKER_MARGIN_MM = 2
 OPEN_MM = 5
-HAND_MIN_MM2 = 600
+THIN_MM = 10.0
+EDGE_WIDTH_MM = 15.0
+EDGE_MM = 1.0     # within this of the board border counts as crossing the edge
+HAND_MIN_MM2 = 400
 
 PROBLEMS = {"FAIL", "INCOMPLETE", "UNKNOWN"}
 
@@ -164,7 +172,8 @@ def _box(mask, rect_mm, px_per_mm):
 def hand_in_view(norm, board, block_mask, px_per_mm=GATE_PX_PER_MM):
     """(hand?, largest blob in mm2) on a paper-normalized top-down board image. block_mask: the block's
     pixels (BlockPose.mask), ignored after growing by BLOCK_GROW_MM."""
-    not_paper = np.abs(norm.astype(np.int16) - PAPER_TARGET).max(axis=2) > NOT_PAPER_DEV
+    background = cv2.medianBlur(norm, round(BG_MM * px_per_mm) | 1)   # local paper colour
+    not_paper = np.abs(norm.astype(np.int16) - background.astype(np.int16)).max(axis=2) > NOT_PAPER_DEV
     ignore = np.zeros_like(not_paper)
     for cx, cy in board.markers.values():
         s = board.marker_size_mm / 2 + MARKER_MARGIN_MM
@@ -173,9 +182,28 @@ def hand_in_view(norm, board, block_mask, px_per_mm=GATE_PX_PER_MM):
     ignore |= cv2.dilate(block_mask.astype(np.uint8), np.ones((g, g), np.uint8)) > 0
     k = max(1, round(OPEN_MM * px_per_mm))
     opened = cv2.morphologyEx((not_paper & ~ignore).astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
-    n, _, stats, _ = cv2.connectedComponentsWithStats(opened)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
     largest = float(stats[1:, cv2.CC_STAT_AREA].max()) / px_per_mm ** 2 if n > 1 else 0.0
-    return largest >= HAND_MIN_MM2, largest
+    e = max(1, round(EDGE_MM * px_per_mm))
+    for i in range(1, n):
+        blob = labels == i
+        width = 2 * float(cv2.distanceTransform(blob.astype(np.uint8), cv2.DIST_L2, 5).max()) / px_per_mm
+        if width < THIN_MM:
+            continue   # thin and elongated: a wire, never a hand
+        area = stats[i, cv2.CC_STAT_AREA] / px_per_mm ** 2
+        if area >= HAND_MIN_MM2 or _edge_width(blob, e) / px_per_mm >= EDGE_WIDTH_MM:
+            return True, largest
+    return False, largest
+
+
+def _edge_width(blob, e):
+    """px: the longest stretch of the image border (within e px of it) that the blob covers."""
+    best = 0
+    for strip, axis in ((blob[:e, :], 1), (blob[-e:, :], 1), (blob[:, :e], 0), (blob[:, -e:], 0)):
+        hit = np.flatnonzero(strip.any(axis=1 - axis))
+        if hit.size:
+            best = max(best, int(hit.max() - hit.min() + 1))
+    return best
 
 
 class ViewGate:
