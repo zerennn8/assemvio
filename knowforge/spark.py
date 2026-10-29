@@ -41,8 +41,11 @@ MAX_CALLS = 30                    # Spark's own daily cap, separate from SAM's M
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CACHE = ROOT / "cache" / "spark"   # gitignored: replies and the daily ledger
 PRICE_IN, PRICE_CACHED, PRICE_OUT = 1.25e-6, 0.15e-6, 4.25e-6   # $ per token, Standard pay-as-you-go
-MAX_COMPLETION_TOKENS = 400       # answers are <= 2 sentences; a plan is a few hundred tokens
-REASONING_EFFORT = "low"          # short, grounded answers; reasoning tokens are billed as output
+# max_completion_tokens counts reasoning tokens too. Oct 29, live: 400 at reasoning "low" gave 398 reasoning
+# tokens and empty content (finish_reason "length") on all 4 calls. "minimal" reasoning + 2048 leaves room;
+# worst case 2048 x $4.25/1M = $0.0087 per call.
+MAX_COMPLETION_TOKENS = 2048
+REASONING_EFFORT = "minimal"
 JPEG_QUALITY = 90
 TIMEOUT_S = 60
 
@@ -131,6 +134,16 @@ class SparkClient:
                 msg = (resp.text or "")[:300]
             raise SparkError(f"{MODEL} HTTP {resp.status_code}: {msg}")
         data = resp.json()
+        try:   # checked before parsing, so a cut-off structured reply says so instead of "bad JSON"
+            choice = data["choices"][0]
+            cut_off = not (choice["message"]["content"] or "").strip() and choice.get("finish_reason") == "length"
+        except (KeyError, IndexError, TypeError):
+            cut_off = False
+        if cut_off:
+            u = data.get("usage") or {}
+            raise SparkError(f"{MODEL} reply cut off: max_completion_tokens {max_completion_tokens} spent "
+                             f"({(u.get('completion_tokens_details') or {}).get('reasoning_tokens', '?')} on "
+                             f"reasoning) before any text; not cached")
         reply = self._reply(data, json_schema, latency, cached=False)   # parse before caching: bad JSON isn't kept
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cached.write_text(json.dumps({"response": data, "latency_s": round(latency, 3)}), encoding="utf-8")

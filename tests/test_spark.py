@@ -21,10 +21,10 @@ class FakeResponse:
         return self._body
 
 
-def reply(content="T2 holds the red wire.", prompt=812, completion=95, reasoning=40, cached=0):
+def reply(content="T2 holds the red wire.", prompt=812, completion=95, reasoning=40, cached=0, finish="stop"):
     return FakeResponse(200, {
         "id": "chatcmpl-1", "object": "chat.completion", "model": MODEL,
-        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": content}}],
+        "choices": [{"index": 0, "finish_reason": finish, "message": {"role": "assistant", "content": content}}],
         "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion,
                   "completion_tokens_details": {"reasoning_tokens": reasoning},
                   "prompt_tokens_details": {"cached_tokens": cached}}})
@@ -141,6 +141,27 @@ class SparkTests(unittest.TestCase):
             c.ask([{"role": "user", "content": "q"}])
         self.assertEqual(len(self.post.calls), 1)
         self.assertFalse(list(self.dir.glob("*.json.cache")))
+
+    def test_reasoning_that_eats_the_whole_budget_is_an_error_not_an_empty_answer(self):
+        # Oct 29, live: max_completion_tokens 400 at reasoning "low" -> 398 reasoning tokens, content "",
+        # finish_reason "length", on all 4 calls. That must not be cached or passed on as an answer.
+        c = self.client(reply(content="", completion=400, reasoning=398, finish="length"), reply("fixed"))
+        with self.assertRaisesRegex(SparkError, "cut off"):
+            c.ask([{"role": "user", "content": "q"}])
+        self.assertEqual(c.ask([{"role": "user", "content": "q"}]).text, "fixed")   # not served from cache
+        self.assertEqual(len(self.post.calls), 2)
+
+    def test_a_cut_off_structured_reply_says_cut_off_not_bad_json(self):
+        c = self.client(reply(content="", completion=400, reasoning=398, finish="length"))
+        with self.assertRaisesRegex(SparkError, "cut off"):
+            c.ask([{"role": "user", "content": "q"}], json_schema={"name": "A", "schema": {"type": "object"}})
+
+    def test_defaults_leave_room_to_answer(self):
+        c = self.client(reply())
+        c.ask([{"role": "user", "content": "q"}])
+        body = self.post.calls[0]["json"]
+        self.assertEqual(body["reasoning_effort"], "minimal")
+        self.assertGreaterEqual(body["max_completion_tokens"], 2048)
 
     def test_key_never_in_repr_or_logs(self):
         c = self.client(reply())
