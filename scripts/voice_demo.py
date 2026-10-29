@@ -45,7 +45,7 @@ def main() -> int:
                         datefmt="%H:%M:%S")
     client = get_client()
     if not client.config.api_key:
-        print("MODEL_API_KEY is missing from .env. Copy .env.example to .env and fill it in.")
+        print("META_API_KEY is missing from .env (repo root).")
         return 1
 
     print("\nHold SPACE and speak, release to stop. Esc quits.")

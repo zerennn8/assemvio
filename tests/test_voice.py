@@ -129,27 +129,35 @@ class ConfigTests(VoiceTest):
     def test_env_parsing_handles_comments_quotes_and_export(self):
         env = self.tmp / ".env"
         env.write_text(
-            "# comment\n\nexport MODEL_API_KEY='abc 123'\nMAX_API_CALLS=12  # inline\n"
+            "# comment\n\nexport META_API_KEY='abc 123'\nMAX_API_CALLS=12  # inline\n"
             'VOICE_KEYWORDS="JST connector, breadboard"\n'
         )
         values = parse_env_file(env)
-        self.assertEqual(values["MODEL_API_KEY"], "abc 123")
+        self.assertEqual(values["META_API_KEY"], "abc 123")
         self.assertEqual(values["MAX_API_CALLS"], "12")
         config = load_config(env)
         self.assertEqual(config.api_key, "abc 123")
         self.assertEqual(config.max_api_calls, 12)
         self.assertEqual(config.keywords, ("JST connector", "breadboard"))
 
+    def test_key_comes_from_meta_api_key(self):
+        # The project's .env holds META_API_KEY (the same key perceive.py uses); MODEL_API_KEY is not read.
+        env = self.tmp / ".env"
+        env.write_text(f"META_API_KEY={FAKE_KEY}\nMAX_API_CALLS=5\n")
+        self.assertEqual(load_config(env).api_key, FAKE_KEY)
+        env.write_text(f"MODEL_API_KEY={FAKE_KEY}\nMAX_API_CALLS=5\n")
+        self.assertIsNone(load_config(env).api_key)
+
     def test_config_repr_never_shows_key(self):
         env = self.tmp / ".env"
-        env.write_text(f"MODEL_API_KEY={FAKE_KEY}\nMAX_API_CALLS=5\n")
+        env.write_text(f"META_API_KEY={FAKE_KEY}\nMAX_API_CALLS=5\n")
         config = load_config(env)
         self.assertNotIn(FAKE_KEY, repr(config))
         self.assertNotIn(FAKE_KEY, str(config))
 
     def test_bad_max_api_calls_falls_back(self):
         env = self.tmp / ".env"
-        env.write_text("MODEL_API_KEY=x\nMAX_API_CALLS=lots\n")
+        env.write_text("META_API_KEY=x\nMAX_API_CALLS=lots\n")
         self.assertEqual(load_config(env).max_api_calls, 30)
 
 

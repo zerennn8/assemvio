@@ -11,7 +11,7 @@ Rules this enforces (docs/VOICE_SPEC.md + onboarding):
 
 API shape (dev.meta.ai/docs/speech-to-text, checked 2026-10-28):
   POST https://api.meta.ai/v1/asr/transcribe
-  Authorization: Bearer <MODEL_API_KEY>
+  Authorization: Bearer <META_API_KEY>
   multipart/form-data:
     request = {"model": ..., "mode": ..., "audioEncoding": "WAV", ...}  (application/json)
     audio   = <the WAV file>
@@ -125,7 +125,7 @@ class TranscribeClient:
             return cached
 
         if not self.config.api_key:
-            log.error("MODEL_API_KEY missing from .env; not calling the API")
+            log.error("META_API_KEY missing from .env; not calling the API")
             return None
         if len(wav_bytes) > API_MAX_BODY_BYTES - 64 * 1024:
             log.error("Audio is %.1f MB; the API limit is 32 MB per request", len(wav_bytes) / 1e6)
