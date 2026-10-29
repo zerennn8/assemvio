@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from knowforge.block import Block, BlockPose
 from knowforge.board import Board
 from knowforge.observe import Detection
 from scripts import perceive_photo
@@ -16,6 +17,7 @@ from tests.test_check_rig import board_px, warped_page
 from tests.test_perceive import capture
 
 PX = perceive_photo.SEG_PX_PER_MM
+BLOCK = Block.load()
 RED, BLUE, SHROUD = (30, 30, 220), (220, 40, 30), (20, 20, 20)
 
 
@@ -58,52 +60,73 @@ def wire_mm(points, width_mm=1.5):
     return m > 0
 
 
+def pose_at(p0=(59.0, 92.0), angle_deg=0.0):
+    """A block pose: hole 1 end at p0 (front corner), axis at angle_deg, front edge through p0."""
+    a = np.radians(angle_deg)
+    u = np.array([np.cos(a), np.sin(a)])
+    return BlockPose(np.array(p0, float), u, np.array([-u[1], u[0]]), 53.0, 18.0, angle_deg, None)
+
+
 class TerminalTest(unittest.TestCase):
-    # Paper board: strip body y 76..86, zones y 86..92, so the front edge is y = 92 and wires come from below.
-    # Slot columns are 5 mm wide from x = 65: T1 65-70, T2 70-75, T3 75-80, T4 80-85, T5 85-90, T6 90-95.
+    # Block square to the paper with its hole-1 front corner at (59, 92): front edge y = 92, wires come from
+    # below. Holes at x = 59 + 8.2 + 5.08 (i - 1): T2 72.3, T3 77.4, T4 82.4; T1/T2 boundary at x 69.74.
     def setUp(self):
-        self.board = Board.from_dict(board_dict())
+        self.pose = pose_at()
+
+    def terminal(self, points, width_mm=1.5, pose=None):
+        return wire_terminal(wire_mm(points, width_mm), pose or self.pose, BLOCK, PX)
 
     def test_threshold_is_15_mm(self):
         # Builder, Oct 29: wire ends were seen up to 9.1 mm in front of the block; 12 left too little margin.
         self.assertEqual(perceive_photo.REACH_MM, 15.0)
 
-    def test_the_end_nearest_the_strip_picks_the_column_by_x(self):
-        t = wire_terminal(wire_mm([(77.5, 99), (77.5, 140), (40, 165)]), self.board, PX)
+    def test_the_end_nearest_the_block_picks_the_hole(self):
+        t = self.terminal([(77.5, 99), (77.5, 140), (40, 165)])
         self.assertEqual(t["terminal"], "T3")
         self.assertAlmostEqual(t["end_mm"][0], 77.5, delta=0.3)
         self.assertAlmostEqual(t["dist_mm"], 7.0, delta=0.6)    # the mask ends 7 mm in front of y = 92
 
     def test_which_end_is_drawn_first_does_not_matter(self):
-        t = wire_terminal(wire_mm([(40, 165), (77.5, 140), (77.5, 99)]), self.board, PX)
-        self.assertEqual(t["terminal"], "T3")
+        self.assertEqual(self.terminal([(40, 165), (77.5, 140), (77.5, 99)])["terminal"], "T3")
 
     def test_an_end_beyond_15_mm_is_none(self):
-        t = wire_terminal(wire_mm([(77.5, 109), (77.5, 150)]), self.board, PX)
+        t = self.terminal([(77.5, 109), (77.5, 150)])
         self.assertIsNone(t["terminal"])
         self.assertGreater(t["dist_mm"], 15)
         self.assertAlmostEqual(t["end_mm"][0], 77.5, delta=0.3)      # the end is still reported for the debug image
 
-    def test_an_end_inside_the_zone_band_is_distance_0(self):
-        t = wire_terminal(wire_mm([(82.5, 89), (82.5, 140)]), self.board, PX)
+    def test_an_end_behind_the_front_edge_is_distance_0(self):
+        t = self.terminal([(82.5, 89), (82.5, 140)])
         self.assertEqual((t["terminal"], t["dist_mm"]), ("T4", 0.0))
 
-    def test_x_outside_every_column_is_none(self):
-        t = wire_terminal(wire_mm([(50, 95), (50, 140)]), self.board, PX)
-        self.assertIsNone(t["terminal"])
+    def test_past_the_end_of_the_block_is_none(self):
+        self.assertIsNone(self.terminal([(50, 95), (50, 140)])["terminal"])
 
-    def test_columns_are_half_open_slot_ranges(self):
-        self.assertEqual(wire_terminal(wire_mm([(70.2, 95), (70.2, 140)], 0.3), self.board, PX)["terminal"], "T2")
-        self.assertEqual(wire_terminal(wire_mm([(69.8, 95), (69.8, 140)], 0.3), self.board, PX)["terminal"], "T1")
+    def test_hole_boundaries_come_from_the_block_not_the_paper(self):
+        self.assertEqual(self.terminal([(70.0, 95), (70.0, 140)], 0.3)["terminal"], "T2")
+        self.assertEqual(self.terminal([(69.5, 95), (69.5, 140)], 0.3)["terminal"], "T1")
+
+    def test_a_turned_block_moves_its_holes(self):
+        # The Oct 28 false FAIL: the block turned and slid; a wire into hole 2 must stay T2.
+        pose = pose_at((61.5, 93.4), -8.9)
+        end = pose.hole_center(2, BLOCK) + pose.n * 7
+        far = end + pose.n * 40
+        self.assertEqual(self.terminal([tuple(end), tuple(far)], pose=pose)["terminal"], "T2")
 
 
 WIRE_END_Y, WIRE_FAR_Y = 99, 150   # like 01_baseline: the wire mask stops where the shroud starts, 7 mm out
 
 
-def photo_with_wires(wires):
-    """The synthetic camera view of the printed board, with wires painted on: [(x_mm, color)]. A black shroud
-    from inside the zone (y 91) to y 99, then the colored wire to y 150."""
+GREEN = (40, 170, 40)
+BLOCK_MM = [(59, 74), (112, 74), (112, 92), (59, 92)]   # 53 x 18 mm, front edge y = 92, holes as in TerminalTest
+
+
+def photo_with_wires(wires, block=True):
+    """The synthetic camera view of the printed board, with the green block and wires painted on:
+    [(x_mm, color)]. A black shroud from y 91 to y 99, then the colored wire to y 150."""
     img = cv2.cvtColor(warped_page(), cv2.COLOR_GRAY2BGR)
+    if block:
+        cv2.fillPoly(img, [np.round([board_px(x, y) for x, y in BLOCK_MM]).astype(np.int32)], GREEN)
     for x, color in wires:
         for (y0, y1), c in (((91, WIRE_END_Y), SHROUD), ((WIRE_END_Y, WIRE_FAR_Y), color)):
             p0, p1 = board_px(x, y0), board_px(x, y1)
@@ -126,13 +149,13 @@ def fake_segment(wires):
 class MainTest(unittest.TestCase):
     WIRES = [(77.5, RED), (82.5, BLUE)]    # into T3 and T4
 
-    def run_main(self, truth, wires=WIRES):
+    def run_main(self, truth, wires=WIRES, block=True):
         orig = perceive_photo.segment
         perceive_photo.segment = fake_segment(wires)
         try:
             with tempfile.TemporaryDirectory() as d:
                 d = Path(d)
-                cv2.imwrite(str(d / "01_baseline.png"), photo_with_wires(wires))
+                cv2.imwrite(str(d / "01_baseline.png"), photo_with_wires(wires, block))
                 (d / "truth.json").write_text(json.dumps({"01_baseline.png": truth}))
                 code, out = capture(main, ["perceive_photo.py", str(d / "01_baseline.png"), "--truth",
                                            str(d / "truth.json"), "--out", str(d / "overlay.png"),
@@ -169,6 +192,15 @@ class MainTest(unittest.TestCase):
         code, out, _ = self.run_main({})          # {} is a real entry: every zone empty
         self.assertEqual(code, 1)
         self.assertRegex(out, r"T3 = red wire\s.*truth empty.*FAIL")
+
+    def test_no_block_is_an_error_not_a_guess(self):
+        code, out, _ = self.run_main({"T3": "red wire", "T4": "blue wire"}, block=False)
+        self.assertEqual(code, 2)
+        self.assertIn("terminal block not found", out)
+
+    def test_prints_the_block_pose(self):
+        _, out, _ = self.run_main({"T3": "red wire", "T4": "blue wire"})
+        self.assertRegex(out, r"block p0 \(5\d\.\d, 9\d\.\d\) mm, angle -?\d\.\d deg")
 
     def test_a_photo_missing_from_truth_is_an_error(self):
         orig = perceive_photo.segment
