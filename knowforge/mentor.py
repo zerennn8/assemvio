@@ -9,7 +9,8 @@ only on a frame that has been still for STILL_S, shows all four markers, and has
 n press gets at most MAX_RECHECKS automatic re-looks; after that the worker presses n again. A short tick
 (voice/cue.py) starts as each SAM call does and plays during it, so the pause has a sound.
 
-Rechecks only follow VERIFYING (the verifier wants another look at a scene it already has a reading of).
+One SAM look and the colour witness on the same frame decide (crosscheck.py; builder, Oct 29). Rechecks
+only follow VERIFYING, which now means the two witnesses disagreed.
 INCOMPLETE is not rechecked here, unlike loop.CheckLoop: there the gate fires on any change, here the
 worker said "done", so an empty slot is an answer ("I don't see it yet"), and the same still scene would
 cost another call to say the same thing.
@@ -25,11 +26,11 @@ from .block import Block, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import PAPER_TARGET, normalize_paper, warp_board
-from .verifier import StepVerifier
+from .crosscheck import CrossCheckVerifier
 
 log = logging.getLogger("knowforge.mentor")
 
-MAX_RECHECKS = 1      # per n press (builder, Oct 29). With pass_frames = 3 a clean step takes two presses.
+MAX_RECHECKS = 1      # per n press (builder, Oct 29): one more look when SAM and colour disagree.
 STILL_S = 1.0         # the frame must have been still this long before SAM sees it
 # Mean absolute grey-level change, on a 160 px wide copy, that counts as motion. Sensor noise averages
 # out to well under 1 level at that size; a hand moving through the view is tens. A guess: tune on the rig.
@@ -207,11 +208,12 @@ class ViewGate:
 # ---------------------------------------------------------------- the step loop
 
 class Mentor:
-    """perceive(frame) -> observe.Observation (one paid SAM call unless cached); speak(text) blocks;
+    """perceive(frame) -> crosscheck.Look: SAM's Observation (one paid call unless cached) and the colour
+    witness's on the same frame; speak(text) blocks;
     say(step, verdict) -> text; cue() starts a short sound without blocking, right before each SAM call. The plan's steps run in order; done is True after the last one passes."""
 
     def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
-                 make_verifier=StepVerifier):
+                 make_verifier=CrossCheckVerifier):
         self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
         self.done, self.status = False, ""
@@ -246,7 +248,7 @@ class Mentor:
         self.wanted = False
         self.cue()   # returns at once; the tick plays while SAM runs
         try:
-            observation = self.perceive(frame)
+            look = self.perceive(frame)
         except BudgetExceeded as e:
             log.info("check refused: %s", e)
             self.status = "out of API calls for today"
@@ -257,9 +259,10 @@ class Mentor:
             self.status = "check failed"
             self.speak("I couldn't check that. Press n to try again.")
             return None
-        v = self.last = self.verifier.update(observation)
-        seen = {s: o.part for s, o in observation.occupied.items()}
-        log.info("step %d check: %s (%s) seen %s", self.step.id, v.state, v.reason, seen)
+        v = self.last = self.verifier.update(look)
+        sam = {s: o.part for s, o in look.sam.occupied.items()}
+        colour = {s: o.part for s, o in look.colour.occupied.items()}
+        log.info("step %d check: %s (%s) SAM %s colour %s", self.step.id, v.state, v.reason, sam, colour)
         self.status = f"step {self.step.id}: {v.state} ({v.reason})"
         if v.state == "PASS":
             self.speak(self.say(self.step, v))

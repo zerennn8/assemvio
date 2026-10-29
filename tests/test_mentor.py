@@ -11,6 +11,7 @@ import numpy as np
 
 from knowforge.board import Board
 from knowforge.budget import BudgetExceeded
+from knowforge.crosscheck import Look
 from knowforge.mentor import Mentor, Stillness, View, ViewGate, find_board, say_instruction
 from knowforge.observe import Observation, Seen
 from knowforge.plan import Plan
@@ -209,7 +210,7 @@ class ViewGateTests(unittest.TestCase):
 # ---------------------------------------------------------------- mentor loop
 
 class FakePerceive:
-    """Plays back Observations (or exceptions); each call is one would-be paid SAM call."""
+    """Plays back Looks (or exceptions); each call is one would-be paid SAM call."""
 
     def __init__(self, events, *results):
         self.events, self.results, self.calls = events, list(results), 0
@@ -221,6 +222,16 @@ class FakePerceive:
         if isinstance(item, Exception):
             raise item
         return item
+
+
+def look(**slots):
+    """SAM and colour agree on these wires."""
+    return Look(obs(**slots), obs(**slots))
+
+
+def split(sam, colour):
+    """SAM sees sam (dict), colour sees colour (dict): the witnesses disagree."""
+    return Look(obs(**sam), obs(**colour))
 
 
 class MentorTests(unittest.TestCase):
@@ -235,20 +246,24 @@ class MentorTests(unittest.TestCase):
         for _ in range(n):
             m.frame("frame", view)
 
+    def press_n(self, m):
+        m.key("n")
+        self.run_frames(m)
+
     def said(self):
         return [e for e in self.events if e not in ("SAM", "TICK")]
 
     def test_start_says_step_one(self):
-        self.make(obs())
+        self.make(look())
         self.assertEqual(self.events, ["Red wire into terminal 2."])
 
     def test_nothing_is_checked_without_n(self):
-        m = self.make(obs(T2="red wire"))
+        m = self.make(look(T2="red wire"))
         self.run_frames(m)
         self.assertEqual(self.perceive.calls, 0)
 
     def test_check_waits_for_a_clear_view(self):
-        m = self.make(obs(T2="red wire"))
+        m = self.make(look(T2="red wire"))
         m.key("n")
         self.run_frames(m, view=NOT_READY)
         self.assertEqual(self.perceive.calls, 0)
@@ -257,75 +272,60 @@ class MentorTests(unittest.TestCase):
 
     def test_a_tick_starts_every_sam_call_and_nothing_is_said(self):
         # Builder, Oct 29: a short tick, played in parallel with the SAM call, replaces the spoken "Checking.".
-        m = self.make(obs(T2="red wire"))
+        m = self.make(split({"T2": "red wire"}, {}), look(T2="red wire"))
         m.key("n")
         self.run_frames(m)
         self.assertEqual(self.events.count("TICK"), self.events.count("SAM"))
+        self.assertEqual(self.events.count("SAM"), 2)
         for i, e in enumerate(self.events):
             if e == "SAM":
                 self.assertEqual(self.events[i - 1], "TICK")
         self.assertNotIn("Checking.", self.events)
 
-    def press_n(self, m):
-        m.key("n")
-        self.run_frames(m)
-
-    def test_one_press_is_at_most_two_looks(self):
-        # Builder, Oct 29: max 1 recheck per n press. pass_frames = 3, so a clean step is not done yet.
-        m = self.make(obs(T2="red wire"))
+    def test_clean_step_passes_in_one_look_and_says_the_next_step(self):
+        # Builder, Oct 29: one SAM look + the colour cross-check replaces pass_frames = 3.
+        m = self.make(look(T2="red wire"))
         self.press_n(m)
-        self.assertEqual(self.perceive.calls, 2)
-        self.assertEqual(self.said()[-1], "Not sure yet. Press n again.")
-        self.assertEqual(m.k, 0)
-
-    def test_clean_step_passes_on_the_second_press_and_says_the_next_step(self):
-        m = self.make(obs(T2="red wire"))
-        self.press_n(m)
-        self.press_n(m)
-        self.assertEqual(self.perceive.calls, 3)   # pass_frames = 3: 2 looks, then 1 on the second press
+        self.assertEqual(self.perceive.calls, 1)
         self.assertEqual(self.said()[-2:], ["Step 1 done.", "Blue wire into terminal 3."])
         self.assertEqual(m.k, 1)
 
     def test_full_run_through_both_steps(self):
-        m = self.make(obs(T2="red wire"))
+        m = self.make(look(T2="red wire"))
         self.press_n(m)
+        self.perceive.results = [look(T2="red wire", T3="blue wire")]
         self.press_n(m)
-        self.perceive.results = [obs(T2="red wire", T3="blue wire")]
-        self.press_n(m)
-        self.press_n(m)
-        self.assertEqual(self.perceive.calls, 6)
+        self.assertEqual(self.perceive.calls, 2)
         self.assertEqual(self.said()[-2:], ["Step 2 done.", "All steps done."])
         self.assertTrue(m.done)
-        m.key("n")
-        self.run_frames(m)
-        self.assertEqual(self.perceive.calls, 6)   # nothing left to check
+        self.press_n(m)
+        self.assertEqual(self.perceive.calls, 2)   # nothing left to check
 
-    def test_wrong_wire_fails_and_says_the_fix(self):
-        m = self.make(obs(T2="blue wire"))
-        m.key("n")
-        self.run_frames(m)
-        self.assertEqual(self.perceive.calls, 2)   # one flag -> VERIFYING -> one recheck -> FAIL
+    def test_wrong_wire_seen_by_both_fails_in_one_look(self):
+        m = self.make(look(T2="blue wire"))
+        self.press_n(m)
+        self.assertEqual(self.perceive.calls, 1)
         self.assertEqual(self.said()[-1], "Terminal 2 needs the red wire.")
         self.assertEqual(m.k, 0)
 
-    def test_each_press_gets_its_own_recheck(self):
-        # flag, clean: VERIFYING after 2 looks, so it stops; the next press may look twice again.
-        m = self.make(obs(T2="blue wire"), obs(T2="red wire"), obs(T2="red wire"), obs(T2="red wire"))
+    def test_disagreement_looks_again_once_per_press(self):
+        m = self.make(split({"T2": "red wire"}, {"T2": "blue wire"}), split({"T2": "red wire"}, {}),
+                      split({"T2": "red wire"}, {}), look(T2="red wire"))
         self.press_n(m)
-        self.assertEqual(self.perceive.calls, 2)
-        self.assertTrue(self.said()[-1].startswith("Not sure"))
+        self.assertEqual(self.perceive.calls, 2)   # look, disagree, look again, disagree: stop
+        self.assertEqual(self.said()[-1], "Not sure yet. Press n again.")
         self.press_n(m)
-        self.assertEqual(self.perceive.calls, 4)
+        self.assertEqual(self.perceive.calls, 4)   # disagree, then agree
+        self.assertEqual(self.said()[-2:], ["Step 1 done.", "Blue wire into terminal 3."])
 
     def test_empty_slot_says_what_is_missing_without_rechecking(self):
-        m = self.make(obs())
-        m.key("n")
-        self.run_frames(m)
+        m = self.make(look())
+        self.press_n(m)
         self.assertEqual(self.perceive.calls, 1)
         self.assertEqual(self.said()[-1], "Terminal 2 is empty: add red wire.")
 
     def test_question_repeats_the_instruction_without_a_check(self):
-        m = self.make(obs())
+        m = self.make(look())
         m.key("?")
         self.run_frames(m)
         self.assertEqual(self.said(), ["Red wire into terminal 2.", "Red wire into terminal 2."])
@@ -333,15 +333,13 @@ class MentorTests(unittest.TestCase):
 
     def test_out_of_budget_is_said_not_raised(self):
         m = self.make(BudgetExceeded("SAM 3.1 refused: 20 of 20 calls already used today"))
-        m.key("n")
-        self.run_frames(m)
+        self.press_n(m)
         self.assertEqual(self.perceive.calls, 1)
         self.assertEqual(self.said()[-1], "I can't check: today's API calls are used up.")
 
     def test_a_failed_check_is_said_not_raised(self):
         m = self.make(RuntimeError("paper normalization skipped this photo"))
-        m.key("n")
-        self.run_frames(m)
+        self.press_n(m)
         self.assertEqual(self.perceive.calls, 1)
         self.assertEqual(self.said()[-1], "I couldn't check that. Press n to try again.")
 
