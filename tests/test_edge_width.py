@@ -68,6 +68,12 @@ class RhoEffTest(unittest.TestCase):
         self.board = Board.from_dict(board_dict())
         self.page = warped_page()
         self.w1 = edge_width(self.page, _find_markers(self.page))[0]
+        # main() falls back to edge_w_1x in config/camera.json; this machine's real file must not leak in
+        self._orig_config = check_rig.CAMERA_CONFIG
+        check_rig.CAMERA_CONFIG = Path("no-such-dir") / "camera.json"
+
+    def tearDown(self):
+        check_rig.CAMERA_CONFIG = self._orig_config
 
     def test_rho_eff_is_rho_times_baseline_over_w(self):
         r = rig_report(self.page, self.board, baseline_w=2 * self.w1)
