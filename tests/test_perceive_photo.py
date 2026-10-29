@@ -69,7 +69,7 @@ def pose_at(p0=(59.0, 92.0), angle_deg=0.0):
 
 class TerminalTest(unittest.TestCase):
     # Block square to the paper with its hole-1 front corner at (59, 92): front edge y = 92, wires come from
-    # below. Holes at x = 59 + 8.2 + 5.08 (i - 1): T2 72.3, T3 77.4, T4 82.4; T1/T2 boundary at x 69.74.
+    # below. Holes at x = 59 + hole1_mm + 5.08 (i - 1) (hole1_mm from config/terminal_block.json).
     def setUp(self):
         self.pose = pose_at()
 
@@ -103,8 +103,9 @@ class TerminalTest(unittest.TestCase):
         self.assertIsNone(self.terminal([(50, 95), (50, 140)])["terminal"])
 
     def test_hole_boundaries_come_from_the_block_not_the_paper(self):
-        self.assertEqual(self.terminal([(70.0, 95), (70.0, 140)], 0.3)["terminal"], "T2")
-        self.assertEqual(self.terminal([(69.5, 95), (69.5, 140)], 0.3)["terminal"], "T1")
+        edge = 59.0 + BLOCK.hole1_mm + BLOCK.pitch_mm / 2      # T1/T2 boundary, from the config
+        self.assertEqual(self.terminal([(edge + 0.3, 95), (edge + 0.3, 140)], 0.3)["terminal"], "T2")
+        self.assertEqual(self.terminal([(edge - 0.3, 95), (edge - 0.3, 140)], 0.3)["terminal"], "T1")
 
     def test_a_turned_block_moves_its_holes(self):
         # The Oct 28 false FAIL: the block turned and slid; a wire into hole 2 must stay T2.
