@@ -39,9 +39,8 @@ grows 1.8x. The sensor has more detail than the 1080-row output carries.
 margin. Only 250 is within 5% of its own 3.55. The margin shrinks by about 87 px per 50 zoom steps, so 300
 would leave the markers about 17 px from the frame edge.
 
-**It does not pass the default gate.** rho_eff 3.4 to 3.55 is below `MIN_RHO_EFF` = 4.0, so
-`check_rig.py` reports FAIL at this height. Moving the camera to about 280 mm, or changing the threshold,
-is the builder's call.
+**Gate.** rho_eff 3.4 to 3.55 was below the earlier 4.0, so the default `MIN_RHO_EFF` is now **3.3**
+(builder's call). The margin is thin: the 3.39 re-measure clears it by 3%.
 
 ## Light and color
 

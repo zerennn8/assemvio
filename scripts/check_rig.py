@@ -7,7 +7,7 @@
 rho is the camera's pixels per board mm measured along the printed ruler. A digital zoom raises rho without
 adding detail, so the only gate is rho_eff = rho * edge_w_1x / w, with w the 10-90% edge width across the markers
 and edge_w_1x the same width at zoom 100 (camera_settings.py baseline-w). It fails (exit 1) if rho_eff is below
---min-rho-eff (default MIN_RHO_EFF, 4.0), there is no baseline, the config has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
+--min-rho-eff (default MIN_RHO_EFF, 3.3), there is no baseline, the config has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
 from the config, so a different ruler needs no code change. Live mode and file mode share one rho
 computation (rig_report -> _fit). The overlay shows the raw warped board beside the paper-normalized one.
 """
@@ -31,7 +31,9 @@ DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
 PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
 DEFAULT_SIZE = (1920, 1080)   # what we ask the camera for; 4K only when --size says so (USB 2 can't carry it)
 MIN_ROWS = 1080                # fewest rows accepted; the real requirement is rho
-MIN_RHO_EFF = 4.0              # effective px per board mm the rig needs (fail below); raw rho is never gated
+# Effective px per board mm the rig needs (fail below); raw rho is never gated. Builder's call, Oct 28: 3.3, so
+# camera 1 at ~320 mm and zoom 250 (rho_eff 3.39-3.55, docs/HARDWARE.md) passes.
+MIN_RHO_EFF = 3.3
 EDGE_PROFILES = (0.25, 0.5, 0.75)   # where along each marker edge a profile is taken
 EDGE_STEP = 0.25                    # profile sample spacing, px
 MIN_EDGE_CONTRAST = 30              # a profile with less dark-to-bright swing than this isn't an edge
