@@ -27,5 +27,30 @@ class SparkCheckTests(unittest.TestCase):
         self.assertEqual(spark_check.NARRATION, "First the red wire goes into terminal 2. Then blue into terminal 3.")
 
 
+class ColourABTests(unittest.TestCase):
+    def test_same_request_with_then_without_the_image(self):
+        from types import SimpleNamespace
+        calls = []
+
+        def ask(messages, image=None, json_schema=None):
+            calls.append((messages, image))
+            return SimpleNamespace(text="The terminal block is green." if image is not None else "not sure",
+                                   usage={"prompt_tokens": 600 if image is not None else 300})
+
+        crop = object()
+        rows = spark_check.colour_ab({"step": {"place": {}}, "expected_after_step": {}, "observed": None,
+                                      "verdict": None}, crop, ask)
+        self.assertEqual([r["label"] for r in rows], ["with image", "without image"])
+        self.assertIs(calls[0][1], crop)
+        self.assertIsNone(calls[1][1])
+        self.assertEqual(calls[0][0], calls[1][0])            # only the image differs
+        self.assertEqual([r["spoken"] for r in rows], ["The terminal block is green.", "not sure"])
+        self.assertEqual([r["prompt_tokens"] for r in rows], [600, 300])
+
+    def test_ab_flag(self):
+        self.assertTrue(spark_check.parse(["--max-calls", "11", "--colour-ab"]).colour_ab)
+        self.assertFalse(spark_check.parse(["--max-calls", "11"]).colour_ab)
+
+
 if __name__ == "__main__":
     unittest.main()
