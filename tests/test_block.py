@@ -190,6 +190,19 @@ class RealPhotoTests(unittest.TestCase):
                 for end, want in ends:
                     self.assertEqual(assign(np.array(end), pose, BLOCK, 15)[0], want)
 
+    def test_oct29_144703_144845_145611_ends_land_in_the_holes_counted_by_eye(self):
+        # Truth by eye, sockets counted from the hole-1 end. Ends: SAM's, from the cached responses on the
+        # original PNGs; the photos here are the same frames as JPEG q90 at full size.
+        cases = {"oct29_144703.jpg": [((72.5, 115.1), "T2")],                          # red T2
+                 "oct29_144845.jpg": [((75.5, 117.9), "T3"), ((82.3, 110.4), "T4")],  # red T3, blue T4
+                 "oct29_145611.jpg": [((77.7, 111.1), "T3"), ((83.3, 110.7), "T4")]}  # red T3 (blurred), blue T4
+        for name, ends in cases.items():
+            pose = self.pose(name)
+            with self.subTest(name=name):
+                self.assertTrue(pose.ok, str(pose))
+                for end, want in ends:
+                    self.assertEqual(assign(np.array(end), pose, BLOCK, 15)[0], want)
+
     def test_moved_block_red_t2_blue_t3(self):
         # The false FAIL: the block turned -8.9 deg and slid; the paper columns read these ends as T3 and T4.
         pose = self.pose("02_block_moved.png")
