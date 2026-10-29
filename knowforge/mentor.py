@@ -1,0 +1,251 @@
+"""Mentor: say a step, wait for "done", check it with the camera, say the fix or the next step.
+
+    say_instruction(step, verdict) -> words     the only place words are made (Muse Spark replaces it)
+    ViewGate.assess(frame) -> View               may we spend a SAM call on this frame?
+    Mentor.key("n" | "?"), Mentor.frame(frame, view)
+
+Spending rules (builder's calls, Oct 28): SAM runs only after the worker says the step is done (key n), and
+only on a frame that has been still for STILL_S, shows all four markers, and has no hand on the board. Each
+step gets at most MAX_RECHECKS automatic re-looks; after that the worker presses n again. "Checking." is
+said before every SAM call, so the pause has a reason.
+
+Rechecks only follow VERIFYING (the verifier wants another look at a scene it already has a reading of).
+INCOMPLETE is not rechecked here, unlike loop.CheckLoop: there the gate fires on any change, here the
+worker said "done", so an empty slot is an answer ("I don't see it yet"), and the same still scene would
+cost another call to say the same thing.
+"""
+import logging
+import time
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .board import _dictionary
+from .budget import BudgetExceeded
+from .normalize import PAPER_TARGET, normalize_paper, warp_board
+from .verifier import StepVerifier
+
+log = logging.getLogger("knowforge.mentor")
+
+MAX_RECHECKS = 2      # per step (builder, Oct 28). A clean step needs pass_frames = 3 looks: n + 2 rechecks.
+STILL_S = 1.0         # the frame must have been still this long before SAM sees it
+# Mean absolute grey-level change, on a 160 px wide copy, that counts as motion. Sensor noise averages
+# out to well under 1 level at that size; a hand moving through the view is tens. A guess: tune on the rig.
+STILL_TAU = 3.0
+STILL_WIDTH = 160
+
+# Hand check, on the paper-normalized board at GATE_PX_PER_MM. A pixel is "not paper" if any channel is more
+# than NOT_PAPER_DEV from the paper target (190). The strip body (grown by STRIP_GROW_MM: the real connector
+# and its shrouds are bigger than the printed outline) and the markers (+ MARKER_MARGIN_MM) are ignored. An
+# opening of OPEN_MM wipes out wires and printed lines (1-2 mm wide); what survives and covers at least
+# HAND_MIN_MM2 is a hand. On test_photos/01_baseline.png the largest blob left is 63 mm2; 600 mm2 is about a
+# fingertip (15 x 40 mm). Your call to tune: there is no real photo with a hand yet.
+GATE_PX_PER_MM = 2
+NOT_PAPER_DEV = 60
+STRIP_GROW_MM = 10
+MARKER_MARGIN_MM = 2
+OPEN_MM = 5
+HAND_MIN_MM2 = 600
+
+PROBLEMS = {"FAIL", "INCOMPLETE", "UNKNOWN"}
+
+
+# ---------------------------------------------------------------- words
+
+def _terminal(slot):
+    return f"terminal {slot[1:]}" if slot[:1] == "T" and slot[1:].isdigit() else slot
+
+
+def _placement_words(step):
+    return " ".join(f"{p.part[:1].upper()}{p.part[1:]} into {_terminal(s)}." for s, p in step.place.items())
+
+
+def say_instruction(step, verdict=None):
+    """The words for a step: its instruction (verdict None), or what the verdict on it means.
+
+    Templates for now. Muse Spark replaces this function with the same arguments and a string back; the
+    verdict's structured errors are what it puts into words. Code has already decided everything said here."""
+    if verdict is None:
+        return step.instruction or _placement_words(step)
+    if verdict.state == "PASS":
+        return f"Step {step.id} done."
+    if verdict.state == "FAIL":
+        words = []
+        for e in verdict.errors:
+            t = _terminal(e["slot"])
+            if e["kind"] == "wrong_part":
+                words.append(f"{t[:1].upper()}{t[1:]} has the {e['observed']}. It needs the {e['expected']}.")
+            elif e["kind"] == "unexpected":
+                words.append(f"Take the {e['observed']} out of {t}. Nothing goes there yet.")
+            else:   # orientation or polarity
+                words.append(f"The part in {t} is the wrong way round.")
+        return " ".join(words + ["Fix it, then press n."])
+    if verdict.state == "INCOMPLETE":
+        return " ".join(f"I don't see the {step.place[s].part} in {_terminal(s)} yet." if s in step.place
+                        else f"I don't see anything in {_terminal(s)} yet." for s in verdict.missing)
+    if verdict.state == "UNKNOWN" and verdict.reason.startswith("can't see:"):
+        slots = [_terminal(s.strip()) for s in verdict.reason.split(":", 1)[1].split(",")]
+        return f"Not sure what's in {' and '.join(slots)}. Clear the view, then press n."
+    if verdict.state == "UNKNOWN":
+        return "Not sure. The camera can't check this step."
+    return "Not sure yet. Press n to look again."   # VERIFYING with no rechecks left
+
+
+# ---------------------------------------------------------------- view gate
+
+@dataclass
+class View:
+    ready: bool
+    reason: str
+
+
+def find_board(gray, board):
+    """(markers found, H) with H mapping board mm -> image px, or H None unless every board marker is seen."""
+    corners, ids, _ = cv2.aruco.ArucoDetector(_dictionary()).detectMarkers(gray)
+    found = {} if ids is None else {int(i): c.reshape(4, 2) for c, i in zip(corners, ids.ravel())
+                                    if int(i) in board.markers}
+    if len(found) < len(board.markers):
+        return len(found), None
+    ids = sorted(found)
+    H, _ = cv2.findHomography(np.concatenate([board.marker_corners(k) for k in ids]),
+                              np.concatenate([found[k] for k in ids]), cv2.RANSAC, 3.0)
+    return len(found), H
+
+
+class Stillness:
+    """Seconds the view has been still. Compared with the frame that started the still spell (not the last
+    frame), so a slow hand that changes little per frame still adds up to motion."""
+
+    def __init__(self, tau=STILL_TAU, width=STILL_WIDTH, clock=time.monotonic):
+        self.tau, self.width, self.clock = tau, width, clock
+        self.ref, self.since = None, None
+
+    def update(self, frame):
+        gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        h = max(1, round(gray.shape[0] * self.width / gray.shape[1]))
+        small = cv2.resize(gray, (self.width, h), interpolation=cv2.INTER_AREA).astype(np.float32)
+        now = self.clock()
+        if self.ref is None or float(np.abs(small - self.ref).mean()) > self.tau:
+            self.ref, self.since = small, now
+        return now - self.since
+
+
+def _box(mask, rect_mm, px_per_mm):
+    x0, y0, x1, y1 = (max(0, round(v * px_per_mm)) for v in rect_mm)
+    mask[y0:y1, x0:x1] = True
+
+
+def hand_in_view(norm, board, px_per_mm=GATE_PX_PER_MM):
+    """(hand?, largest blob in mm2) on a paper-normalized top-down board image."""
+    not_paper = np.abs(norm.astype(np.int16) - PAPER_TARGET).max(axis=2) > NOT_PAPER_DEV
+    ignore = np.zeros_like(not_paper)
+    for cx, cy in board.markers.values():
+        s = board.marker_size_mm / 2 + MARKER_MARGIN_MM
+        _box(ignore, (cx - s, cy - s, cx + s, cy + s), px_per_mm)
+    if board.strip_body:
+        x0, y0, x1, y1 = board.strip_body
+        g = STRIP_GROW_MM
+        _box(ignore, (x0 - g, y0 - g, x1 + g, y1 + g), px_per_mm)
+    k = max(1, round(OPEN_MM * px_per_mm))
+    opened = cv2.morphologyEx((not_paper & ~ignore).astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(opened)
+    largest = float(stats[1:, cv2.CC_STAT_AREA].max()) / px_per_mm ** 2 if n > 1 else 0.0
+    return largest >= HAND_MIN_MM2, largest
+
+
+class ViewGate:
+    """Is this frame worth a SAM call? Still for still_s, all markers visible, paper patch readable, no hand.
+    The cheap test runs first: markers and the hand check only run once the view has settled."""
+
+    def __init__(self, board, still_s=STILL_S, clock=time.monotonic):
+        self.board, self.still_s = board, still_s
+        self.stillness = Stillness(clock=clock)
+
+    def assess(self, frame):
+        still = self.stillness.update(frame)
+        if still < self.still_s:
+            return View(False, f"settling ({still:.1f} s still)")
+        gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        n, H = find_board(gray, self.board)
+        if H is None:
+            return View(False, f"markers {n}/{len(self.board.markers)} visible")
+        norm, _, why = normalize_paper(warp_board(frame, H, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
+        if norm is None:
+            return View(False, why)
+        hand, _ = hand_in_view(norm, self.board)
+        if hand:
+            return View(False, "hand in view")
+        return View(True, "clear")
+
+
+# ---------------------------------------------------------------- the step loop
+
+class Mentor:
+    """perceive(frame) -> observe.Observation (one paid SAM call unless cached); speak(text) blocks;
+    say(step, verdict) -> text. The plan's steps run in order; done is True after the last one passes."""
+
+    def __init__(self, plan, perceive, speak, say=say_instruction, max_rechecks=MAX_RECHECKS,
+                 make_verifier=StepVerifier):
+        self.plan, self.perceive, self.speak, self.say = plan, perceive, speak, say
+        self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
+        self.done, self.status = False, ""
+
+    @property
+    def step(self):
+        return self.plan.steps[self.k]
+
+    def start(self):
+        self._begin(0)
+
+    def _begin(self, k):
+        self.k, self.verifier = k, self.make_verifier(self.plan, k)
+        self.rechecks, self.wanted, self.last = 0, False, None
+        self.status = f"step {self.step.id}/{len(self.plan.steps)}: press n when done"
+        self.speak(self.say(self.step))
+
+    def key(self, ch):
+        if self.done:
+            return
+        if ch == "n":
+            self.wanted = True
+            self.status = f"step {self.step.id}: waiting for a clear view"
+        elif ch == "?":
+            # Repeat what matters now: the problem if the last check found one, else the instruction.
+            self.speak(self.say(self.step, self.last if self.last and self.last.state in PROBLEMS else None))
+
+    def frame(self, frame, view):
+        """Run a check if one is wanted and the view allows it. Returns the Verdict, or None."""
+        if self.done or not self.wanted or not view.ready:
+            return None
+        self.wanted = False
+        self.speak("Checking.")
+        try:
+            observation = self.perceive(frame)
+        except BudgetExceeded as e:
+            log.info("check refused: %s", e)
+            self.status = "out of API calls for today"
+            self.speak("I can't check: today's API calls are used up.")
+            return None
+        except Exception as e:   # a demo must not die on one bad frame; the log says what happened
+            log.info("check failed: %s: %s", type(e).__name__, e)
+            self.status = "check failed"
+            self.speak("I couldn't check that. Press n to try again.")
+            return None
+        v = self.last = self.verifier.update(observation)
+        seen = {s: o.part for s, o in observation.occupied.items()}
+        log.info("step %d check: %s (%s) seen %s", self.step.id, v.state, v.reason, seen)
+        self.status = f"step {self.step.id}: {v.state} ({v.reason})"
+        if v.state == "PASS":
+            self.speak(self.say(self.step, v))
+            if self.k + 1 < len(self.plan.steps):
+                self._begin(self.k + 1)
+            else:
+                self.done, self.status = True, "all steps done"
+                self.speak("All steps done.")
+        elif v.state == "VERIFYING" and self.rechecks < self.max_rechecks:
+            self.rechecks += 1
+            self.wanted = True   # look again at the next clear frame, without being asked
+        else:
+            self.speak(self.say(self.step, v))
+        return v
