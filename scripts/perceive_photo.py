@@ -11,7 +11,7 @@ PASS/FAIL, and a debug image shows the wire ends against the terminal columns. E
 
 Terminal rule (builder's call, Oct 28): take the wire end nearest the strip body (observe.wire_ends); its x
 picks the slot column (slots are contiguous 5 mm columns; zones have 1 mm gaps); it counts only if it lies
-within REACH_MM of the zones' front edge. SAM's "wire" mask is the insulation only: on 01_baseline it stops
+within REACH_MM (15 mm) of the zones' front edge. SAM's "wire" mask is the insulation only: on 01_baseline it stops
 where the black shroud starts, ~7 mm in front of the zone, so requiring the end inside the zone (observe()'s
 rule) or area overlap finds nothing.
 """
@@ -37,7 +37,7 @@ from scripts.check_rig import DEFAULT_CONFIG, RigError, _fit, _gray  # noqa: E40
 # all of it without inventing much. 170 mm -> 1020 px.
 SEG_PX_PER_MM = 6
 END_MM = 6.0          # cut from each end before reading color: black shrouds and metal pins read red
-REACH_MM = 12.0       # a wire end this far in front of the zones still counts (shroud ~8 mm + slack)
+REACH_MM = 15.0       # a wire end this far in front still counts: seen up to 9.1 mm (builder, Oct 29)
 TIP_MM = 2.0          # an end is the centroid of the mask within this of its extreme (as observe.wire_ends)
 TRUTH = ROOT / "test_photos" / "truth.json"
 END_DOT, OTHER_DOT = (255, 0, 255), (160, 160, 160)   # debug image: the end that picks the terminal / the far end

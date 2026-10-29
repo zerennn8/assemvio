@@ -64,8 +64,9 @@ class TerminalTest(unittest.TestCase):
     def setUp(self):
         self.board = Board.from_dict(board_dict())
 
-    def test_threshold_is_12_mm(self):
-        self.assertEqual(perceive_photo.REACH_MM, 12.0)
+    def test_threshold_is_15_mm(self):
+        # Builder, Oct 29: wire ends were seen up to 9.1 mm in front of the block; 12 left too little margin.
+        self.assertEqual(perceive_photo.REACH_MM, 15.0)
 
     def test_the_end_nearest_the_strip_picks_the_column_by_x(self):
         t = wire_terminal(wire_mm([(77.5, 99), (77.5, 140), (40, 165)]), self.board, PX)
@@ -77,10 +78,10 @@ class TerminalTest(unittest.TestCase):
         t = wire_terminal(wire_mm([(40, 165), (77.5, 140), (77.5, 99)]), self.board, PX)
         self.assertEqual(t["terminal"], "T3")
 
-    def test_an_end_beyond_12_mm_is_none(self):
-        t = wire_terminal(wire_mm([(77.5, 106), (77.5, 150)]), self.board, PX)
+    def test_an_end_beyond_15_mm_is_none(self):
+        t = wire_terminal(wire_mm([(77.5, 109), (77.5, 150)]), self.board, PX)
         self.assertIsNone(t["terminal"])
-        self.assertGreater(t["dist_mm"], 12)
+        self.assertGreater(t["dist_mm"], 15)
         self.assertAlmostEqual(t["end_mm"][0], 77.5, delta=0.3)      # the end is still reported for the debug image
 
     def test_an_end_inside_the_zone_band_is_distance_0(self):
