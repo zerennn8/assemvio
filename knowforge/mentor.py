@@ -263,6 +263,11 @@ class Mentor:
             from .answer import answer
         self.answer = answer
         self.done, self.status, self.last_look = False, "", None
+        self.message = ""   # the last words said, drawn big on screen (mentor_demo.render)
+
+    def _out(self, text):
+        self.message = text
+        self.speak(text)
 
     @property
     def step(self):
@@ -271,11 +276,46 @@ class Mentor:
     def start(self):
         self._begin(0)
 
+    def _ahead(self, look, v):
+        """The worker built ahead of the plan. Code decides, on this same look, with each later step's own
+        verifier: if step j's cumulative E_j passes, steps k..j are all done ("Steps 1 and 2 done.") and the
+        mentor moves past j. Else, if every error is an unexpected part that is exactly some later steps'
+        placements, those steps are done early and step k is still the one to do. Returns True if it spoke."""
+        steps = self.plan.steps
+        # Never jump over a step only the worker can confirm (verification "human"): stop just before it.
+        stop = next((i for i in range(self.k + 1, len(steps)) if steps[i].verification == "human"), len(steps))
+        for j in range(stop - 1, self.k, -1):
+            if self.make_verifier(self.plan, j).update(look).state == "PASS":
+                first, last = steps[self.k].id, steps[j].id
+                self._out(f"Steps {first} and {last} done." if j == self.k + 1 else f"Steps {first} to {last} done.")
+                if j + 1 < len(steps):
+                    self._begin(j + 1)
+                else:
+                    self.done, self.status = True, "all steps done"
+                    self._out("All steps done.")
+                return True
+        if not v.errors or any(e["kind"] != "unexpected" for e in v.errors):
+            return False
+        extra = {e["slot"]: e["observed"] for e in v.errors}
+        early = [st for st in steps[self.k + 1:]
+                 if st.verification != "human" and st.place and all(extra.get(s) == p.part for s, p in st.place.items())]
+        if {s for st in early for s in st.place} != set(extra):
+            return False   # some extra part belongs to no later step: a real mistake, _fix says it
+        ids = [str(st.id) for st in early]
+        done = f"Step {ids[0]}" if len(ids) == 1 else f"Steps {', '.join(ids[:-1])} and {ids[-1]}"
+        if not v.missing:   # step k itself is right; only a confirm step kept the jump from reaching the rest
+            self._out(f"Step {self.step.id} done. {done} done early.")
+            self._begin(self.k + 1)
+            return True
+        now = self.say(self.step)
+        self._out(f"{done} done early. Now {now[:1].lower()}{now[1:]}")
+        return True
+
     def _begin(self, k):
         self.k, self.verifier = k, self.make_verifier(self.plan, k)
         self.rechecks, self.wanted, self.last = 0, False, None
         self.status = f"step {self.step.id}/{len(self.plan.steps)}: press n when done"
-        self.speak(self.say(self.step))
+        self._out(self.say(self.step))
 
     def key(self, ch):
         if self.done:
@@ -285,7 +325,7 @@ class Mentor:
             self.status = f"step {self.step.id}: waiting for a clear view"
         elif ch == "r":
             # Repeat what matters now: the problem if the last check found one, else the instruction.
-            self.speak(self.say(self.step, self.last if self.last and self.last.state in PROBLEMS else None))
+            self._out(self.say(self.step, self.last if self.last and self.last.state in PROBLEMS else None))
 
     def ask(self, question):
         """ANSWER mode: Spark explains the last look and verdict for this step; nothing it says changes them.
@@ -294,7 +334,7 @@ class Mentor:
         context = build_context(self.step, expected, self.last_look, self.last)
         text = self.answer(question, context, crop=self.last_look.crop if self.last_look else None)
         log.info("Q: %s -> A: %s", question, text)
-        self.speak(text)
+        self._out(text)
         return text
 
     def frame(self, frame, view):
@@ -308,17 +348,17 @@ class Mentor:
         except BlockUnsure as e:
             log.info("check refused: %s", e)
             self.status = "block ends not sure"
-            self.speak("Not sure where the holes are.")
+            self._out("Not sure where the holes are.")
             return None
         except BudgetExceeded as e:
             log.info("check refused: %s", e)
             self.status = "out of API calls for today"
-            self.speak("I can't check: today's API calls are used up.")
+            self._out("I can't check: today's API calls are used up.")
             return None
         except Exception as e:   # a demo must not die on one bad frame; the log says what happened
             log.info("check failed: %s: %s", type(e).__name__, e)
             self.status = "check failed"
-            self.speak("I couldn't check that. Press n to try again.")
+            self._out("I couldn't check that. Press n to try again.")
             return None
         self.last_look = look
         v = self.last = self.verifier.update(look)
@@ -326,16 +366,18 @@ class Mentor:
         colour = {s: o.part for s, o in look.colour.occupied.items()}
         log.info("step %d check: %s (%s) SAM %s colour %s", self.step.id, v.state, v.reason, sam, colour)
         self.status = f"step {self.step.id}: {v.state} ({v.reason})"
+        if v.state in ("FAIL", "INCOMPLETE") and self._ahead(look, v):
+            return v
         if v.state == "PASS":
-            self.speak(self.say(self.step, v))
+            self._out(self.say(self.step, v))
             if self.k + 1 < len(self.plan.steps):
                 self._begin(self.k + 1)
             else:
                 self.done, self.status = True, "all steps done"
-                self.speak("All steps done.")
+                self._out("All steps done.")
         elif v.state == "VERIFYING" and self.rechecks < self.max_rechecks:
             self.rechecks += 1
             self.wanted = True   # look again at the next clear frame, without being asked
         else:
-            self.speak(self.say(self.step, v))
+            self._out(self.say(self.step, v))
         return v
