@@ -149,6 +149,28 @@ class RealPhotoTests(unittest.TestCase):
         self.assertEqual(self.colour_obs("oct29_144512.png"), {"T2": "red wire"})
         self.assertEqual(self.colour_obs("oct29_145116.png"), {"T3": "red wire", "T4": "blue wire"})
 
+    def test_slanted_wire_reads_its_own_hole(self):
+        # Live bug, Oct 29: the single blob pixel nearest the block sat on the slanted wire's lower edge, so red
+        # in T3 read T2. The end is now the mean of the blob's pixels within 2 mm of the face, as SAM's is.
+        self.assertEqual(self.colour_obs("oct29_144847.png"), {"T3": "red wire", "T4": "blue wire"})
+
+    def test_slanted_wire_cross_check_agrees_with_sam(self):
+        # SAM's ends for this frame (tests/test_block.py, from the cache) put red in T3 and blue in T4; before the
+        # tip-mean fix colour said T2, and the cross-check asked to look again at T2 and T3.
+        from knowforge.block import assign
+        from knowforge.crosscheck import disagreements
+        from knowforge.normalize import normalize_paper, warp_board
+        from knowforge.observe import Observation, Seen
+        from scripts.check_rig import _fit, _gray
+        img = cv2.imread(str(ROOT / "test_photos" / "oct29_144847.png"), cv2.IMREAD_COLOR)
+        _, H = _fit(_gray(img), BOARD)
+        norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
+        pose = find_block(norm, PX, BOARD, BLOCK)
+        sam = Observation({assign(np.array(e), pose, BLOCK, 15)[0]: Seen(p, 0)
+                           for e, p in [((75.5, 118.4), "red wire"), ((82.4, 110.5), "blue wire")]}, set())
+        colour, _ = colour_observation(norm, pose, BLOCK, PX)
+        self.assertEqual(disagreements(sam, colour), [])
+
     def test_overnight_static_scene(self):
         self.assertEqual(self.colour_obs("03_overnight_static.png"), {"T2": "red wire", "T3": "blue wire"})
 
