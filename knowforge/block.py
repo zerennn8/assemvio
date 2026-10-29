@@ -4,7 +4,16 @@ Each look (no SAM call): HSV threshold for the block's green on the paper-normal
 (the darker mounting ears drop out without it) -> largest blob -> cv2.minAreaRect. From the rectangle:
   u   unit long axis, pointing from hole 1 toward hole N; hole 1 is the end nearer marker 0 (builder, Oct 29)
   n   unit normal out of the front face, n = (-u_y, u_x) (y grows downward), the side the wires come from
-  p0  the rectangle's front corner at the hole-1 end
+  p0  the front corner of the block's full-depth BODY at the hole-1 end
+
+Ends (builder, Oct 29). The mask's own ends move: at the hole-1 end it keeps 0-5.5 mm of a darker,
+partial-depth end piece or loses it to a long shadow, and at the far end it always has a narrow latch tab.
+On Oct 29 after the block moved, the mask came out 49-51 mm instead of 53 and every wire read one hole
+toward T1. The full-depth body (columns at least full_depth_frac of the block's depth) measured 42.5-44 mm
+in every frame, so its ends are used, against the stored body length L:
+  both body ends within end_tol_mm of L          -> p0 from both (averaged)
+  else, latch length within latch_tol_mm of latch_mm -> the far end is good: p0 = far body end - L u
+  else                                           -> "not sure" (ok False): no way to tell which end is right
 Hole i's center is p0 + (hole1_mm + (i - 1) * pitch_mm) * u. A wire end goes to the hole nearest it along u
 (within half a pitch), if it is at most reach_mm in front of the front edge. Paper columns play no part.
 
@@ -32,12 +41,19 @@ class Block:
     close_mm: float
     min_area_mm2: float  # blob area accepted as the block
     max_area_mm2: float
+    body_length_mm: float  # L: full-depth body, no end piece, no latch
+    latch_mm: float        # the latch tab past the body's far end
+    latch_tol_mm: float
+    end_tol_mm: float      # body ends this far from L are suspect
+    full_depth_frac: float
 
     @classmethod
     def load(cls, path=BLOCK_CONFIG):
         d = json.loads(Path(path).read_text())
         return cls(float(d["pitch_mm"]), float(d["hole1_mm"]), int(d["holes"]), tuple(d["hsv_lo"]),
-                   tuple(d["hsv_hi"]), float(d["close_mm"]), float(d["area_mm2"][0]), float(d["area_mm2"][1]))
+                   tuple(d["hsv_hi"]), float(d["close_mm"]), float(d["area_mm2"][0]), float(d["area_mm2"][1]),
+                   float(d["body_length_mm"]), float(d["latch_mm"]), float(d["latch_tol_mm"]),
+                   float(d["end_tol_mm"]), float(d["full_depth_frac"]))
 
 
 @dataclass
@@ -49,13 +65,19 @@ class BlockPose:
     depth_mm: float
     angle_deg: float      # of u, in board coordinates
     mask: np.ndarray      # the block's pixels in the image it was found in (bool), or None
+    anchor: str = "both ends"   # which body end p0 came from, for the log; "not sure" when neither held up
+    ok: bool = True
 
     def hole_center(self, i, block):
         return self.p0 + (block.hole1_mm + (i - 1) * block.pitch_mm) * self.u
 
     def __str__(self):
-        return (f"block p0 ({self.p0[0]:.1f}, {self.p0[1]:.1f}) mm, angle {self.angle_deg:.1f} deg, "
-                f"{self.length_mm:.1f} x {self.depth_mm:.1f} mm")
+        head = f"block p0 ({self.p0[0]:.1f}, {self.p0[1]:.1f}) mm, angle {self.angle_deg:.1f} deg"
+        if not self.ok:
+            return f"{head}, ends not sure ({self.anchor_detail})"
+        return f"{head}, body {self.length_mm:.1f} mm, anchored on {self.anchor}"
+
+    anchor_detail: str = ""
 
 
 def find_block(norm, px_per_mm, board, block):
@@ -84,8 +106,40 @@ def find_block(norm, px_per_mm, board, block):
     if np.linalg.norm(c - length / 2 * u - marker0) > np.linalg.norm(c + length / 2 * u - marker0):
         u = -u   # hole 1 is the end nearer marker 0
     n = np.array([-u[1], u[0]])
-    p0 = c - length / 2 * u + depth / 2 * n
-    return BlockPose(p0, u, n, float(length), float(depth), float(np.degrees(np.arctan2(u[1], u[0]))), blob)
+    e0 = c - length / 2 * u                 # the mask's hole-1 end, on the center line
+    along, across = (pts - e0) @ u, (pts - c) @ n
+    near, far, latch = _body_ends(along, across, length, px_per_mm, block.full_depth_frac)
+    L = block.body_length_mm
+    off = (far - near) - L
+    if abs(off) <= block.end_tol_mm:
+        s0, anchor, ok = (near + far - L) / 2, "both ends", True
+    elif abs(latch - block.latch_mm) <= block.latch_tol_mm:
+        s0, anchor, ok = far - L, f"far end (hole-1 end off by {off:+.1f} mm)", True
+    else:
+        s0, anchor, ok = near, "not sure", False
+    p0 = e0 + s0 * u + depth / 2 * n
+    detail = f"body measured {far - near:.1f} mm vs {L:.1f}, latch {latch:.1f} mm vs {block.latch_mm:.1f}"
+    return BlockPose(p0, u, n, L, float(depth), float(np.degrees(np.arctan2(u[1], u[0]))), blob, anchor, ok,
+                     detail)
+
+
+def _body_ends(along, across, length, px_per_mm, frac):
+    """(near, far, latch) in mm along u from the mask's hole-1 end: the full-depth body's two ends, and how far
+    the mask runs past the body's far end (the latch tab). Depth per 0.5 mm slice (one pixel at low res)."""
+    w = max(0.5, 1.0 / px_per_mm)
+    edges = np.arange(0.0, length + w, w)
+    idx = np.clip((along / w).astype(int), 0, len(edges) - 1)
+    lo = np.full(len(edges), np.inf)
+    hi = np.full(len(edges), -np.inf)
+    np.minimum.at(lo, idx, across)
+    np.maximum.at(hi, idx, across)
+    depth = np.where(np.isfinite(lo), hi - lo, 0.0)
+    full = np.median(depth[depth > 0])
+    body = np.flatnonzero(depth >= frac * full)
+    half_px = 0.5 / px_per_mm   # pixel centers -> pixel edges
+    near = float(along[idx == body[0]].min()) - half_px
+    far = float(along[idx == body[-1]].max()) + half_px
+    return near, far, float(along.max() + half_px - far)
 
 
 def assign(end_mm, pose, block, reach_mm):

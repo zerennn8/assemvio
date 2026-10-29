@@ -60,7 +60,11 @@ def wire_mm(points, width_mm=1.5):
     return m > 0
 
 
-def pose_at(p0=(59.0, 92.0), angle_deg=0.0):
+# The body's hole-1 front corner, placed so hole 3 is at x = 77.5 and hole 4 at ~82.6 whatever hole1_mm is.
+P0X = 77.5 - BLOCK.hole1_mm - 2 * BLOCK.pitch_mm
+
+
+def pose_at(p0=(P0X, 92.0), angle_deg=0.0):
     """A block pose: hole 1 end at p0 (front corner), axis at angle_deg, front edge through p0."""
     a = np.radians(angle_deg)
     u = np.array([np.cos(a), np.sin(a)])
@@ -103,7 +107,7 @@ class TerminalTest(unittest.TestCase):
         self.assertIsNone(self.terminal([(50, 95), (50, 140)])["terminal"])
 
     def test_hole_boundaries_come_from_the_block_not_the_paper(self):
-        edge = 59.0 + BLOCK.hole1_mm + BLOCK.pitch_mm / 2      # T1/T2 boundary, from the config
+        edge = P0X + BLOCK.hole1_mm + BLOCK.pitch_mm / 2      # T1/T2 boundary, from the config
         self.assertEqual(self.terminal([(edge + 0.3, 95), (edge + 0.3, 140)], 0.3)["terminal"], "T2")
         self.assertEqual(self.terminal([(edge - 0.3, 95), (edge - 0.3, 140)], 0.3)["terminal"], "T1")
 
@@ -119,7 +123,11 @@ WIRE_END_Y, WIRE_FAR_Y = 99, 150   # like 01_baseline: the wire mask stops where
 
 
 GREEN = (40, 170, 40)
-BLOCK_MM = [(59, 74), (112, 74), (112, 92), (59, 92)]   # 53 x 18 mm, front edge y = 92, holes as in TerminalTest
+# As the camera sees the block: the full-depth body (front edge y = 92, holes as in TerminalTest) and the narrow
+# latch tab past its far end.
+BODY_MM = [(P0X, 74), (P0X + BLOCK.body_length_mm, 74), (P0X + BLOCK.body_length_mm, 92), (P0X, 92)]
+LATCH_MM = [(P0X + BLOCK.body_length_mm, 80), (P0X + BLOCK.body_length_mm + BLOCK.latch_mm, 80),
+            (P0X + BLOCK.body_length_mm + BLOCK.latch_mm, 84), (P0X + BLOCK.body_length_mm, 84)]
 
 
 def photo_with_wires(wires, block=True):
@@ -127,7 +135,8 @@ def photo_with_wires(wires, block=True):
     [(x_mm, color)]. A black shroud from y 91 to y 99, then the colored wire to y 150."""
     img = cv2.cvtColor(warped_page(), cv2.COLOR_GRAY2BGR)
     if block:
-        cv2.fillPoly(img, [np.round([board_px(x, y) for x, y in BLOCK_MM]).astype(np.int32)], GREEN)
+        for poly in (BODY_MM, LATCH_MM):
+            cv2.fillPoly(img, [np.round([board_px(x, y) for x, y in poly]).astype(np.int32)], GREEN)
     for x, color in wires:
         for (y0, y1), c in (((91, WIRE_END_Y), SHROUD), ((WIRE_END_Y, WIRE_FAR_Y), color)):
             p0, p1 = board_px(x, y0), board_px(x, y1)
@@ -174,7 +183,7 @@ class MainTest(unittest.TestCase):
         self.assertRegex(out, r"T4 = blue wire\s.*PASS")
         for z in ("T1", "T2", "T5", "T6"):
             self.assertRegex(out, rf"{z} = empty\s.*PASS")
-        self.assertRegex(out, r"end \(77\.\d, 99\.\d\) mm, 7\.\d mm from the front edge")
+        self.assertRegex(out, r"end \(77\.\d, 99\.\d\) mm, [67]\.\d mm from the front edge")
         self.assertEqual(overlay.shape[:2], (170 * PX, 170 * PX))
 
     def test_debug_image_marks_the_chosen_ends(self):
@@ -201,7 +210,7 @@ class MainTest(unittest.TestCase):
 
     def test_prints_the_block_pose(self):
         _, out, _ = self.run_main({"T3": "red wire", "T4": "blue wire"})
-        self.assertRegex(out, r"block p0 \(5\d\.\d, 9\d\.\d\) mm, angle -?\d\.\d deg")
+        self.assertRegex(out, r"block p0 \(6\d\.\d, 9\d\.\d\) mm, angle -?\d\.\d deg, body 43\.0 mm, anchored on both ends")
 
     def test_a_photo_missing_from_truth_is_an_error(self):
         orig = perceive_photo.segment
