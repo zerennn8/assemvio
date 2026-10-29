@@ -38,6 +38,7 @@ MIN_EDGE_CONTRAST = 30              # a profile with less dark-to-bright swing t
 OPEN_TIMEOUT_S = 10.0        # per backend, open + first reads; measured 6 s on camera 1 (5 s cut off a working open)
 PANEL_PX_PER_MM = 4        # warped board view: 170 mm -> 680 px
 REPORT_EVERY_S = 1.0
+SCREEN_FILL = 0.9          # shown overlay uses at most this share of the screen (title bar, taskbar)
 RED, GREEN, YELLOW, WHITE, BLACK = (0, 0, 255), (0, 200, 0), (0, 255, 255), (255, 255, 255), (0, 0, 0)
 
 
@@ -404,13 +405,36 @@ def _settling_view(frame, left_s):
     return view
 
 
+def screen_size():
+    """(w, h) of the primary screen in the px a window is laid out in; (1920, 1080) if it can't be asked."""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        w, h = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+        if w > 0 and h > 0:
+            return w, h
+    except (AttributeError, OSError):
+        pass
+    return 1920, 1080
+
+
+def fit_to_screen(img, screen):
+    """img shrunk (never enlarged) to fit SCREEN_FILL of the screen, aspect kept. Display only: saves are full size."""
+    s = min(SCREEN_FILL * screen[0] / img.shape[1], SCREEN_FILL * screen[1] / img.shape[0])
+    if s >= 1:
+        return img
+    return cv2.resize(img, (round(img.shape[1] * s), round(img.shape[0] * s)), interpolation=cv2.INTER_AREA)
+
+
 def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOTO_DIR,
              stamp=lambda: time.strftime("%Y%m%d-%H%M%S"), baseline_w=None, settle_s=0.0,
-             min_rho_eff=MIN_RHO_EFF):
+             min_rho_eff=MIN_RHO_EFF, screen=None):
     """Show frames with the overlay; refresh the numbers once a second. 's' saves, 'q'/Esc quits.
 
     For settle_s after start (a zoom change: the zoom ramps over a couple of seconds) no readings are taken.
+    What is shown is scaled to fit `screen` (default: this screen); 's' saves the full-size overlay.
     Returns 0 if the last report had rho_eff >= min_rho_eff, else 1."""
+    screen = screen or screen_size()
     if show is None:
         def show(img):
             cv2.imshow("check_rig", img)
@@ -428,7 +452,7 @@ def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOT
             if noted is None or now - noted >= REPORT_EVERY_S:
                 print(f"zoom settling: readings start in {hold_until - now:.1f} s")
                 noted = now
-            show(_settling_view(frame, hold_until - now))
+            show(fit_to_screen(_settling_view(frame, hold_until - now), screen))
             if key() in (ord("q"), 27):
                 return 1
             continue
@@ -436,7 +460,7 @@ def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOT
             report, last = rig_report(frame, board, baseline_w=baseline_w), now
             print(_summary(report, min_rho_eff))
         overlay = render_overlay(frame, board, report)
-        show(overlay)
+        show(fit_to_screen(overlay, screen))
         k = key()
         if k == ord("s"):
             out_dir = Path(out_dir)
