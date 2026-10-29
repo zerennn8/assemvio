@@ -5,10 +5,12 @@ import cv2
 import numpy as np
 
 from knowforge.board import Board
-from knowforge.normalize import PAPER_PATCH_MM, PAPER_TARGET, normalize_paper, paper_gains, warp_board
-from scripts.check_rig import _fit, _gray, render_overlay, rig_report
+from knowforge.normalize import (PAPER_PATCH_MM, PAPER_TARGET, PaperNormalizer, normalize_paper, paper_gains,
+                                  warp_board)
+from scripts.check_rig import _fit, _gray, render_overlay, rig_report, run_live
 from scripts.make_paper_board import board_dict
 from tests.test_check_rig import warped_page
+from tests.test_check_rig_live import FakeCap, capture
 
 PX = 4   # panel px per board mm
 
@@ -92,6 +94,43 @@ class SkipTest(unittest.TestCase):
         self.assertTrue(why)
 
 
+def occluded(img):
+    img = img.copy()
+    patch(img)[:, :5 * PX] = (20, 20, 20)       # half the patch under a hand: high std
+    return img
+
+
+class ReuseLastGainsTest(unittest.TestCase):
+    def test_an_occluded_frame_reuses_the_last_good_gains(self):
+        n = PaperNormalizer()
+        _, good, _ = n(panel((170, 200, 230)), PX)
+        out, gains, why = n(occluded(panel((170, 200, 230))), PX)
+        np.testing.assert_array_equal(gains, good)
+        self.assertIn("reused", why)
+        self.assertIn("occluded", why)
+        np.testing.assert_allclose(out[10 * PX, 10 * PX], [190, 190, 190], atol=1)   # paper away from the hand
+
+    def test_with_no_good_frame_yet_the_frame_is_still_skipped(self):
+        out, gains, why = PaperNormalizer()(occluded(panel((170, 200, 230))), PX)
+        self.assertIsNone(out)
+        self.assertIsNone(gains)
+        self.assertIn("occluded", why)
+
+    def test_a_good_frame_replaces_the_gains(self):
+        n = PaperNormalizer()
+        n(panel((170, 200, 230)), PX)
+        _, gains, why = n(panel((100, 100, 100)), PX)
+        self.assertIsNone(why)
+        np.testing.assert_allclose(gains, [1.9] * 3)
+
+    def test_a_too_dark_patch_also_reuses(self):
+        n = PaperNormalizer()
+        n(panel((170, 200, 230)), PX)
+        img = panel((170, 200, 230))
+        patch(img)[:] = (40, 45, 50)
+        self.assertIn("reused", n(img, PX)[2])
+
+
 class RealGeometryTest(unittest.TestCase):
     def setUp(self):
         self.board = Board.from_dict(board_dict())
@@ -130,6 +169,28 @@ class RealGeometryTest(unittest.TestCase):
         side = 170 * PX
         norm_panel = out[:, -side:]
         self.assertLess(patch(norm_panel, inset=2).mean(), 100)    # skipped: dark placeholder, not paper
+
+    def occluded_frame(self):
+        frame = self.frame.copy()
+        pt = cv2.perspectiveTransform(np.array([[[125.0, 45.0]]], np.float32), self.H)[0, 0]
+        cv2.circle(frame, (round(pt[0]), round(pt[1])), 25, (20, 20, 20), -1)
+        return frame
+
+    def test_overlay_with_a_normalizer_reuses_the_last_gains_on_an_occluded_patch(self):
+        n = PaperNormalizer()
+        render_overlay(self.frame, self.board, rig_report(self.frame, self.board), normalizer=n)
+        frame = self.occluded_frame()
+        out = render_overlay(frame, self.board, rig_report(frame, self.board), normalizer=n)
+        norm_panel = out[:, -170 * PX:]
+        self.assertAlmostEqual(norm_panel[20 * PX:30 * PX, 60 * PX:70 * PX].mean(), 190, delta=3)  # paper, normalized
+
+    def test_run_live_carries_gains_from_frame_to_frame(self):
+        shown, keys, t = [], iter([0, ord("q")]), iter([0.0, 1.1])
+        capture(run_live, FakeCap([self.frame, self.occluded_frame()]), self.board, show=shown.append,
+                key=lambda: next(keys), clock=lambda: next(t), out_dir=".", stamp=lambda: "x",
+                screen=(100000, 100000))
+        norm_panel = shown[1][:, -170 * PX:]
+        self.assertAlmostEqual(norm_panel[20 * PX:30 * PX, 60 * PX:70 * PX].mean(), 190, delta=3)
 
 
 if __name__ == "__main__":

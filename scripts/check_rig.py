@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the package
 from knowforge.board import ARUCO_DICT, Board  # noqa: E402
 from knowforge.hcache import HomographyCache  # noqa: E402
-from knowforge.normalize import PAPER_PATCH_MM, normalize_paper, warp_board  # noqa: E402
+from knowforge.normalize import PAPER_PATCH_MM, PaperNormalizer, warp_board  # noqa: E402
 from scripts.camera_settings import (CAMERA_CONFIG, ZOOM_SETTLE_S, apply_config, load_camera_json,  # noqa: E402
                                      set_zoom)
 
@@ -182,11 +182,13 @@ def rig_report(image, board, baseline_w=None, hcache=None):
     return report
 
 
-def render_overlay(frame, board, report):
+def render_overlay(frame, board, report, normalizer=None):
     """Raw view (markers outlined) beside the warped board (zones, strip, park, ruler) with the numbers.
 
-    A red banner across the top when fewer than all markers are found.
+    A red banner across the top when fewer than all markers are found. `normalizer` (a PaperNormalizer kept
+    across frames) lets an occluded paper patch reuse the last good gains; without one, such a frame is skipped.
     """
+    normalizer = normalizer or PaperNormalizer()
     frame = frame if frame.ndim == 3 else cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
     side = round(board.height_mm * PANEL_PX_PER_MM)
     scale = side / frame.shape[0]
@@ -197,10 +199,12 @@ def render_overlay(frame, board, report):
     why = None
     if report["H"] is not None:
         panel = warp_board(frame, report["H"], board, PANEL_PX_PER_MM)
-        norm, gains, why = normalize_paper(panel, PANEL_PX_PER_MM)   # on the clean warp, before anything is drawn
+        norm, gains, why = normalizer(panel, PANEL_PX_PER_MM)   # on the clean warp, before anything is drawn
         if norm is None:
             norm = np.full_like(panel, 40)   # skipped frame: a dark placeholder, never a half-trusted image
             cv2.putText(norm, "SKIPPED: " + why, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1, cv2.LINE_AA)
+        elif why:
+            cv2.putText(norm, why, (8, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.45, BLACK, 1, cv2.LINE_AA)
         def p(x, y):
             return round(x * PANEL_PX_PER_MM), round(y * PANEL_PX_PER_MM)
         for x0, y0, x1, y1 in board.zones.values():
@@ -228,7 +232,8 @@ def render_overlay(frame, board, report):
              f"edge w {report['w']:.2f} px" if report["w"] is not None else "edge w n/a",
              f"rho_eff {report['rho_eff']:.3f} px/mm" if report["rho_eff"] is not None else "rho_eff n/a",
              f"sharpness {report['sharpness']:.0f}", f"brightness {report['brightness']:.0f}",
-             "paper gains " + (" ".join(f"{g:.2f}" for g in gains) + " (BGR)" if gains is not None else "n/a")]
+             "paper gains " + (" ".join(f"{g:.2f}" for g in gains) + (" (BGR, reused)" if why else " (BGR)")
+                               if gains is not None else "n/a")]
     cv2.rectangle(out, (0, 44), (330, 44 + 26 * len(lines) + 8), BLACK, -1)
     for i, t in enumerate(lines):
         cv2.putText(out, t, (8, 68 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.65, WHITE, 1, cv2.LINE_AA)
@@ -449,7 +454,7 @@ def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOT
     What is shown is scaled to fit `screen` (default: this screen); 's' saves the full-size overlay.
     Returns 0 if the last report had rho_eff >= min_rho_eff, else 1."""
     screen = screen or screen_size()
-    hcache = HomographyCache(board)
+    hcache, normalizer = HomographyCache(board), PaperNormalizer()
     if show is None:
         def show(img):
             cv2.imshow("check_rig", img)
@@ -476,7 +481,7 @@ def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOT
             if report["h_warning"]:
                 print(report["h_warning"])
             print(_summary(report, min_rho_eff))
-        overlay = render_overlay(frame, board, report)
+        overlay = render_overlay(frame, board, report, normalizer)
         show(fit_to_screen(overlay, screen))
         k = key()
         if k == ord("s"):
