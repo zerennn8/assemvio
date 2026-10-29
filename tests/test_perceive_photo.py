@@ -10,7 +10,7 @@ import numpy as np
 from knowforge.board import Board
 from knowforge.observe import Detection
 from scripts import perceive_photo
-from scripts.perceive_photo import assign_zone, main, wire_color
+from scripts.perceive_photo import main, wire_color, wire_terminal
 from scripts.make_paper_board import board_dict
 from tests.test_check_rig import board_px, warped_page
 from tests.test_perceive import capture
@@ -50,51 +50,74 @@ class WireColorTest(unittest.TestCase):
         self.assertIs(perceive_photo.classify_color, observe.classify_color)
 
 
-class AssignZoneTest(unittest.TestCase):
+def wire_mm(points, width_mm=1.5):
+    """A wire mask in warped-panel px through board-mm points (a polyline)."""
+    m = np.zeros((170 * PX, 170 * PX), np.uint8)
+    pts = np.round(np.array(points, float) * PX).astype(np.int32)
+    cv2.polylines(m, [pts], False, 1, max(1, round(width_mm * PX)))
+    return m > 0
+
+
+class TerminalTest(unittest.TestCase):
+    # Paper board: strip body y 76..86, zones y 86..92, so the front edge is y = 92 and wires come from below.
+    # Slot columns are 5 mm wide from x = 65: T1 65-70, T2 70-75, T3 75-80, T4 80-85, T5 85-90, T6 90-95.
     def setUp(self):
-        self.zones = Board.from_dict(board_dict()).zones   # T3 = (75.5, 86, 79.5, 92): 4 x 6 mm
+        self.board = Board.from_dict(board_dict())
 
-    def mask_mm(self, x0, y0, x1, y1):
-        m = np.zeros((170 * PX, 170 * PX), bool)
-        m[round(y0 * PX):round(y1 * PX), round(x0 * PX):round(x1 * PX)] = True
-        return m
+    def test_threshold_is_12_mm(self):
+        self.assertEqual(perceive_photo.REACH_MM, 12.0)
 
-    def test_largest_overlap_wins(self):
-        zone, frac = assign_zone(self.mask_mm(76.5, 80, 79.5, 92), self.zones, PX)   # 3 of 4 mm wide, full height
-        self.assertEqual(zone, "T3")
-        self.assertAlmostEqual(frac, 0.75, places=2)
+    def test_the_end_nearest_the_strip_picks_the_column_by_x(self):
+        t = wire_terminal(wire_mm([(77.5, 99), (77.5, 140), (40, 165)]), self.board, PX)
+        self.assertEqual(t["terminal"], "T3")
+        self.assertAlmostEqual(t["end_mm"][0], 77.5, delta=0.3)
+        self.assertAlmostEqual(t["dist_mm"], 7.0, delta=0.6)    # the mask ends 7 mm in front of y = 92
 
-    def test_a_wire_across_two_zones_goes_to_the_one_it_covers_more(self):
-        zone, _ = assign_zone(self.mask_mm(77.5, 86, 82.0, 92), self.zones, PX)   # 2 mm of T3, 1.5 of T4
-        self.assertEqual(zone, "T3")
+    def test_which_end_is_drawn_first_does_not_matter(self):
+        t = wire_terminal(wire_mm([(40, 165), (77.5, 140), (77.5, 99)]), self.board, PX)
+        self.assertEqual(t["terminal"], "T3")
 
-    def test_under_30_percent_is_no_zone(self):
-        zone, frac = assign_zone(self.mask_mm(75.5, 86, 76.5, 92), self.zones, PX)  # 1 of 4 mm: 25%
-        self.assertIsNone(zone)
-        self.assertAlmostEqual(frac, 0.25, places=2)
+    def test_an_end_beyond_12_mm_is_none(self):
+        t = wire_terminal(wire_mm([(77.5, 106), (77.5, 150)]), self.board, PX)
+        self.assertIsNone(t["terminal"])
+        self.assertGreater(t["dist_mm"], 12)
+        self.assertAlmostEqual(t["end_mm"][0], 77.5, delta=0.3)      # the end is still reported for the debug image
+
+    def test_an_end_inside_the_zone_band_is_distance_0(self):
+        t = wire_terminal(wire_mm([(82.5, 89), (82.5, 140)]), self.board, PX)
+        self.assertEqual((t["terminal"], t["dist_mm"]), ("T4", 0.0))
+
+    def test_x_outside_every_column_is_none(self):
+        t = wire_terminal(wire_mm([(50, 95), (50, 140)]), self.board, PX)
+        self.assertIsNone(t["terminal"])
+
+    def test_columns_are_half_open_slot_ranges(self):
+        self.assertEqual(wire_terminal(wire_mm([(70.2, 95), (70.2, 140)], 0.3), self.board, PX)["terminal"], "T2")
+        self.assertEqual(wire_terminal(wire_mm([(69.8, 95), (69.8, 140)], 0.3), self.board, PX)["terminal"], "T1")
+
+
+WIRE_END_Y, WIRE_FAR_Y = 99, 150   # like 01_baseline: the wire mask stops where the shroud starts, 7 mm out
 
 
 def photo_with_wires(wires):
-    """The synthetic camera view of the printed board, with wires painted on: [(x_mm, color)], each running
-    from inside its zone (y 91) up to y 55, black shrouds over the last 6 mm at both ends."""
+    """The synthetic camera view of the printed board, with wires painted on: [(x_mm, color)]. A black shroud
+    from inside the zone (y 91) to y 99, then the colored wire to y 150."""
     img = cv2.cvtColor(warped_page(), cv2.COLOR_GRAY2BGR)
     for x, color in wires:
-        for (y0, y1), c in (((91, 55), SHROUD), ((85, 61), color)):
+        for (y0, y1), c in (((91, WIRE_END_Y), SHROUD), ((WIRE_END_Y, WIRE_FAR_Y), color)):
             p0, p1 = board_px(x, y0), board_px(x, y1)
             cv2.line(img, tuple(np.round(p0).astype(int)), tuple(np.round(p1).astype(int)), c, 7)
     return img
 
 
 def fake_segment(wires):
-    """Stands in for perceive.segment: one 'wire' mask per painted wire, drawn in warped-panel px."""
+    """Stands in for perceive.segment: one 'wire' mask per painted wire (insulation only, as SAM returned it)."""
     def segment(image, prompts):
         assert image.shape[:2] == (170 * PX, 170 * PX), image.shape
         out = []
         if "wire" in prompts:
             for x, _ in wires:
-                m = np.zeros(image.shape[:2], np.uint8)
-                cv2.line(m, (round(x * PX), round(91 * PX)), (round(x * PX), round(55 * PX)), 1, round(2.5 * PX))
-                out.append(Detection("wire", m > 0, 0.9))
+                out.append(Detection("wire", wire_mm([(x, WIRE_END_Y), (x, WIRE_FAR_Y)], 2.0), 0.9))
         return out
     return segment
 
@@ -111,8 +134,10 @@ class MainTest(unittest.TestCase):
                 cv2.imwrite(str(d / "01_baseline.png"), photo_with_wires(wires))
                 (d / "truth.json").write_text(json.dumps({"01_baseline.png": truth}))
                 code, out = capture(main, ["perceive_photo.py", str(d / "01_baseline.png"), "--truth",
-                                           str(d / "truth.json"), "--out", str(d / "overlay.png")])
+                                           str(d / "truth.json"), "--out", str(d / "overlay.png"),
+                                           "--debug-out", str(d / "ends.png")])
                 overlay = cv2.imread(str(d / "overlay.png"))
+                self.debug = cv2.imread(str(d / "ends.png"))
         finally:
             perceive_photo.segment = orig
         return code, out, overlay
@@ -124,7 +149,15 @@ class MainTest(unittest.TestCase):
         self.assertRegex(out, r"T4 = blue wire\s.*PASS")
         for z in ("T1", "T2", "T5", "T6"):
             self.assertRegex(out, rf"{z} = empty\s.*PASS")
+        self.assertRegex(out, r"end \(77\.\d, 99\.\d\) mm, 7\.\d mm from the front edge")
         self.assertEqual(overlay.shape[:2], (170 * PX, 170 * PX))
+
+    def test_debug_image_marks_the_chosen_ends(self):
+        self.run_main({"T3": "red wire", "T4": "blue wire"})
+        self.assertEqual(self.debug.shape[:2], (170 * PX, 170 * PX))
+        dot = perceive_photo.END_DOT
+        x, y = round(77.5 * PX), round(99.5 * PX)
+        self.assertTrue(np.all(self.debug[y - 2:y + 3, x - 2:x + 3] == dot, axis=-1).any())
 
     def test_a_wrong_color_fails_its_zone_and_the_exit_code(self):
         code, out, _ = self.run_main({"T3": "blue wire", "T4": "blue wire"})
