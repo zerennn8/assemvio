@@ -2,6 +2,7 @@
 
     python scripts/camera_settings.py save [--cam 1] [--size 1920x1080] [--zoom N] [--out config/camera.json]
     python scripts/camera_settings.py zoom-range [--cam 1] [--size 1920x1080] [--config config/board_paper.json]
+    python scripts/camera_settings.py baseline-w [--cam 1] [--size 1920x1080] [--config config/board_paper.json]
 
 `save` opens the camera (DSHOW), reads every property below as the driver has it now (set them first in
 the camera's own app, or Windows' camera settings) and writes config/camera.json. Capture code calls
@@ -15,6 +16,7 @@ Zoom here is always the camera's own CAP_PROP_ZOOM, never a software crop.
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -31,6 +33,8 @@ PROPS = {"auto_exposure": cv2.CAP_PROP_AUTO_EXPOSURE, "auto_wb": cv2.CAP_PROP_AU
          "saturation": cv2.CAP_PROP_SATURATION, "sharpness": cv2.CAP_PROP_SHARPNESS,
          "zoom": cv2.CAP_PROP_ZOOM, "pan": cv2.CAP_PROP_PAN, "tilt": cv2.CAP_PROP_TILT}
 ZOOM_SEARCH = (0, 10000)   # bounds for finding the driver's zoom range; camera 1 on DSHOW accepts 100..500
+ZOOM_SETTLE_S = 3.0        # camera 1's zoom ramps for ~2-3 s after a change; no readings meanwhile
+BASELINE_FRAMES = 15
 TOLERANCE = 0.01   # read-back may differ from the set value by float noise only
 
 
@@ -119,6 +123,46 @@ def probe_zoom(cap, rho_of, settle_frames=30):
     return rows
 
 
+def load_camera_json(path):
+    path = Path(path) if path else None
+    return json.loads(path.read_text()) if path and path.is_file() else {}
+
+
+def measure_baseline_w(cap, board, path=CAMERA_CONFIG, settle_s=ZOOM_SETTLE_S, frames=BASELINE_FRAMES,
+                       clock=time.monotonic):
+    """Set zoom 100, let it settle, take the median edge width over `frames` frames, store it in camera.json
+    as edge_w_1x (rest of the file kept), and put the zoom back. RigError if no marker edges were measured."""
+    from scripts.check_rig import RigError, _find_markers, _gray, edge_width
+    z0 = float(cap.get(PROPS["zoom"]))
+    try:
+        set_zoom(cap, 100)
+        deadline = clock() + settle_s
+        while clock() < deadline:     # keep reading so the driver's buffer doesn't hand us a stale frame
+            cap.read()
+        ws = []
+        for _ in range(frames):
+            ok, f = cap.read()
+            if not ok or f is None:
+                continue
+            gray = _gray(f)
+            found = _find_markers(gray)
+            w = edge_width(gray, {k: found[k] for k in found if k in board.markers})[0]
+            if w is not None:
+                ws.append(w)
+        if not ws:
+            raise RigError("no marker edges measured at zoom 100; is the board in view and lit?")
+    finally:
+        cap.set(PROPS["zoom"], z0)
+    w = float(sorted(ws)[len(ws) // 2])
+    data = load_camera_json(path)
+    data["edge_w_1x"] = round(w, 4)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    print(f"edge_w_1x = {w:.3f} px (median of {len(ws)} frames at zoom 100) -> {path}")
+    return w
+
+
 def apply_config(cap, path):
     """apply_settings from a camera.json. A missing file is reported, not an error."""
     if path is None:
@@ -151,6 +195,8 @@ def save(index=1, size=DEFAULT_SIZE, path=CAMERA_CONFIG, factory=cv2.VideoCaptur
     finally:
         cap.release()
     path = Path(path)
+    if "edge_w_1x" in load_camera_json(path):     # measured separately (baseline-w); a re-save keeps it
+        data["edge_w_1x"] = load_camera_json(path)["edge_w_1x"]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n")
     print(f"saved {path}")
@@ -172,6 +218,10 @@ def main(argv):
     zp.add_argument("--cam", type=int, default=1)
     zp.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH")
     zp.add_argument("--config", help="board config (default config/board_paper.json)")
+    bp = sub.add_parser("baseline-w", help="measure the marker edge width at zoom 100 into camera.json (edge_w_1x)")
+    bp.add_argument("--cam", type=int, default=1)
+    bp.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH")
+    bp.add_argument("--config", help="board config (default config/board_paper.json)")
     args = ap.parse_args(argv[1:])
     if args.cmd == "save":
         save(index=args.cam, size=args.size, path=args.out, zoom=args.zoom)
@@ -179,6 +229,16 @@ def main(argv):
     from knowforge.board import Board
     from scripts import check_rig
     board = Board.load(args.config or check_rig.DEFAULT_CONFIG)
+    if args.cmd == "baseline-w":
+        cap = check_rig.open_camera(args.cam, size=args.size)   # the saved exposure etc. apply, as in a real run
+        try:
+            measure_baseline_w(cap, board)
+        except check_rig.RigError as e:
+            print(f"FAIL: {e}")
+            return 1
+        finally:
+            cap.release()
+        return 0
     cap = check_rig.open_camera(args.cam, size=args.size, settings_path=None)
     try:
         probe_zoom(cap, lambda frame: check_rig.rig_report(frame, board)["rho"])
