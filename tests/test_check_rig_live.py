@@ -57,6 +57,12 @@ def tearDownModule():
     check_rig.CAMERA_CONFIG = _orig_config
 
 
+def own_w(img):
+    """Baseline = this image's own edge width, so rho_eff == rho: for tests about the rho threshold itself."""
+    g = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return check_rig.edge_width(g, check_rig._find_markers(g))[0]
+
+
 def bgr(gray):
     return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
 
@@ -330,7 +336,7 @@ class RunLiveTest(unittest.TestCase):
             code, out = capture(run_live, FakeCap([frame]), Board.from_dict(board_dict()),
                                 show=lambda img: shown.append(img), key=lambda: next(keys),
                                 clock=lambda: float(next(t)), out_dir=Path(d),
-                                stamp=lambda: "20261028-120000")
+                                stamp=lambda: "20261028-120000", baseline_w=own_w(frame))
             names = sorted(p.name for p in Path(d).iterdir())
             raw = cv2.imread(str(Path(d) / "20261028-120000.png"))
         self.assertEqual(code, 0)
@@ -343,7 +349,7 @@ class RunLiveTest(unittest.TestCase):
         frame = bgr(warped_page())
         calls, keys = [], iter([0, 0, 0, 0, 0, ord("q")])
         real = check_rig.rig_report
-        check_rig.rig_report = lambda img, board: calls.append(1) or real(img, board)
+        check_rig.rig_report = lambda img, board, **k: calls.append(1) or real(img, board, **k)
         try:
             ticks = iter([0.0, 0.2, 0.4, 0.6, 1.1, 1.2, 1.3])   # reports at t=0 and t=1.1 only
             capture(run_live, FakeCap([frame]), Board.from_dict(board_dict()), show=lambda i: None,
@@ -373,7 +379,7 @@ class RhoGateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "small.png"
             cv2.imwrite(str(path), small)
-            code, out = capture(main, ["check_rig.py", str(path)])
+            code, out = capture(main, ["check_rig.py", str(path), "--baseline-w", str(own_w(small))])
         self.assertEqual(code, 1)
         self.assertRegex(out, r"rho = \d\.\d+ px/mm")
         self.assertIn("FAIL", out)
@@ -383,7 +389,7 @@ class RhoGateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "ok.png"
             cv2.imwrite(str(path), warped_page())
-            code, out = capture(main, ["check_rig.py", str(path)])
+            code, out = capture(main, ["check_rig.py", str(path), "--baseline-w", str(own_w(warped_page()))])
         self.assertEqual(code, 0)
         self.assertIn("PASS", out)
 
@@ -392,7 +398,8 @@ class RhoGateTest(unittest.TestCase):
         small = bgr(cv2.resize(warped_page(), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
         for frame, want_code, word in ((good, 0, "PASS"), (small, 1, "FAIL")):
             code, out = capture(run_live, FakeCap([frame]), self.board, show=lambda i: None,
-                                key=lambda: ord("q"), clock=lambda: 0.0, out_dir=Path("."), stamp=lambda: "x")
+                                key=lambda: ord("q"), clock=lambda: 0.0, out_dir=Path("."), stamp=lambda: "x",
+                                baseline_w=own_w(frame))
             self.assertEqual(code, want_code)
             self.assertIn(word, out)
 
@@ -402,7 +409,7 @@ class MainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "frame.png"
             cv2.imwrite(str(path), warped_page())
-            code, out = capture(main, ["check_rig.py", str(path)])
+            code, out = capture(main, ["check_rig.py", str(path), "--baseline-w", str(own_w(warped_page()))])
             blank = Path(d) / "blank.png"
             cv2.imwrite(str(blank), np.full((600, 800), 255, np.uint8))
             bad, bad_out = capture(main, ["check_rig.py", str(blank)])

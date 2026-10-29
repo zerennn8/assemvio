@@ -2,10 +2,12 @@
 
     python scripts/check_rig.py frame.png [config/board_paper.json]   # one saved frame
     python scripts/check_rig.py --list                                # delivered resolution of cameras 0-4
-    python scripts/check_rig.py --live [--cam N] [--zoom N] [--min-rows N] [--config PATH]   # live overlay, 's' saves to frames/, 'q' quits
+    python scripts/check_rig.py --live [--cam N] [--zoom N] [--baseline-w PX] [--min-rows N] [--config PATH]   # live overlay, 's' saves to frames/, 'q' quits
 
-rho is the camera's pixels per board mm measured along the printed ruler. It fails (exit 1) if rho is below
-MIN_RHO (4.5), the config has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
+rho is the camera's pixels per board mm measured along the printed ruler. A digital zoom raises rho without
+adding detail, so the gate is rho_eff = rho * edge_w_1x / w, with w the 10-90% edge width across the markers
+and edge_w_1x the same width at zoom 100 (camera_settings.py baseline-w). It fails (exit 1) if rho_eff is below
+MIN_RHO (4.5), there is no baseline, the config has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
 from the config, so a different ruler needs no code change. Live mode and file mode share one rho
 computation (rig_report -> _fit). The overlay shows the raw warped board beside the paper-normalized one.
 """
@@ -22,13 +24,17 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the package
 from knowforge.board import ARUCO_DICT, Board  # noqa: E402
 from knowforge.normalize import PAPER_PATCH_MM, normalize_paper, warp_board  # noqa: E402
-from scripts.camera_settings import CAMERA_CONFIG, apply_config, set_zoom  # noqa: E402
+from scripts.camera_settings import (CAMERA_CONFIG, ZOOM_SETTLE_S, apply_config, load_camera_json,  # noqa: E402
+                                     set_zoom)
 
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
 PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
 DEFAULT_SIZE = (1920, 1080)   # what we ask the camera for; 4K only when --size says so (USB 2 can't carry it)
 MIN_ROWS = 1080                # fewest rows accepted; the real requirement is rho
-MIN_RHO = 4.5                  # px per board mm the rig needs (fail below)
+MIN_RHO = 4.5                  # effective px per board mm the rig needs (rho_eff; fail below)
+EDGE_PROFILES = (0.25, 0.5, 0.75)   # where along each marker edge a profile is taken
+EDGE_STEP = 0.25                    # profile sample spacing, px
+MIN_EDGE_CONTRAST = 30              # a profile with less dark-to-bright swing than this isn't an edge
 OPEN_TIMEOUT_S = 10.0        # per backend, open + first reads; measured 6 s on camera 1 (5 s cut off a working open)
 PANEL_PX_PER_MM = 4        # warped board view: 170 mm -> 680 px
 REPORT_EVERY_S = 1.0
@@ -86,20 +92,80 @@ def rig_rho(image, board):
     return _rho(board, H)
 
 
-def rig_report(image, board):
-    """Everything the live overlay shows, without raising: ids, rho, H, sharpness, brightness, error."""
+def _rise_width(p, step):
+    """10-90% rise width of one dark-to-bright profile, in px; None if it has no clean edge.
+
+    Levels come from the 5th/95th percentiles (the two plateaus); the crossings are found walking out from
+    the steepest point, with linear interpolation between samples."""
+    dark, bright = np.percentile(p, 5), np.percentile(p, 95)
+    if bright - dark < MIN_EDGE_CONTRAST:
+        return None
+    t10, t90 = dark + 0.1 * (bright - dark), dark + 0.9 * (bright - dark)
+    k = int(np.argmax(np.diff(p)))
+    i = k
+    while i > 0 and p[i] >= t10:
+        i -= 1
+    j = k + 1
+    while j < len(p) - 1 and p[j] <= t90:
+        j += 1
+    if p[i] >= t10 or p[j] <= t90:
+        return None
+    x10 = i + (t10 - p[i]) / (p[i + 1] - p[i])
+    x90 = j - 1 + (t90 - p[j - 1]) / (p[j] - p[j - 1])
+    return float((x90 - x10) * step)
+
+
+def edge_width(gray, corners):
+    """(median w, all widths): 10-90% rise width in raw-frame px across the outer edges of each marker.
+
+    Three profiles per edge (EDGE_PROFILES along it), perpendicular, from the black border out to the white
+    margin. Half-length 0.12 x marker side, so the inside end stays within the border cell (1/6 of the side
+    for a 4x4 ArUco marker). Optics and focus set w; a digital zoom of k stretches it k times."""
+    gray = _gray(gray).astype(np.float32)
+    widths = []
+    for c in corners.values():
+        c = np.asarray(c, np.float64).reshape(4, 2)
+        center = c.mean(0)
+        side = np.mean([np.linalg.norm(c[(i + 1) % 4] - c[i]) for i in range(4)])
+        half = max(4.0, 0.12 * side)
+        t = np.arange(-half, half + EDGE_STEP / 2, EDGE_STEP)
+        for i in range(4):
+            a, b = c[i], c[(i + 1) % 4]
+            d = (b - a) / np.linalg.norm(b - a)
+            n = np.array([-d[1], d[0]])
+            if np.dot((a + b) / 2 - center, n) < 0:
+                n = -n                              # point outward: dark border -> white margin
+            for f in EDGE_PROFILES:
+                pts = (a + f * (b - a)) + t[:, None] * n
+                prof = cv2.remap(gray, pts[:, 0].astype(np.float32).reshape(1, -1),
+                                 pts[:, 1].astype(np.float32).reshape(1, -1), cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_REPLICATE).ravel()
+                w = _rise_width(prof, EDGE_STEP)
+                if w is not None:
+                    widths.append(w)
+    return (float(np.median(widths)) if widths else None), widths
+
+
+def rig_report(image, board, baseline_w=None):
+    """Everything the live overlay shows, without raising: ids, rho, w, rho_eff, H, sharpness, brightness, error.
+
+    rho_eff = rho * baseline_w / w: rho counts pixels, and a digital zoom adds pixels without detail. w (edge
+    width in px) grows with that zoom by the same factor, so rho_eff stays at the camera's real resolution."""
     gray = _gray(image)
     lap = cv2.Laplacian(gray, cv2.CV_64F)
-    report = {"ids": [], "corners": {}, "H": None, "rho": None, "error": None,
-              "sharpness": float(lap.var()), "brightness": float(gray.mean())}
+    report = {"ids": [], "corners": {}, "H": None, "rho": None, "w": None, "rho_eff": None, "error": None,
+              "baseline_w": baseline_w, "sharpness": float(lap.var()), "brightness": float(gray.mean())}
     try:
         if not board.ruler:
             raise RigError("config has no ruler")
         found = _find_markers(gray)
         report["ids"] = sorted(set(found) & set(board.markers))
         report["corners"] = found
+        report["w"] = edge_width(gray, {k: found[k] for k in report["ids"]})[0]
         found, H = _fit(gray, board)
         report["H"], report["rho"] = H, _rho(board, H)
+        if baseline_w and report["w"]:
+            report["rho_eff"] = report["rho"] * baseline_w / report["w"]
     except RigError as e:
         report["error"] = str(e)
     return report
@@ -144,6 +210,8 @@ def render_overlay(frame, board, report):
     n = len(board.markers)
     lines = [f"markers {' '.join(map(str, report['ids'])) or 'none'} ({len(report['ids'])}/{n})",
              f"rho {report['rho']:.3f} px/mm" if report["rho"] is not None else "rho n/a",
+             f"edge w {report['w']:.2f} px" if report["w"] is not None else "edge w n/a",
+             f"rho_eff {report['rho_eff']:.3f} px/mm" if report["rho_eff"] is not None else "rho_eff n/a",
              f"sharpness {report['sharpness']:.0f}", f"brightness {report['brightness']:.0f}",
              "paper gains " + (" ".join(f"{g:.2f}" for g in gains) + " (BGR)" if gains is not None else "n/a")]
     cv2.rectangle(out, (0, 44), (330, 44 + 26 * len(lines) + 8), BLACK, -1)
@@ -306,37 +374,64 @@ def list_cameras(factory=cv2.VideoCapture, indices=range(5), size=DEFAULT_SIZE):
     return result
 
 
+NO_BASELINE = "no edge_w_1x baseline: run camera_settings.py baseline-w, or pass --baseline-w"
+
+
 def rho_ok(report):
-    return report["rho"] is not None and report["rho"] >= MIN_RHO
+    """The gate: rho_eff, not rho. No baseline or no edge measured means no pass."""
+    return report is not None and report["rho_eff"] is not None and report["rho_eff"] >= MIN_RHO
 
 
 def _summary(r):
     if r["rho"] is None:
         return f"no rho: {r['error']}  (ids {r['ids']})"
-    return (f"rho {r['rho']:.3f} px/mm {'PASS' if rho_ok(r) else 'FAIL'} (need {MIN_RHO:g})"
-            f"  ids {r['ids']}  sharpness {r['sharpness']:.0f}"
+    w = f"w {r['w']:.2f} px" if r["w"] is not None else "w n/a"
+    if r["rho_eff"] is None:
+        eff = "rho_eff n/a FAIL (" + (NO_BASELINE if not r["baseline_w"] else "no marker edge measured") + ")"
+    else:
+        eff = f"rho_eff {r['rho_eff']:.3f} px/mm {'PASS' if rho_ok(r) else 'FAIL'} (need {MIN_RHO:g})"
+    return (f"rho {r['rho']:.3f} px/mm  {w}  {eff}  ids {r['ids']}  sharpness {r['sharpness']:.0f}"
             f"  brightness {r['brightness']:.0f}")
 
 
+def _settling_view(frame, left_s):
+    side = 680
+    view = cv2.resize(frame, (max(1, round(frame.shape[1] * side / frame.shape[0])), side))
+    view = view if view.ndim == 3 else cv2.cvtColor(view, cv2.COLOR_GRAY2BGR)
+    cv2.rectangle(view, (0, 0), (view.shape[1], 40), YELLOW, -1)
+    cv2.putText(view, f"ZOOM SETTLING {left_s:.1f} s", (8, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.9, BLACK, 2, cv2.LINE_AA)
+    return view
+
+
 def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOTO_DIR,
-             stamp=lambda: time.strftime("%Y%m%d-%H%M%S")):
+             stamp=lambda: time.strftime("%Y%m%d-%H%M%S"), baseline_w=None, settle_s=0.0):
     """Show frames with the overlay; refresh the numbers once a second. 's' saves, 'q'/Esc quits.
 
-    Returns 0 if the last report had rho >= MIN_RHO, else 1."""
+    For settle_s after start (a zoom change: the zoom ramps over a couple of seconds) no readings are taken.
+    Returns 0 if the last report had rho_eff >= MIN_RHO, else 1."""
     if show is None:
         def show(img):
             cv2.imshow("check_rig", img)
     if key is None:
         def key():
             return cv2.waitKey(1) & 0xFF
-    report, last = None, None
+    report, last, noted = None, None, None
+    hold_until = clock() + settle_s if settle_s else None
     while True:
         ok, frame = cap.read()
         if not ok or frame is None:
             raise RigError("camera stopped delivering frames")
         now = clock()
+        if hold_until is not None and now < hold_until:
+            if noted is None or now - noted >= REPORT_EVERY_S:
+                print(f"zoom settling: readings start in {hold_until - now:.1f} s")
+                noted = now
+            show(_settling_view(frame, hold_until - now))
+            if key() in (ord("q"), 27):
+                return 1
+            continue
         if last is None or now - last >= REPORT_EVERY_S:
-            report, last = rig_report(frame, board), now
+            report, last = rig_report(frame, board, baseline_w=baseline_w), now
             print(_summary(report))
         overlay = render_overlay(frame, board, report)
         show(overlay)
@@ -373,6 +468,8 @@ def main(argv):
     ap.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH",
                     help="resolution to request (default 1920x1080); 4K only if you say 3840x2160")
     ap.add_argument("--zoom", type=int, help="set the camera's own zoom (CAP_PROP_ZOOM) after open; never a crop")
+    ap.add_argument("--baseline-w", type=float,
+                    help="edge width in px at zoom 100 (default: edge_w_1x from config/camera.json)")
     ap.add_argument("--min-rows", type=int, default=MIN_ROWS,
                     help="fewest frame rows --live accepts (default 1080); rho decides pass/fail")
     args = ap.parse_args(argv[1:])
@@ -382,14 +479,17 @@ def main(argv):
     if args.list:
         list_cameras(size=args.size)
         return 0
+    cam_json = load_camera_json(CAMERA_CONFIG)
+    baseline = args.baseline_w if args.baseline_w is not None else cam_json.get("edge_w_1x")
     try:
         board = Board.load(args.config or args.config_pos or DEFAULT_CONFIG)
         if args.live:
             cap = open_camera(args.cam, min_rows=args.min_rows, size=args.size)
             if args.zoom is not None:
                 set_zoom(cap, args.zoom)
+            zoom_changed = args.zoom is not None or (cam_json.get("zoom_explicit") and "zoom" in cam_json.get("props", {}))
             try:
-                return run_live(cap, board)
+                return run_live(cap, board, baseline_w=baseline, settle_s=ZOOM_SETTLE_S if zoom_changed else 0.0)
             finally:
                 cap.release()
                 cv2.destroyAllWindows()
@@ -397,9 +497,17 @@ def main(argv):
         if image is None:
             print(f"can't read {args.frame}")
             return 1
-        rho = rig_rho(image, board)
-        ok = rho >= MIN_RHO
-        print(f"rho = {rho:.3f} px/mm  {'PASS' if ok else 'FAIL'} (need >= {MIN_RHO:g})")
+        r = rig_report(image, board, baseline_w=baseline)
+        if r["error"]:
+            raise RigError(r["error"])
+        w = f"{r['w']:.2f} px" if r["w"] is not None else "n/a"
+        if r["rho_eff"] is None:
+            print(f"rho = {r['rho']:.3f} px/mm  w = {w}  rho_eff n/a  FAIL: "
+                  + (NO_BASELINE if not baseline else "no marker edge measured"))
+            return 1
+        ok = rho_ok(r)
+        print(f"rho = {r['rho']:.3f} px/mm  w = {w}  rho_eff = {r['rho_eff']:.3f} px/mm  "
+              f"{'PASS' if ok else 'FAIL'} (need rho_eff >= {MIN_RHO:g})")
         return 0 if ok else 1
     except RigError as e:
         print(f"FAIL: {e}")
