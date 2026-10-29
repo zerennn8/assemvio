@@ -21,6 +21,7 @@ class Verdict:
     missing: list = field(default_factory=list)
     p_error: dict = field(default_factory=dict)
     reason: str = ""
+    expected: dict = field(default_factory=dict)  # slot -> part for E_k, so a fix can say where a part goes
 
 
 def angle_diff(a, b, period=180):
@@ -130,4 +131,5 @@ class StepVerifier:
                 state, reason = "UNKNOWN", "camera can't verify this step, worker must confirm"
             else:
                 state, reason = "PASS", "step verified"
-        return Verdict(state, [self.last_error[s] for s in failing], missing, p, reason)
+        return Verdict(state, [self.last_error[s] for s in failing], missing, p, reason,
+                       {s: e.part for s, e in self.expected.items()})
