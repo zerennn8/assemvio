@@ -50,31 +50,49 @@ class SayInstructionTests(unittest.TestCase):
     def test_pass(self):
         self.assertEqual(say_instruction(PLAN.steps[0], Verdict("PASS")), "Step 1 done.")
 
-    def test_fail_wrong_part_names_both_parts_and_the_terminal(self):
-        v = Verdict("FAIL", errors=[{"slot": "T2", "kind": "wrong_part", "expected": "red wire",
-                                     "observed": "blue wire"}])
-        self.assertEqual(say_instruction(PLAN.steps[0], v),
-                         "Terminal 2 has the blue wire. It needs the red wire. Fix it, then press n.")
+    E1 = {"T2": "red wire"}                       # after step 1
+    E2 = {"T2": "red wire", "T3": "blue wire"}    # after step 2
 
-    def test_fail_unexpected_part(self):
-        v = Verdict("FAIL", errors=[{"slot": "T4", "kind": "unexpected", "expected": None,
-                                     "observed": "red wire"}])
-        self.assertEqual(say_instruction(PLAN.steps[0], v),
-                         "Take the red wire out of terminal 4. Nothing goes there yet. Fix it, then press n.")
+    def fail(self, step, expected, *errors, missing=()):
+        v = Verdict("FAIL", errors=[{"slot": s, "kind": k, "expected": expected.get(s), "observed": o}
+                                    for s, k, o in errors], missing=list(missing), expected=expected)
+        return say_instruction(PLAN.steps[step], v)
 
-    def test_incomplete_names_what_is_missing(self):
-        self.assertEqual(say_instruction(PLAN.steps[0], Verdict("INCOMPLETE", missing=["T2"])),
-                         "I don't see the red wire in terminal 2 yet.")
+    def test_the_oct_28_scene_is_one_move_into_the_empty_slot(self):
+        # Red in T3 and blue in T4 at step 2: T2 is empty and is where the red wire belongs.
+        self.assertEqual(self.fail(1, self.E2, ("T3", "wrong_part", "red wire"), ("T4", "unexpected", "blue wire"),
+                                   missing=["T2"]), "Move red wire from terminal 3 to 2.")
 
-    def test_incomplete_slot_from_an_earlier_step(self):
-        # Step 2 checks T2 too (cumulative); its part isn't in step 2's own placements.
-        self.assertEqual(say_instruction(PLAN.steps[1], Verdict("INCOMPLETE", missing=["T2"])),
-                         "I don't see anything in terminal 2 yet.")
+    def test_a_part_with_no_place_yet_comes_out(self):
+        self.assertEqual(self.fail(0, self.E1, ("T3", "unexpected", "blue wire")), "Take blue wire out of terminal 3.")
+
+    def test_a_wrong_part_with_nowhere_to_go_names_the_right_one(self):
+        self.assertEqual(self.fail(0, self.E1, ("T2", "wrong_part", "blue wire")), "Terminal 2 needs the red wire.")
+
+    def test_turned_parts(self):
+        self.assertEqual(self.fail(0, self.E1, ("T2", "orientation", 0)), "Turn the part in terminal 2.")
+
+    def test_incomplete_names_the_empty_slot_and_its_part(self):
+        v = Verdict("INCOMPLETE", missing=["T2"], expected=self.E2)
+        self.assertEqual(say_instruction(PLAN.steps[1], v), "Terminal 2 is empty: add red wire.")
 
     def test_unknown_and_unsettled_say_not_sure(self):
-        self.assertTrue(say_instruction(PLAN.steps[0], Verdict("UNKNOWN", reason="can't see: T2"))
-                        .startswith("Not sure"))
-        self.assertTrue(say_instruction(PLAN.steps[0], Verdict("VERIFYING")).startswith("Not sure"))
+        self.assertEqual(say_instruction(PLAN.steps[0], Verdict("UNKNOWN", reason="can't see: T2")),
+                         "Not sure: clear terminal 2, press n.")
+        self.assertEqual(say_instruction(PLAN.steps[0], Verdict("VERIFYING")), "Not sure yet. Press n again.")
+
+    def test_every_fix_is_one_action_of_at_most_8_words(self):
+        said = [self.fail(1, self.E2, ("T3", "wrong_part", "red wire"), missing=["T2"]),
+                self.fail(0, self.E1, ("T6", "unexpected", "battery holder")),
+                self.fail(1, self.E2, ("T3", "wrong_part", "battery holder")),
+                self.fail(0, self.E1, ("T2", "polarity", 180)),
+                say_instruction(PLAN.steps[1], Verdict("INCOMPLETE", missing=["T2", "T3"], expected=self.E2)),
+                say_instruction(PLAN.steps[0], Verdict("UNKNOWN", reason="can't see: T2, T3")),
+                say_instruction(PLAN.steps[0], Verdict("UNKNOWN", reason="camera can't verify this step")),
+                say_instruction(PLAN.steps[0], Verdict("VERIFYING"))]
+        for s in said:
+            self.assertLessEqual(len(s.split()), 8, s)
+            self.assertEqual(s.count("."), 1 if "yet" not in s else 2, s)   # one sentence, one action
 
 
 # ---------------------------------------------------------------- view gate
@@ -284,7 +302,7 @@ class MentorTests(unittest.TestCase):
         m.key("n")
         self.run_frames(m)
         self.assertEqual(self.perceive.calls, 2)   # one flag -> VERIFYING -> one recheck -> FAIL
-        self.assertEqual(self.said()[-1], "Terminal 2 has the blue wire. It needs the red wire. Fix it, then press n.")
+        self.assertEqual(self.said()[-1], "Terminal 2 needs the red wire.")
         self.assertEqual(m.k, 0)
 
     def test_each_press_gets_its_own_recheck(self):
@@ -301,7 +319,7 @@ class MentorTests(unittest.TestCase):
         m.key("n")
         self.run_frames(m)
         self.assertEqual(self.perceive.calls, 1)
-        self.assertEqual(self.said()[-1], "I don't see the red wire in terminal 2 yet.")
+        self.assertEqual(self.said()[-1], "Terminal 2 is empty: add red wire.")
 
     def test_question_repeats_the_instruction_without_a_check(self):
         m = self.make(obs())
