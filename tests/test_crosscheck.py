@@ -1,7 +1,7 @@
 """knowforge/crosscheck.py: one SAM look + the colour witness on the same frame decide a step."""
 import unittest
 
-from knowforge.crosscheck import CrossCheckVerifier, Look, disagreements
+from knowforge.crosscheck import CrossCheckVerifier, Look, disagreements, merged
 from knowforge.observe import Observation, Seen
 from knowforge.plan import Plan
 from tests.synth import board
@@ -30,8 +30,24 @@ class DisagreementTests(unittest.TestCase):
         self.assertEqual(disagreements(obs(), obs(T3="red wire")), ["T3"])
 
     def test_colour_abstains_where_it_cannot_see(self):
-        # Black wires (shrouds are black), uncoloured "wire", and parts that aren't wires.
-        self.assertEqual(disagreements(obs(T1="black wire", T2="wire", T3="diode"), obs()), [])
+        # Black wires (shrouds are black) and parts that aren't wires: colour can't see them by construction.
+        self.assertEqual(disagreements(obs(T1="black wire", T3="diode"), obs()), [])
+
+    def test_occupancy_first_sam_without_a_colour_takes_the_witness_colour(self):
+        # Builder, Oct 29: compare which terminals hold a wire; colour from SAM's body if it has one, else colour.
+        sam, colour = obs(T2="wire"), obs(T2="red wire")
+        self.assertEqual(disagreements(sam, colour), [])
+        self.assertEqual({s: o.part for s, o in merged(sam, colour).occupied.items()}, {"T2": "red wire"})
+
+    def test_sams_own_colour_wins_when_present(self):
+        self.assertEqual(merged(obs(T2="red wire"), obs(T2="red wire")).occupied["T2"].part, "red wire")
+        self.assertEqual(merged(obs(T4="black wire"), obs()).occupied["T4"].part, "black wire")
+
+    def test_an_uncoloured_sam_wire_colour_cant_find_is_an_occupancy_disagreement(self):
+        self.assertEqual(disagreements(obs(T2="wire"), obs()), ["T2"])
+
+    def test_two_colours_that_differ_disagree(self):
+        self.assertEqual(disagreements(obs(T1="black wire"), obs(T1="blue wire")), ["T1"])
 
 
 class CrossCheckTests(unittest.TestCase):
@@ -57,6 +73,9 @@ class CrossCheckTests(unittest.TestCase):
     def test_a_fail_still_lists_empty_slots(self):
         v = CrossCheckVerifier(PLAN, 1).update(same(T1="blue wire"))
         self.assertEqual((v.state, v.missing), ("FAIL", ["T2"]))
+
+    def test_an_uncoloured_sam_wire_with_a_red_witness_passes(self):
+        self.assertEqual(CrossCheckVerifier(PLAN, 0).update(Look(obs(T1="wire"), obs(T1="red wire"))).state, "PASS")
 
     def test_disagreement_looks_again(self):
         v = CrossCheckVerifier(PLAN, 0).update(Look(obs(T1="red wire"), obs(T1="blue wire")))
