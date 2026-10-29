@@ -70,14 +70,19 @@ def guard(text, context):
     return " ".join(sentences[:2]) or NOT_SURE
 
 
+def messages_for(question, context):
+    """The chat messages for one question: the rules, then the question and the context JSON."""
+    user = (f"Question: {' '.join(question.split())}\n"
+            f"What the camera and plan say (JSON):\n{json.dumps(context)}")
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+
+
 def answer(question, context, crop=None, ask=None):
     """Spark's guarded answer to one typed question. ask: spark.ask (or a fake / local model)."""
     if ask is None:
         from .spark import ask
-    user = (f"Question: {' '.join(question.split())}\n"
-            f"What the camera and plan say (JSON):\n{json.dumps(context)}")
     try:
-        reply = ask([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}], image=crop)
+        reply = ask(messages_for(question, context), image=crop)
     except Exception as e:   # budget, HTTP, parse: the worker hears "not sure", the log says why
         log.info("answer failed: %s: %s", type(e).__name__, e)
         return NOT_SURE

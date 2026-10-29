@@ -34,6 +34,19 @@ def colour_absent(context, colour):
     return colour.lower() not in json.dumps(context).lower()
 
 
+def colour_ab(context, crop, ask):
+    """The block-colour question twice, with the crop and without; the messages are identical, so the
+    prompt-token difference is the image. Rows: label, raw, spoken (guarded), prompt_tokens, reply."""
+    from knowforge.answer import guard, messages_for
+    messages = messages_for(QUESTIONS[3], context)
+    rows = []
+    for label, image in (("with image", crop), ("without image", None)):
+        r = ask(messages, image=image)
+        rows.append({"label": label, "raw": r.text, "spoken": guard(r.text, context),
+                     "prompt_tokens": (r.usage or {}).get("prompt_tokens"), "reply": r})
+    return rows
+
+
 def sam_off():
     os.environ["MAX_API_CALLS"] = "0"   # set before any client loads .env; load_dotenv won't override it
 
@@ -41,6 +54,8 @@ def sam_off():
 def parse(argv):
     ap = argparse.ArgumentParser(prog="spark_check.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--max-calls", type=int, required=True, help="Spark daily cap for this run (no default)")
+    ap.add_argument("--colour-ab", action="store_true",
+                    help="only the block-colour question, with and without the image (2 calls)")
     return ap.parse_args(argv)
 
 
@@ -73,9 +88,12 @@ def main(argv):
 
     print("\n== compile")
     try:
-        plan = compile_plan(NARRATION, board, ask=ask)
-        print(json.dumps(plan, indent=1))
-        print("equals config/plan_demo.json:", plan == json.loads((ROOT / "config" / "plan_demo.json").read_text()))
+        if args.colour_ab:
+            print("(skipped: --colour-ab)")
+        else:
+            plan = compile_plan(NARRATION, board, ask=ask)
+            print(json.dumps(plan, indent=1))
+            print("equals config/plan_demo.json:", plan == json.loads((ROOT / "config" / "plan_demo.json").read_text()))
     except Exception as e:
         print(f"compile failed: {type(e).__name__}: {e}")
 
@@ -96,8 +114,27 @@ def main(argv):
     m.frame(img, View(True, "clear"))
     print(f"verdict {m.last.state}: {said[-1]}")
     expected = {s: p.part for s, p in m.plan.expected_after(m.k).items()}
-    absent = colour_absent(build_context(m.step, expected, m.last_look, m.last), BLOCK_COLOUR)
+    context = build_context(m.step, expected, m.last_look, m.last)
+    absent = colour_absent(context, BLOCK_COLOUR)
     print(f"block colour {BLOCK_COLOUR!r} in the JSON Spark gets: {'absent' if absent else 'PRESENT (check invalid)'}")
+    if args.colour_ab:
+        rows = colour_ab(context, m.last_look.crop, ask)
+        print(f"\n== colour A/B: {QUESTIONS[3]!r}")
+        for row in rows:
+            r, u = row["reply"], row["reply"].usage
+            print(f"{row['label']}: Spark {row['raw']!r} -> spoken {row['spoken']!r}\n"
+                  f"   {r.latency_s:.2f} s, prompt {u.get('prompt_tokens')}, completion {u.get('completion_tokens')} "
+                  f"(reasoning {(u.get('completion_tokens_details') or {}).get('reasoning_tokens')}), "
+                  f"${r.cost_usd:.5f}{' (cached)' if r.cached else ''}")
+        with_img, without = rows
+        delta = (with_img["prompt_tokens"] or 0) - (without["prompt_tokens"] or 0)
+        print(f"total ${sum(r['reply'].cost_usd for r in rows):.5f}; Spark ledger today "
+              f"{client.budget.used}/{client.budget.max_calls}")
+        print("\n== pass checks")
+        print(f"with image says {BLOCK_COLOUR}:", absent and BLOCK_COLOUR in with_img["spoken"].lower())
+        print("without image says not sure:", without["spoken"].strip().rstrip(".").lower() == "not sure")
+        print(f"image prompt tokens: {with_img['prompt_tokens']} vs {without['prompt_tokens']} (+{delta})")
+        return 0
     answers = {}
     for q in QUESTIONS:
         before = len(replies)
