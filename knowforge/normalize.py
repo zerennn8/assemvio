@@ -40,10 +40,32 @@ def paper_gains(warped, px_per_mm, patch_mm=PAPER_PATCH_MM, target=PAPER_TARGET,
     return target / mean, None
 
 
+def apply_gains(warped, gains):
+    scaled = warped.astype(np.float64) * (gains if warped.ndim == 3 else gains[0])
+    return np.clip(np.rint(scaled), 0, 255).astype(np.uint8)
+
+
 def normalize_paper(warped, px_per_mm, **kw):
     """(normalized image, gains, None), or (None, None, why) when the patch can't be trusted this frame."""
     gains, why = paper_gains(warped, px_per_mm, **kw)
     if gains is None:
         return None, None, why
-    scaled = warped.astype(np.float64) * (gains if warped.ndim == 3 else gains[0])
-    return np.clip(np.rint(scaled), 0, 255).astype(np.uint8), gains, None
+    return apply_gains(warped, gains), gains, None
+
+
+class PaperNormalizer:
+    """normalize_paper with memory. A frame whose patch is occluded (high std) or too dark is normalized with
+    the last good gains instead of being dropped: the light doesn't change in the second a hand is over the
+    patch. Until one good frame has been seen, such a frame is still skipped (None, None, why)."""
+    def __init__(self):
+        self.gains = None
+
+    def __call__(self, warped, px_per_mm, **kw):
+        """(image, gains, why): why None for fresh gains, "reused last gains (...)" when the last good ones stood in."""
+        gains, why = paper_gains(warped, px_per_mm, **kw)
+        if gains is not None:
+            self.gains = gains
+            return apply_gains(warped, gains), gains, None
+        if self.gains is None:
+            return None, None, why
+        return apply_gains(warped, self.gains), self.gains, f"reused last gains ({why})"
