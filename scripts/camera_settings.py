@@ -1,11 +1,16 @@
 """Save and re-apply the camera's UVC settings, so every capture run sees the same image.
 
-    python scripts/camera_settings.py save [--cam 1] [--size 1920x1080] [--out config/camera.json]
+    python scripts/camera_settings.py save [--cam 1] [--size 1920x1080] [--zoom N] [--out config/camera.json]
+    python scripts/camera_settings.py zoom-range [--cam 1] [--size 1920x1080] [--config config/board_paper.json]
 
 `save` opens the camera (DSHOW), reads every property below as the driver has it now (set them first in
 the camera's own app, or Windows' camera settings) and writes config/camera.json. Capture code calls
 apply_settings() right after opening: it sets each saved value, reads it back, and warns if the driver
 didn't take it (UVC drivers silently ignore values they dislike, and auto modes override manual ones).
+
+Zoom is the exception: it is stored and re-applied only when it was set with --zoom ("zoom_explicit"). A
+zoom merely read back at save time (often 100 = 1x) would otherwise reset a zoom set elsewhere on every open.
+Zoom here is always the camera's own CAP_PROP_ZOOM, never a software crop.
 """
 import argparse
 import json
@@ -25,6 +30,7 @@ PROPS = {"auto_exposure": cv2.CAP_PROP_AUTO_EXPOSURE, "auto_wb": cv2.CAP_PROP_AU
          "brightness": cv2.CAP_PROP_BRIGHTNESS, "contrast": cv2.CAP_PROP_CONTRAST,
          "saturation": cv2.CAP_PROP_SATURATION, "sharpness": cv2.CAP_PROP_SHARPNESS,
          "zoom": cv2.CAP_PROP_ZOOM, "pan": cv2.CAP_PROP_PAN, "tilt": cv2.CAP_PROP_TILT}
+ZOOM_SEARCH = (0, 10000)   # bounds for finding the driver's zoom range; camera 1 on DSHOW accepts 100..500
 TOLERANCE = 0.01   # read-back may differ from the set value by float noise only
 
 
@@ -52,6 +58,67 @@ def apply_settings(cap, props):
     return bad
 
 
+def set_zoom(cap, value):
+    """Set CAP_PROP_ZOOM, read it back, warn if the driver didn't take it. Returns the read-back value."""
+    ok = cap.set(PROPS["zoom"], float(value))
+    got = float(cap.get(PROPS["zoom"]))
+    if abs(got - value) > TOLERANCE:
+        print(f"WARNING: zoom: asked {value:g}, driver reads back {got:g}" + ("" if ok else " (rejected)"))
+    else:
+        print(f"zoom {got:g}")
+    return got
+
+
+def _accepts(cap, value):
+    """Driver takes this zoom: set() says yes and it reads back as asked (covers rejecting and clamping drivers)."""
+    return bool(cap.set(PROPS["zoom"], float(value))) and abs(float(cap.get(PROPS["zoom"])) - value) <= TOLERANCE
+
+
+def zoom_range(cap):
+    """(min, max) zoom the driver accepts, by bisection from the current value; the zoom is put back after.
+    OpenCV has no way to ask a UVC camera for its range, so it is found by trying. None if the current
+    zoom itself can't be set (no zoom control)."""
+    z0 = round(float(cap.get(PROPS["zoom"])))
+    if not _accepts(cap, z0):
+        return None
+    lo, hi = ZOOM_SEARCH
+
+    def edge(good, bad):        # good is accepted, bad is not; bisect to the last accepted value
+        while abs(bad - good) > 1:
+            mid = (good + bad) // 2
+            good, bad = (mid, bad) if _accepts(cap, mid) else (good, mid)
+        return good
+    zmin = lo if _accepts(cap, lo) else edge(z0, lo)
+    zmax = hi if _accepts(cap, hi) else edge(z0, hi)
+    cap.set(PROPS["zoom"], float(z0))
+    return zmin, zmax
+
+
+def probe_zoom(cap, rho_of, settle_frames=30):
+    """Try min, middle and max zoom; after each, read settle_frames frames and measure rho on the last.
+    Prints a table and returns [{asked, read, rho}]. The zoom is left as it was found."""
+    z0 = float(cap.get(PROPS["zoom"]))
+    rng = zoom_range(cap)
+    if rng is None:
+        print("zoom: the driver does not accept CAP_PROP_ZOOM on this camera")
+        return []
+    zmin, zmax = rng
+    print(f"zoom range {zmin}..{zmax} (now {z0:g})")
+    rows = []
+    for v in (zmin, (zmin + zmax) // 2, zmax):
+        cap.set(PROPS["zoom"], float(v))
+        frame = None
+        for _ in range(settle_frames):    # let the lens / ISP settle before measuring
+            ok, f = cap.read()
+            if ok and f is not None:
+                frame = f
+        rho = rho_of(frame) if frame is not None else None
+        rows.append({"asked": v, "read": float(cap.get(PROPS["zoom"])), "rho": rho})
+        print(f"  zoom {v:>5}: reads back {rows[-1]['read']:g}, rho " + (f"{rho:.3f} px/mm" if rho else "n/a"))
+    cap.set(PROPS["zoom"], z0)
+    return rows
+
+
 def apply_config(cap, path):
     """apply_settings from a camera.json. A missing file is reported, not an error."""
     if path is None:
@@ -60,15 +127,27 @@ def apply_config(cap, path):
     if not path.is_file():
         print(f"no camera settings at {path.name}; driver defaults (run camera_settings.py save)")
         return []
-    return apply_settings(cap, json.loads(path.read_text())["props"])
+    data = json.loads(path.read_text())
+    props = dict(data["props"])
+    if "zoom" in props and not data.get("zoom_explicit"):
+        del props["zoom"]
+        print(f"camera.json zoom not applied (not set with --zoom); zoom stays at {float(cap.get(PROPS['zoom'])):g}")
+    return apply_settings(cap, props)
 
 
-def save(index=1, size=DEFAULT_SIZE, path=CAMERA_CONFIG, factory=cv2.VideoCapture):
+def save(index=1, size=DEFAULT_SIZE, path=CAMERA_CONFIG, factory=cv2.VideoCapture, zoom=None):
     from scripts.check_rig import open_camera   # lazy: check_rig imports this module
     # settings_path=None: read the camera as it is, don't re-apply an older file first
     cap = open_camera(index, factory, size=size, settings_path=None)
     try:
-        data = {"camera": index, "backend": "DSHOW", "size": list(size), "props": read_settings(cap)}
+        if zoom is not None:
+            set_zoom(cap, zoom)
+        props = read_settings(cap)
+        data = {"camera": index, "backend": "DSHOW", "size": list(size), "props": props}
+        if zoom is None:
+            del props["zoom"]             # read back, not chosen: don't let a later open reset it
+        else:
+            data["zoom_explicit"] = True  # props["zoom"] is the read-back value of the --zoom asked for
     finally:
         cap.release()
     path = Path(path)
@@ -87,9 +166,24 @@ def main(argv):
     sp = sub.add_parser("save", help="read the camera's properties into config/camera.json")
     sp.add_argument("--cam", type=int, default=1)
     sp.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH")
+    sp.add_argument("--zoom", type=int, help="set CAP_PROP_ZOOM, store it, and re-apply it on every open")
     sp.add_argument("--out", default=str(CAMERA_CONFIG))
+    zp = sub.add_parser("zoom-range", help="find the zoom range, measure rho at min/middle/max")
+    zp.add_argument("--cam", type=int, default=1)
+    zp.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH")
+    zp.add_argument("--config", help="board config (default config/board_paper.json)")
     args = ap.parse_args(argv[1:])
-    save(index=args.cam, size=args.size, path=args.out)
+    if args.cmd == "save":
+        save(index=args.cam, size=args.size, path=args.out, zoom=args.zoom)
+        return 0
+    from knowforge.board import Board
+    from scripts import check_rig
+    board = Board.load(args.config or check_rig.DEFAULT_CONFIG)
+    cap = check_rig.open_camera(args.cam, size=args.size, settings_path=None)
+    try:
+        probe_zoom(cap, lambda frame: check_rig.rig_report(frame, board)["rho"])
+    finally:
+        cap.release()
     return 0
 
 

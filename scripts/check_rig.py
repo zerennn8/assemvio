@@ -2,7 +2,7 @@
 
     python scripts/check_rig.py frame.png [config/board_paper.json]   # one saved frame
     python scripts/check_rig.py --list                                # delivered resolution of cameras 0-4
-    python scripts/check_rig.py --live [--cam N] [--min-rows N] [--config PATH]   # live overlay, 's' saves to frames/, 'q' quits
+    python scripts/check_rig.py --live [--cam N] [--zoom N] [--min-rows N] [--config PATH]   # live overlay, 's' saves to frames/, 'q' quits
 
 rho is the camera's pixels per board mm measured along the printed ruler. It fails (exit 1) if rho is below
 MIN_RHO (4.5), the config has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the package
 from knowforge.board import ARUCO_DICT, Board  # noqa: E402
 from knowforge.normalize import PAPER_PATCH_MM, normalize_paper, warp_board  # noqa: E402
-from scripts.camera_settings import CAMERA_CONFIG, apply_config  # noqa: E402
+from scripts.camera_settings import CAMERA_CONFIG, apply_config, set_zoom  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
 PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
@@ -372,6 +372,7 @@ def main(argv):
     ap.add_argument("--cam", type=int, default=0, help="camera index for --live")
     ap.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH",
                     help="resolution to request (default 1920x1080); 4K only if you say 3840x2160")
+    ap.add_argument("--zoom", type=int, help="set the camera's own zoom (CAP_PROP_ZOOM) after open; never a crop")
     ap.add_argument("--min-rows", type=int, default=MIN_ROWS,
                     help="fewest frame rows --live accepts (default 1080); rho decides pass/fail")
     args = ap.parse_args(argv[1:])
@@ -385,6 +386,8 @@ def main(argv):
         board = Board.load(args.config or args.config_pos or DEFAULT_CONFIG)
         if args.live:
             cap = open_camera(args.cam, min_rows=args.min_rows, size=args.size)
+            if args.zoom is not None:
+                set_zoom(cap, args.zoom)
             try:
                 return run_live(cap, board)
             finally:
