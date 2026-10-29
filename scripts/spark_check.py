@@ -1,4 +1,4 @@
-"""Muse Spark check: 1 compile + 3 questions on 01_baseline, the overnight Oct 29 run, rerunnable.
+"""Muse Spark check: 1 compile + 4 questions on 01_baseline (the overnight Oct 29 run + an image check).
 
     python scripts/spark_check.py --max-calls N
 
@@ -11,6 +11,7 @@ says FAIL before Spark is asked anything. Repeating a request that already got a
 import argparse
 import json
 import logging
+import re
 import os
 import sys
 from pathlib import Path
@@ -18,12 +19,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 NARRATION = "First the red wire goes into terminal 2. Then blue into terminal 3."
-QUESTIONS = ("what's in terminal 2?", "why isn't this step done?", "what is this?")
+QUESTIONS = ("what's in terminal 2?", "why isn't this step done?", "what is this?",
+             "What color is the terminal block?")   # the block's colour is only in the image, never in the JSON
+BLOCK_COLOUR = "green"
 Q_PLAN = {"steps": [
     {"id": 1, "instruction": "Red wire into terminal 2.", "place": [{"slot": "T2", "part": "red wire"}],
      "verification": "visual"},
     {"id": 2, "instruction": "Blue wire into terminal 4.", "place": [{"slot": "T4", "part": "blue wire"}],
      "verification": "visual"}]}
+
+
+def colour_absent(context, colour):
+    """True if `colour` appears nowhere in the JSON Spark gets, so naming it proves the image was seen."""
+    return colour.lower() not in json.dumps(context).lower()
 
 
 def sam_off():
@@ -41,7 +49,7 @@ def main(argv):
     sam_off()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     import cv2
-    from knowforge.answer import answer
+    from knowforge.answer import answer, build_context
     from knowforge.block import Block
     from knowforge.board import Board
     from knowforge.colour import colour_observation
@@ -59,6 +67,7 @@ def main(argv):
 
     def ask(messages, image=None, json_schema=None):
         r = client.ask(messages, image=image, json_schema=json_schema)
+        r.with_image = image is not None
         replies.append(r)
         return r
 
@@ -86,19 +95,30 @@ def main(argv):
     m.key("n")
     m.frame(img, View(True, "clear"))
     print(f"verdict {m.last.state}: {said[-1]}")
+    expected = {s: p.part for s, p in m.plan.expected_after(m.k).items()}
+    absent = colour_absent(build_context(m.step, expected, m.last_look, m.last), BLOCK_COLOUR)
+    print(f"block colour {BLOCK_COLOUR!r} in the JSON Spark gets: {'absent' if absent else 'PRESENT (check invalid)'}")
+    answers = {}
     for q in QUESTIONS:
         before = len(replies)
-        a = m.ask(q)
+        a = answers[q] = m.ask(q)
         raw = replies[-1].text if len(replies) > before else "(no reply)"
         print(f"Q: {q}\n   Spark: {raw!r}\n   spoken: {a!r}")
 
     print("\n== cost")
     for i, r in enumerate(replies, 1):
         u = r.usage
-        print(f"{i}: {r.latency_s:.2f} s, prompt {u.get('prompt_tokens')}, completion {u.get('completion_tokens')} "
+        print(f"{i}: {'image' if r.with_image else 'text only'}, {r.latency_s:.2f} s, prompt {u.get('prompt_tokens')}, "
+              f"completion {u.get('completion_tokens')} "
               f"(reasoning {(u.get('completion_tokens_details') or {}).get('reasoning_tokens')}), "
               f"${r.cost_usd:.5f}{' (cached)' if r.cached else ''}")
     print(f"total ${sum(r.cost_usd for r in replies):.5f}; Spark ledger today {client.budget.used}/{client.budget.max_calls}")
+
+    names_terminal = lambda s: bool(re.search(r"\bterminal\s+\d|\bT\d\b", s, re.IGNORECASE))
+    print("\n== pass checks")
+    print("3 terminal answers non-empty and naming terminals:",
+          all(answers[q] != "not sure" and names_terminal(answers[q]) for q in QUESTIONS[:3]))
+    print(f"block colour answer says {BLOCK_COLOUR}:", absent and BLOCK_COLOUR in answers[QUESTIONS[3]].lower())
     return 0
 
 
