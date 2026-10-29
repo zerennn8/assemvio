@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import cv2
+import numpy as np
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,10 +38,35 @@ SHOW_W = 960
 log = logging.getLogger("knowforge.mentor")
 
 
-def render(frame, view, mentor, status, typing=None):
-    """The frame at SHOW_W wide with lines on top: the step, the gate, the budget, and the question being typed."""
+def draw_block(out, view, block, scale):
+    """The detected block body (outline) and T1..Tn at each hole, projected into the shown frame: green when
+    the block's ends held up, red with "holes not sure" when they didn't. So a shifted numbering is visible
+    before n is pressed (builder, Oct 29). The pose is the gate's (2 px/mm): it may sit ~1 mm off the check's."""
+    pose, H = view.pose, view.H
+    px = lambda pts: np.round(cv2.perspectiveTransform(np.asarray(pts, np.float64).reshape(-1, 1, 2), H)
+                              .reshape(-1, 2) * scale).astype(np.int32)
+    color = (0, 220, 0) if pose.ok else (0, 0, 255)
+    L, D = pose.length_mm, pose.depth_mm
+    body = [pose.p0, pose.p0 + L * pose.u, pose.p0 + L * pose.u - D * pose.n, pose.p0 - D * pose.n]
+    cv2.polylines(out, [px(body)], True, color, 1, cv2.LINE_AA)
+    for i in range(1, block.holes + 1):
+        c = pose.hole_center(i, block)
+        (a, b), (lx, ly) = px([c, c + 2 * pose.n]), px([c + 4 * pose.n])[0]
+        cv2.line(out, tuple(a), tuple(b), color, 1, cv2.LINE_AA)
+        (tw, th), _ = cv2.getTextSize(f"T{i}", cv2.FONT_HERSHEY_SIMPLEX, 0.35, 1)
+        cv2.putText(out, f"T{i}", (lx - tw // 2, ly + th // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.35, color, 1, cv2.LINE_AA)
+    if not pose.ok:
+        x, y = px([pose.p0 - (D + 3) * pose.n])[0]
+        cv2.putText(out, "holes not sure", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
+
+
+def render(frame, view, mentor, status, typing=None, block=None):
+    """The frame at SHOW_W wide with the block's hole labels, and lines on top: the step, the gate, the budget,
+    and the question being typed."""
     scale = SHOW_W / frame.shape[1]
     out = cv2.resize(frame, (SHOW_W, max(1, round(frame.shape[0] * scale))))
+    if block is not None and view.pose is not None and view.H is not None:
+        draw_block(out, view, block, scale)
     lines = [mentor.status, f"view: {view.reason}",
              f"{status()}   n = check   r = repeat   ? = ask   q = quit"]
     if typing is not None:
@@ -70,7 +96,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None):
         mentor.frame(frame, view)   # blocks while it speaks and SAM runs
         if typing is not None and on_typing:
             on_typing(typing)
-        show(render(frame, view, mentor, status, typing))
+        show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None)))
         k = key()
         if typing is not None:
             if k in ENTER:

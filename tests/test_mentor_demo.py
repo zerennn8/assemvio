@@ -81,5 +81,43 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class OverlayTests(unittest.TestCase):
+    """render() draws the detected block outline and T1-T8 at each hole on the live view."""
+
+    def setUp(self):
+        from knowforge.block import Block, BlockPose
+        self.block = Block.load()
+        self.H = np.diag([5.0, 5.0, 1.0])                  # board mm -> camera px: 5 px/mm, no offset
+        self.pose = BlockPose(np.array([64.0, 92.0]), np.array([1.0, 0.0]), np.array([0.0, 1.0]),
+                              self.block.body_length_mm, 18.0, 0.0, None)
+
+    def shown(self, view):
+        from scripts.mentor_demo import render
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        return render(frame, view, FakeMentor(), lambda: "", block=self.block)
+
+    def near(self, img, x_mm, y_mm, r=12):
+        x, y = round(x_mm * 5 * 0.5), round(y_mm * 5 * 0.5)    # 5 px/mm, shown at 960 / 1920
+        return img[y - r:y + r, x - r:x + r]
+
+    def test_labels_sit_at_each_hole_and_the_outline_at_the_block(self):
+        img = self.shown(View(True, "clear", self.H, self.pose))
+        for i in range(1, self.block.holes + 1):
+            c = self.pose.hole_center(i, self.block) + 4 * self.pose.n      # labels just in front of the holes
+            self.assertTrue(self.near(img, *c).any(), f"T{i}")
+        self.assertTrue(self.near(img, 64 + 20, 92 - 18, 3).any())          # the body's back edge
+
+    def test_nothing_is_drawn_without_a_pose(self):
+        img = self.shown(View(False, "markers 3/4 visible"))
+        c = self.pose.hole_center(4, self.block) + 4 * self.pose.n
+        self.assertFalse(self.near(img, *c).any())
+
+    def test_not_sure_is_drawn_in_red(self):
+        from dataclasses import replace
+        img = self.shown(View(False, "block ends not sure", self.H, replace(self.pose, ok=False, anchor="not sure")))
+        patch = self.near(img, 64 + 20, 92 - 18, 3)
+        self.assertGreater(int(patch[..., 2].max()), int(patch[..., 1].max()))   # red outline, not green
+
+
 if __name__ == "__main__":
     unittest.main()

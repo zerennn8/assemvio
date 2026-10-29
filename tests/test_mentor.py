@@ -166,6 +166,14 @@ class ViewGateTests(unittest.TestCase):
         clock.t = 1.1
         return first, gate.assess(frame)
 
+    def test_the_block_pose_is_reported_every_frame_for_the_live_view(self):
+        # Builder, Oct 29: hole labels on the live view, so a shifted numbering shows before n is pressed.
+        clock = Clock()
+        view = ViewGate(BOARD, clock=clock).assess(page_frame())
+        self.assertFalse(view.ready)                       # still settling...
+        self.assertIsNotNone(view.H)                       # ...but the markers and the block are already known
+        self.assertTrue(view.pose.ok, view.pose.anchor)
+
     def test_ready_only_after_a_second_still(self):
         first, later = self.assess_still(page_frame())
         self.assertFalse(first.ready)

@@ -135,6 +135,8 @@ def say_instruction(step, verdict=None):
 class View:
     ready: bool
     reason: str
+    H: object = None      # board mm -> camera px, when all markers were seen (for the live overlay)
+    pose: object = None   # the block's BlockPose at gate resolution, when found (for the live overlay)
 
 
 def find_board(gray, board):
@@ -219,25 +221,31 @@ class ViewGate:
         self.stillness = Stillness(clock=clock)
 
     def assess(self, frame):
+        """View with the readiness verdict. Markers and the block are looked for on every frame (the live view
+        draws the hole labels from them); the hand check only runs once the view has settled."""
         still = self.stillness.update(frame)
-        if still < self.still_s:
-            return View(False, f"settling ({still:.1f} s still)")
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         n, H = find_board(gray, self.board)
+        norm = pose = why = None
+        if H is not None:
+            norm, _, why = normalize_paper(warp_board(frame, H, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
+            if norm is not None:
+                pose = find_block(norm, GATE_PX_PER_MM, self.board, self.block)
+        view = lambda ready, reason: View(ready, reason, H, pose)
+        if still < self.still_s:
+            return view(False, f"settling ({still:.1f} s still)")
         if H is None:
-            return View(False, f"markers {n}/{len(self.board.markers)} visible")
-        norm, _, why = normalize_paper(warp_board(frame, H, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
+            return view(False, f"markers {n}/{len(self.board.markers)} visible")
         if norm is None:
-            return View(False, why)
-        pose = find_block(norm, GATE_PX_PER_MM, self.board, self.block)
+            return view(False, why)
         if pose is None:
-            return View(False, "terminal block not found")
+            return view(False, "terminal block not found")
         if not pose.ok:
-            return View(False, "block ends not sure")
+            return view(False, "block ends not sure")
         hand, _ = hand_in_view(norm, self.board, pose.mask)
         if hand:
-            return View(False, "hand in view")
-        return View(True, "clear")
+            return view(False, "hand in view")
+        return view(True, "clear")
 
 
 # ---------------------------------------------------------------- the step loop
