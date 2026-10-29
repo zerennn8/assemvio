@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 
 from scripts import camera_settings
-from scripts.camera_settings import PROPS, apply_settings, probe_zoom, read_settings, save, set_zoom, zoom_range
+from scripts.camera_settings import PROPS, apply_settings, read_settings, save, set_zoom
 from scripts.check_rig import open_camera
 from tests.test_check_rig_live import FakeCap, capture, frame_of
 
@@ -165,33 +165,6 @@ class ZoomTest(unittest.TestCase):
         self.assertEqual(got, 100)
         self.assertRegex(out, r"WARNING.*zoom.*800.*100")
 
-    def test_range_is_found_from_what_the_driver_accepts_and_zoom_is_restored(self):
-        cap = ZoomCap(100, 500, 230)
-        rng, _ = capture(zoom_range, cap)
-        self.assertEqual(rng, (100, 500))
-        self.assertEqual(cap.values[PROPS["zoom"]], 230)
-
-    def test_probe_tries_min_middle_max_and_reports_rho_for_each(self):
-        cap, seen = ZoomCap(100, 500, 230), []
-
-        def rho_of(frame):
-            seen.append(cap.values[PROPS["zoom"]])
-            return cap.values[PROPS["zoom"]] / 100        # stand-in: rho grows with zoom
-        rows, out = capture(probe_zoom, cap, rho_of, settle_frames=2)
-        self.assertEqual([(r["asked"], r["read"], r["rho"]) for r in rows],
-                         [(100, 100, 1.0), (300, 300, 3.0), (500, 500, 5.0)])
-        self.assertEqual(seen, [100, 300, 500])
-        self.assertEqual(cap.values[PROPS["zoom"]], 230)   # left as found
-        self.assertIn("100", out)
-        self.assertIn("500", out)
-        self.assertRegex(out, r"range 100.*500")
-
-    def test_probe_survives_no_rho(self):
-        cap = ZoomCap(100, 500, 100)
-        rows, out = capture(probe_zoom, cap, lambda f: None, settle_frames=1)
-        self.assertEqual([r["rho"] for r in rows], [None] * 3)
-        self.assertIn("n/a", out)
-
 
 class CliTest(unittest.TestCase):
     def test_save_subcommand_passes_cam_and_size(self):
@@ -220,6 +193,10 @@ class CliTest(unittest.TestCase):
         finally:
             camera_settings.save = orig
         self.assertEqual(seen[0]["zoom"], 300)
+
+    def test_zoom_range_command_is_gone(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            camera_settings.main(["camera_settings.py", "zoom-range"])
 
 
 if __name__ == "__main__":

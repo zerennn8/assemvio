@@ -1,7 +1,6 @@
 """Save and re-apply the camera's UVC settings, so every capture run sees the same image.
 
     python scripts/camera_settings.py save [--cam 1] [--size 1920x1080] [--zoom N] [--out config/camera.json]
-    python scripts/camera_settings.py zoom-range [--cam 1] [--size 1920x1080] [--config config/board_paper.json]
     python scripts/camera_settings.py baseline-w [--cam 1] [--size 1920x1080] [--config config/board_paper.json]
 
 `save` opens the camera (DSHOW), reads every property below as the driver has it now (set them first in
@@ -32,7 +31,6 @@ PROPS = {"auto_exposure": cv2.CAP_PROP_AUTO_EXPOSURE, "auto_wb": cv2.CAP_PROP_AU
          "brightness": cv2.CAP_PROP_BRIGHTNESS, "contrast": cv2.CAP_PROP_CONTRAST,
          "saturation": cv2.CAP_PROP_SATURATION, "sharpness": cv2.CAP_PROP_SHARPNESS,
          "zoom": cv2.CAP_PROP_ZOOM, "pan": cv2.CAP_PROP_PAN, "tilt": cv2.CAP_PROP_TILT}
-ZOOM_SEARCH = (0, 10000)   # bounds for finding the driver's zoom range; camera 1 on DSHOW accepts 100..500
 ZOOM_SETTLE_S = 3.0        # camera 1's zoom ramps for ~2-3 s after a change; no readings meanwhile
 BASELINE_FRAMES = 15
 TOLERANCE = 0.01   # read-back may differ from the set value by float noise only
@@ -71,56 +69,6 @@ def set_zoom(cap, value):
     else:
         print(f"zoom {got:g}")
     return got
-
-
-def _accepts(cap, value):
-    """Driver takes this zoom: set() says yes and it reads back as asked (covers rejecting and clamping drivers)."""
-    return bool(cap.set(PROPS["zoom"], float(value))) and abs(float(cap.get(PROPS["zoom"])) - value) <= TOLERANCE
-
-
-def zoom_range(cap):
-    """(min, max) zoom the driver accepts, by bisection from the current value; the zoom is put back after.
-    OpenCV has no way to ask a UVC camera for its range, so it is found by trying. None if the current
-    zoom itself can't be set (no zoom control)."""
-    z0 = round(float(cap.get(PROPS["zoom"])))
-    if not _accepts(cap, z0):
-        return None
-    lo, hi = ZOOM_SEARCH
-
-    def edge(good, bad):        # good is accepted, bad is not; bisect to the last accepted value
-        while abs(bad - good) > 1:
-            mid = (good + bad) // 2
-            good, bad = (mid, bad) if _accepts(cap, mid) else (good, mid)
-        return good
-    zmin = lo if _accepts(cap, lo) else edge(z0, lo)
-    zmax = hi if _accepts(cap, hi) else edge(z0, hi)
-    cap.set(PROPS["zoom"], float(z0))
-    return zmin, zmax
-
-
-def probe_zoom(cap, rho_of, settle_frames=30):
-    """Try min, middle and max zoom; after each, read settle_frames frames and measure rho on the last.
-    Prints a table and returns [{asked, read, rho}]. The zoom is left as it was found."""
-    z0 = float(cap.get(PROPS["zoom"]))
-    rng = zoom_range(cap)
-    if rng is None:
-        print("zoom: the driver does not accept CAP_PROP_ZOOM on this camera")
-        return []
-    zmin, zmax = rng
-    print(f"zoom range {zmin}..{zmax} (now {z0:g})")
-    rows = []
-    for v in (zmin, (zmin + zmax) // 2, zmax):
-        cap.set(PROPS["zoom"], float(v))
-        frame = None
-        for _ in range(settle_frames):    # let the lens / ISP settle before measuring
-            ok, f = cap.read()
-            if ok and f is not None:
-                frame = f
-        rho = rho_of(frame) if frame is not None else None
-        rows.append({"asked": v, "read": float(cap.get(PROPS["zoom"])), "rho": rho})
-        print(f"  zoom {v:>5}: reads back {rows[-1]['read']:g}, rho " + (f"{rho:.3f} px/mm" if rho else "n/a"))
-    cap.set(PROPS["zoom"], z0)
-    return rows
 
 
 def load_camera_json(path):
@@ -214,10 +162,6 @@ def main(argv):
     sp.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH")
     sp.add_argument("--zoom", type=int, help="set CAP_PROP_ZOOM, store it, and re-apply it on every open")
     sp.add_argument("--out", default=str(CAMERA_CONFIG))
-    zp = sub.add_parser("zoom-range", help="find the zoom range, measure rho at min/middle/max")
-    zp.add_argument("--cam", type=int, default=1)
-    zp.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH")
-    zp.add_argument("--config", help="board config (default config/board_paper.json)")
     bp = sub.add_parser("baseline-w", help="measure the marker edge width at zoom 100 into camera.json (edge_w_1x)")
     bp.add_argument("--cam", type=int, default=1)
     bp.add_argument("--size", type=_size_arg, default=DEFAULT_SIZE, metavar="WxH")
@@ -229,19 +173,12 @@ def main(argv):
     from knowforge.board import Board
     from scripts import check_rig
     board = Board.load(args.config or check_rig.DEFAULT_CONFIG)
-    if args.cmd == "baseline-w":
-        cap = check_rig.open_camera(args.cam, size=args.size)   # the saved exposure etc. apply, as in a real run
-        try:
-            measure_baseline_w(cap, board)
-        except check_rig.RigError as e:
-            print(f"FAIL: {e}")
-            return 1
-        finally:
-            cap.release()
-        return 0
-    cap = check_rig.open_camera(args.cam, size=args.size, settings_path=None)
+    cap = check_rig.open_camera(args.cam, size=args.size)   # the saved exposure etc. apply, as in a real run
     try:
-        probe_zoom(cap, lambda frame: check_rig.rig_report(frame, board)["rho"])
+        measure_baseline_w(cap, board)
+    except check_rig.RigError as e:
+        print(f"FAIL: {e}")
+        return 1
     finally:
         cap.release()
     return 0
