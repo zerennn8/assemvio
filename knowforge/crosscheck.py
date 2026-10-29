@@ -1,7 +1,8 @@
 """One SAM look + the colour witness on the same frame decide a step (replaces pass_frames = 3 looks).
 
 Builder, Oct 29: where SAM and colour (colour.py) agree, the verdict comes from that one observation; where
-they disagree, look again. Two witnesses that find the wire in different ways (a segmentation mask vs a
+they disagree, look again. They are compared on occupancy first (which terminals hold a wire), then on colour
+only where both name one; each wire's colour is SAM's body colour if it has one, else the colour witness's. Two witnesses that find the wire in different ways (a segmentation mask vs a
 colour threshold) agreeing on one frame stand in for three SAM looks at the same still scene, which were
 never independent anyway.
 
@@ -12,10 +13,9 @@ StepVerifier does (wrong part, orientation, polarity, unexpected, missing).
 from dataclasses import dataclass
 
 from .colour import WIRE_COLOURS
-from .observe import Observation
+from .observe import Observation, Seen
 from .verifier import StepVerifier, Verdict
 
-SEEN_BY_COLOUR = {f"{c} wire" for c in WIRE_COLOURS}
 
 
 @dataclass
@@ -25,18 +25,45 @@ class Look:
     crop: object = None    # the normalized board around the block (BGR), for ANSWER mode
 
 
+def _colour_of(part):
+    """'red' for 'red wire'; None for an uncoloured 'wire' or a part that isn't a wire."""
+    words = part.split()
+    return words[0] if len(words) == 2 and words[1] == "wire" else None
+
+
+def _colour_cant_see(part):
+    """Black wires, other colours the witness doesn't look for, and parts that aren't wires."""
+    if part.split()[-1] != "wire":
+        return True
+    c = _colour_of(part)
+    return c is not None and c not in WIRE_COLOURS
+
+
 def disagreements(sam, colour):
-    """Slots where the witnesses differ, ignoring slots colour can't judge (SAM's part isn't a colour wire)."""
+    """Slots where the witnesses differ (builder, Oct 29): occupancy first (does a terminal hold a wire?), then
+    colour only where both name one. Slots holding something colour can't see are not compared."""
     out = []
     for slot in sorted(set(sam.occupied) | set(colour.occupied), key=lambda s: (len(s), s)):
-        s = sam.occupied.get(slot)
-        c = colour.occupied.get(slot)
-        s_part, c_part = s.part if s else None, c.part if c else None
-        if c_part is None and s_part is not None and s_part not in SEEN_BY_COLOUR:
+        s = sam.occupied[slot].part if slot in sam.occupied else None
+        c = colour.occupied[slot].part if slot in colour.occupied else None
+        if s is not None and c is None and _colour_cant_see(s):
             continue   # colour abstains
-        if s_part != c_part:
-            out.append(slot)
+        if (s is None) != (c is None):
+            out.append(slot)   # one witness sees a wire there, the other doesn't
+        elif s is not None and _colour_of(s) and _colour_of(c) and _colour_of(s) != _colour_of(c):
+            out.append(slot)   # both name a colour, and they differ
     return out
+
+
+def merged(sam, colour):
+    """SAM's observation with each wire's colour from SAM's body if it has one, else from the colour witness."""
+    occupied = {}
+    for slot, seen in sam.occupied.items():
+        c = colour.occupied.get(slot)
+        if seen.part == "wire" and c is not None:
+            seen = Seen(c.part, seen.theta_deg, seen.direction_deg)
+        occupied[slot] = seen
+    return Observation(occupied, set(sam.occluded))
 
 
 class CrossCheckVerifier:
@@ -51,7 +78,7 @@ class CrossCheckVerifier:
 
     def update(self, look):
         expected = {s: e.part for s, e in self.expected.items()}
-        obs = look.sam
+        obs = merged(look.sam, look.colour)
         if obs.occluded:
             slots = ", ".join(sorted(obs.occluded))
             return Verdict("UNKNOWN", reason=f"can't see: {slots}", expected=expected)
