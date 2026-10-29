@@ -6,14 +6,15 @@ Photo -> H from the four markers (check_rig._fit) -> warped board at SEG_PX_PER_
 paper-normalized (normalize.normalize_paper) -> perceive.segment (one paid call per prompt, cached) -> for
 each wire mask: its terminal, and its color from the median HSV with 6 mm cut off each end
 (observe.classify_color). The result is an observe.Observation; each zone is printed against truth with
-PASS/FAIL, and a debug image shows the wire ends against the terminal columns. Exit 0 all PASS, 1 any FAIL,
+PASS/FAIL, and a debug image shows the wire ends against the block's holes. Exit 0 all PASS, 1 any FAIL,
 2 can't run.
 
-Terminal rule (builder's call, Oct 28): take the wire end nearest the strip body (observe.wire_ends); its x
-picks the slot column (slots are contiguous 5 mm columns; zones have 1 mm gaps); it counts only if it lies
-within REACH_MM (15 mm) of the zones' front edge. SAM's "wire" mask is the insulation only: on 01_baseline it stops
-where the black shroud starts, ~7 mm in front of the zone, so requiring the end inside the zone (observe()'s
-rule) or area overlap finds nothing.
+Terminal rule (builder's calls, Oct 28-29): the green terminal block is found by color on the normalized board
+(knowforge/block.py, no SAM call); take the wire end nearest the block's front edge (observe.wire_ends); it
+goes to the block hole nearest it along the block axis, if it lies within REACH_MM (15 mm) in front of the
+front edge. The holes move and turn with the block; the printed paper columns play no part. SAM's "wire"
+mask is the insulation only: it stops where the black shroud starts, ~7 mm in front of the block, so
+requiring the end inside a zone (observe()'s rule) or area overlap finds nothing.
 """
 import argparse
 import json
@@ -25,6 +26,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from knowforge.block import Block, assign, find_block  # noqa: E402
 from knowforge.board import Board  # noqa: E402
 from knowforge.normalize import normalize_paper, warp_board  # noqa: E402
 from knowforge.observe import (Observation, Seen, axis_projection, classify_color, is_wire,  # noqa: E402
@@ -59,95 +61,88 @@ def wire_color(image, mask, px_per_mm, end_mm=END_MM):
     return classify_color(med), med
 
 
-def _rect_dist(p, rect):
-    x0, y0, x1, y1 = rect
-    return float(np.hypot(max(x0 - p[0], 0, p[0] - x1), max(y0 - p[1], 0, p[1] - y1)))
+def _front_edge_dist(p, pose):
+    """mm from p to the block's front edge (the segment p0 .. p0 + length u)."""
+    d = p - pose.p0
+    along = float(d @ pose.u)
+    return float(np.hypot(along - np.clip(along, 0, pose.length_mm), d @ pose.n))
 
 
-def front_edge(board):
-    """(y of the zones' front edge in mm, +1 or -1): the edge facing away from the strip body, and which way
-    "in front" runs. Strip above the zones (smaller y) -> the zones' bottom edge, +1."""
-    zones = board.zones or board.slots
-    zy0, zy1 = min(r[1] for r in zones.values()), max(r[3] for r in zones.values())
-    strip = board.strip_body or (0, 0, 0, 0)
-    strip_y = (strip[1] + strip[3]) / 2 if board.strip_body else zy0 - 1
-    return (zy1, 1) if strip_y < (zy0 + zy1) / 2 else (zy0, -1)
+def wire_terminal(mask, pose, block, px_per_mm, reach_mm=REACH_MM):
+    """{"terminal", "end_mm", "other_mm", "dist_mm", "along_mm"} for one wire mask in warped-board px.
 
-
-def wire_terminal(mask, board, px_per_mm, reach_mm=REACH_MM):
-    """{"terminal", "end_mm", "other_mm", "dist_mm"} for one wire mask in warped-board px.
-
-    end_mm: the wire end nearest the strip body (both ends from observe.wire_ends). terminal: the slot whose
-    [x0, x1) column holds that end's x, if the end is at most reach_mm in front of the zones' front edge
-    (an end on or behind the edge is 0 mm); else None."""
+    end_mm: the wire end nearest the block's front edge (both ends from observe.wire_ends). terminal: the
+    block hole nearest that end along the block axis (knowforge/block.assign), if the end is at most reach_mm
+    in front of the front edge (on or behind it is 0 mm); else None. dist_mm: that front distance."""
     ends = [np.asarray(e) / px_per_mm for e in wire_ends(mask, TIP_MM * px_per_mm)]
     if not ends:
-        return {"terminal": None, "end_mm": None, "other_mm": None, "dist_mm": None}
-    zones = board.zones or board.slots
-    target = board.strip_body or (min(r[0] for r in zones.values()), min(r[1] for r in zones.values()),
-                                  max(r[2] for r in zones.values()), max(r[3] for r in zones.values()))
-    ends.sort(key=lambda e: _rect_dist(e, target))
+        return {"terminal": None, "end_mm": None, "other_mm": None, "dist_mm": None, "along_mm": None}
+    ends.sort(key=lambda e: _front_edge_dist(e, pose))
     end, other = ends[0], (ends[1] if len(ends) > 1 else ends[0])
-    front, out = front_edge(board)
-    dist = max(0.0, float(out * (end[1] - front)))
-    column = next((s for s, (x0, _, x1, _) in sorted(board.slots.items()) if x0 <= end[0] < x1), None)
-    terminal = column if dist <= reach_mm else None
-    return {"terminal": terminal, "end_mm": tuple(end), "other_mm": tuple(other), "dist_mm": dist}
+    terminal, along, dist = assign(end, pose, block, reach_mm)
+    return {"terminal": terminal, "end_mm": tuple(end), "other_mm": tuple(other), "dist_mm": dist,
+            "along_mm": along}
 
 
-def perceive(image, board, prompts, px_per_mm=SEG_PX_PER_MM):
-    """(Observation, rows, normalized board, detections). rows: one dict per wire mask."""
+def perceive(image, board, prompts, px_per_mm=SEG_PX_PER_MM, block=None):
+    """(Observation, rows, normalized board, detections, block pose). rows: one dict per wire mask.
+    The block is found by color before SAM is called, so a frame without it costs nothing."""
+    block = block or Block.load()
     _, H = _fit(_gray(image), board)
     norm, gains, why = normalize_paper(warp_board(image, H, board, px_per_mm), px_per_mm)
     if norm is None:
         raise RigError(f"paper normalization skipped this photo: {why}")
     print("paper gains (BGR) " + " ".join(f"{g:.3f}" for g in gains))
+    pose = find_block(norm, px_per_mm, board, block)
+    if pose is None:
+        raise RigError("terminal block not found (no green blob of its size)")
+    print(pose)
     dets = segment(norm, prompts)
     rows, claims = [], {}
     for d in dets:
         if not is_wire(d.label):
             continue
-        t = wire_terminal(d.mask, board, px_per_mm)
+        t = wire_terminal(d.mask, pose, block, px_per_mm)
         zone = t["terminal"]
         color, hsv = wire_color(norm, d.mask, px_per_mm)
         part = f"{color} wire" if color else "wire"
         rows.append(dict(t, score=d.score, zone=zone, part=part, hsv=hsv))
         if zone and (zone not in claims or d.score > claims[zone][0]):    # two wires in one zone: higher score
             claims[zone] = (d.score, Seen(part, orientation_deg(d.mask)))
-    return Observation({z: s for z, (_, s) in claims.items()}, set()), rows, norm, dets
+    return Observation({z: s for z, (_, s) in claims.items()}, set()), rows, norm, dets, pose
 
 
-def _draw_zones(image, board, px_per_mm):
+def _draw_block(image, pose, block, px_per_mm, reach_mm=REACH_MM, bands=False):
+    """The block's front edge (black), reach line (red) and hole lanes T1..Tn from the edge out to the reach
+    line, in the block's own frame: they move and turn with it."""
     out = image.copy()
-    for name, (x0, y0, x1, y1) in board.zones.items():
-        p0, p1 = (round(x0 * px_per_mm), round(y0 * px_per_mm)), (round(x1 * px_per_mm), round(y1 * px_per_mm))
-        cv2.rectangle(out, p0, p1, (0, 160, 0), 1)
-        cv2.putText(out, name, (p0[0], p1[1] + 12), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 120, 0), 1, cv2.LINE_AA)
+    p = lambda v: tuple(int(c) for c in np.round(np.asarray(v) * px_per_mm))
+    half = block.pitch_mm / 2
+    if bands:
+        band = out.copy()
+        for i in range(1, block.holes + 1):
+            c = pose.hole_center(i, block)
+            lane = [c - half * pose.u, c + half * pose.u, c + half * pose.u + reach_mm * pose.n,
+                    c - half * pose.u + reach_mm * pose.n]
+            cv2.fillPoly(band, [np.array([p(v) for v in lane], np.int32)], (255, 230, 200) if i % 2 else (200, 255, 230))
+        out = cv2.addWeighted(band, 0.45, out, 0.55, 0)
+    end = pose.p0 + pose.length_mm * pose.u
+    cv2.line(out, p(pose.p0), p(end), (0, 0, 0), 1)                                          # front edge
+    cv2.line(out, p(pose.p0 + reach_mm * pose.n), p(end + reach_mm * pose.n), (0, 0, 200), 1)  # reach limit
+    for i in range(1, block.holes + 1):
+        c = pose.hole_center(i, block)
+        cv2.line(out, p(c), p(c + 2 * pose.n), (0, 100, 0), 1)
+        cv2.putText(out, f"T{i}", p(c + (reach_mm + 3.5) * pose.n - 1.5 * pose.u), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                    (0, 100, 0), 1, cv2.LINE_AA)
     return out
 
 
-def draw_terminal_debug(image, board, rows, px_per_mm, reach_mm=REACH_MM):
-    """Slot columns from the zones out to the reach line, front edge and reach line, T1-T6 labels, and each
-    wire's ends: END_DOT on the end that picks the terminal (with its terminal and distance), OTHER_DOT far."""
-    out = image.copy()
+def draw_terminal_debug(image, pose, block, rows, px_per_mm, reach_mm=REACH_MM):
+    """Hole lanes from the block's front edge out to the reach line, front edge and reach line, T1..Tn labels,
+    and each wire's ends: END_DOT on the end that picks the terminal (with its terminal and distance),
+    OTHER_DOT on the far end."""
+    out = _draw_block(image, pose, block, px_per_mm, reach_mm, bands=True)
     p = lambda x, y: (round(x * px_per_mm), round(y * px_per_mm))
-    zones = board.zones or board.slots
-    front, d = front_edge(board)
-    back = min(r[1] for r in zones.values()) if d > 0 else max(r[3] for r in zones.values())
-    reach = front + d * reach_mm
-    y0, y1 = sorted((back, reach))
-    band = out.copy()
-    for i, (name, (x0, _, x1, _)) in enumerate(sorted(board.slots.items())):
-        cv2.rectangle(band, p(x0, y0), p(x1, y1), (255, 230, 200) if i % 2 else (200, 255, 230), -1)
-    out = cv2.addWeighted(band, 0.45, out, 0.55, 0)
-    xs = [v for r in board.slots.values() for v in (r[0], r[2])]
-    for name, (x0, _, x1, _) in sorted(board.slots.items()):
-        cv2.line(out, p(x0, y0), p(x0, y1), (0, 120, 0), 1)
-        cv2.line(out, p(x1, y0), p(x1, y1), (0, 120, 0), 1)
-        lx, ly = p(x0 + 0.6, reach + d * 3.5)
-        cv2.putText(out, name, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 100, 0), 1, cv2.LINE_AA)
-    cv2.line(out, p(min(xs), front), p(max(xs), front), (0, 0, 0), 1)                   # front edge
-    cv2.line(out, p(min(xs), reach), p(max(xs), reach), (0, 0, 200), 1)                  # reach limit
     for r in rows:
         if r["end_mm"] is None:
             continue
@@ -179,9 +174,9 @@ def main(argv):
     if image is None:
         print(f"can't read {args.image}")
         return 2
-    board = Board.load(args.config)
+    board, block = Board.load(args.config), Block.load()
     try:
-        obs, rows, norm, dets = perceive(image, board, args.prompts)
+        obs, rows, norm, dets, pose = perceive(image, board, args.prompts, block=block)
     except (RigError, PerceiveError, BudgetExceeded) as e:
         print(f"FAIL: {e}")
         return 2
@@ -193,15 +188,15 @@ def main(argv):
         print(f"  {r['part']} (score {r['score']:.2f}): terminal {r['zone'] or 'none'}, {where}, median HSV {hsv}")
     stem = Path(name).stem
     out = Path(args.out) if args.out else ROOT / "frames" / f"{stem}_sam.png"
-    save_overlay(_draw_zones(norm, board, SEG_PX_PER_MM), dets, out)
+    save_overlay(_draw_block(norm, pose, block, SEG_PX_PER_MM), dets, out)
     print(f"overlay: {out}")
     debug = Path(args.debug_out) if args.debug_out else ROOT / "frames" / f"{stem}_ends.png"
     debug.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(debug), draw_terminal_debug(norm, board, rows, SEG_PX_PER_MM))
+    cv2.imwrite(str(debug), draw_terminal_debug(norm, pose, block, rows, SEG_PX_PER_MM))
     print(f"debug: {debug}")
 
     expected, ok = truth[name], True
-    for zone in sorted(board.zones):
+    for zone in sorted(set(board.zones) | set(obs.occupied), key=lambda z: (len(z), z)):   # T7, T8 if seen
         got = obs.occupied[zone].part if zone in obs.occupied else None
         want = expected.get(zone)
         verdict = "PASS" if got == want else "FAIL"

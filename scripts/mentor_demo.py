@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from knowforge.block import Block  # noqa: E402
 from knowforge.board import Board  # noqa: E402
 from knowforge.budget import BUDGET_ENV, DailyBudget  # noqa: E402
 from knowforge.mentor import Mentor, ViewGate  # noqa: E402
@@ -76,7 +77,7 @@ def main(argv):
     load_dotenv(ROOT / ".env")   # the same budget SamClient reads; shown in the window
     budget = DailyBudget(int(os.environ.get(BUDGET_ENV, 0) or 0))
     status = lambda: f"SAM calls today {budget.used}/{budget.max_calls}"
-    board = Board.load(args.config)
+    board, block = Board.load(args.config), Block.load()
     plan = Plan.load(args.plan, board)
     cam = args.cam if args.cam is not None else load_camera_json(CAMERA_CONFIG).get("camera", 0)
     from knowforge.voice import speak   # after the camera args are parsed: pyttsx3 loads slowly
@@ -85,8 +86,10 @@ def main(argv):
         stem = f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}"
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(PHOTO_DIR / f"{stem}.png"), frame)
-        obs, rows, norm, _ = perceive(frame, board, args.prompts)
-        cv2.imwrite(str(PHOTO_DIR / f"{stem}_ends.png"), draw_terminal_debug(norm, board, rows, SEG_PX_PER_MM))
+        obs, rows, norm, _, pose = perceive(frame, board, args.prompts, block=block)
+        log.info("  %s", pose)
+        cv2.imwrite(str(PHOTO_DIR / f"{stem}_ends.png"),
+                    draw_terminal_debug(norm, pose, block, rows, SEG_PX_PER_MM))
         for r in rows:
             log.info("  %s (score %.2f): terminal %s, %s mm in front", r["part"], r["score"], r["zone"] or "none",
                      "n/a" if r["dist_mm"] is None else f"{r['dist_mm']:.1f}")
