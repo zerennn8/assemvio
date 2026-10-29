@@ -171,6 +171,47 @@ class RealPhotoTests(unittest.TestCase):
         colour, _ = colour_observation(norm, pose, BLOCK, PX)
         self.assertEqual(disagreements(sam, colour), [])
 
+    # Oct 29 14:47-14:56, truth by eye (sockets counted from the hole-1 end). Stored as JPEG q90 at full size
+    # (123-128 KB; PNG is 620-670 KB): same slots and ends within 0.5 mm as the PNG. Smaller sizes move the pose.
+    BLURRED = ("oct29_144845.jpg", "oct29_145611.jpg")   # a red-brown smear (looks like a hand's shadow) sits left of the red wire
+    # SAM's wire ends for these frames, from the cached responses on the original PNGs (observe.wire_ends).
+    SAM_ENDS = {"oct29_144845.jpg": [((75.5, 117.9), "red wire"), ((82.3, 110.4), "blue wire")],
+                "oct29_145611.jpg": [((77.7, 111.1), "red wire"), ((83.3, 110.7), "blue wire")]}
+
+    def test_oct29_144703_single_red_wire_reads_t2(self):
+        self.assertEqual(self.colour_obs("oct29_144703.jpg"), {"T2": "red wire"})
+
+    @unittest.expectedFailure
+    def test_colour_alone_reads_truth_on_the_blurred_frames(self):
+        # KNOWN BUG, not fixed here: colour reads red in T2 on both (blob at x ~71 mm, 4-6 mm from the wire SAM
+        # sees), with a margin of 2 mm to the hole boundary, so the error isn't a near miss. Remove the
+        # expectedFailure when colour stops reading the smear.
+        import json
+        truth = json.loads((ROOT / "test_photos" / "truth.json").read_text())
+        for name in self.BLURRED:
+            with self.subTest(name=name):
+                self.assertEqual(self.colour_obs(name), truth[name])
+
+    def test_cross_check_flags_colour_misreads_instead_of_passing_them(self):
+        # Colour is wrong on these (above) and SAM is right, so the witnesses must disagree on T2 and T3: the
+        # cross-check looks again (VERIFYING) and never settles on colour's wrong slot.
+        from knowforge.block import assign
+        from knowforge.crosscheck import disagreements
+        from knowforge.normalize import normalize_paper, warp_board
+        from knowforge.observe import Observation, Seen
+        from scripts.check_rig import _fit, _gray
+        for name in self.BLURRED:
+            with self.subTest(name=name):
+                img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
+                _, H = _fit(_gray(img), BOARD)
+                norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
+                pose = find_block(norm, PX, BOARD, BLOCK)
+                sam = Observation({assign(np.array(e), pose, BLOCK, 15)[0]: Seen(p, 0)
+                                   for e, p in self.SAM_ENDS[name]}, set())
+                colour, _ = colour_observation(norm, pose, BLOCK, PX)
+                self.assertEqual(sorted(sam.occupied), ["T3", "T4"])   # SAM is right (truth: red T3, blue T4)
+                self.assertEqual(disagreements(sam, colour), ["T2", "T3"])
+
     def test_overnight_static_scene(self):
         self.assertEqual(self.colour_obs("03_overnight_static.png"), {"T2": "red wire", "T3": "blue wire"})
 
