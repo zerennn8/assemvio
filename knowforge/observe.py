@@ -92,6 +92,12 @@ def axis_projection(mask):
     return pts, (pts - c) @ vecs[:, -1]   # eigenvector of the largest eigenvalue = long axis
 
 
+def tip_mean(pts, proj, tip_mm):
+    """Centroid of the points pts (N x 2, mm) whose proj is within tip_mm of proj's minimum: one end's position,
+    so one stray pixel can't move it. Shared by SAM's wire_ends and the colour witness; each passes its own pixels."""
+    return pts[proj <= proj.min() + tip_mm].mean(axis=0)
+
+
 def wire_ends(mask, tip_mm=2.0):
     """The two ends of a mask along its principal axis, in board mm.
     Each end is the centroid of the pixels within tip_mm of the extreme, so one stray pixel can't move it."""
@@ -100,7 +106,7 @@ def wire_ends(mask, tip_mm=2.0):
         return []
     if proj is None:
         return [pts.mean(axis=0)]
-    return [pts[proj <= proj.min() + tip_mm].mean(axis=0), pts[proj >= proj.max() - tip_mm].mean(axis=0)]
+    return [tip_mean(pts, proj, tip_mm), tip_mean(pts, -proj, tip_mm)]
 
 
 def _inside(pt, rect):

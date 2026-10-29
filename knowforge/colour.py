@@ -3,7 +3,8 @@
 For each wire colour: pixels of that colour (observe.classify_color's thresholds, per pixel), minus the
 block grown by BLOCK_GROW_MM, inside a band in front of the block (along the block, from just behind its
 front edge out to reach_mm). Each blob of at least MIN_AREA_MM2 is one wire; its point nearest the block's
-front edge goes through block.assign, the same hole rule SAM's wire ends use. So the two witnesses share the
+front edge (the mean of its own pixels within TIP_MM of
+its nearest one, observe.tip_mean, the same 2 mm SAM's wire ends average) goes through block.assign, the same hole rule SAM's wire ends use. So the two witnesses share the
 geometry and differ in how they find the wire: SAM's mask vs a colour threshold.
 
 Black is not a wire colour here: every plug has a black shroud, so a black blob in front of the block is
@@ -14,7 +15,7 @@ import cv2
 import numpy as np
 
 from .block import assign
-from .observe import Observation, Seen, orientation_deg
+from .observe import Observation, Seen, orientation_deg, tip_mean
 
 WIRE_COLOURS = ("red", "blue", "yellow")
 HUES = {"red": ((0, 10), (165, 180)), "blue": ((90, 130),), "yellow": ((20, 35),)}   # as classify_color
@@ -40,6 +41,10 @@ MIN_AREA_MM2 = 2.0
 MIN_RUN_MM = 4.0
 MIN_REACH_MM = 10.0
 CONTINUE_MM = 10.0
+# The end is the mean of the blob's pixels within TIP_MM of the face, not its single nearest pixel: on a slanted
+# wire that pixel sits on one edge, and on oct29_144847 it put red in T3 at 10.8 mm along, 0.1 mm past the T2/T3
+# line. SAM's wire_ends average the same 2 mm. Only the math is shared: each witness passes its own pixels.
+TIP_MM = 2.0
 
 
 def colour_mask(hsv, colour):
@@ -82,7 +87,7 @@ def colour_observation(norm, pose, block, px_per_mm, reach_mm=15.0):
                 continue   # a stroke with no continuation away from the block: ink, not insulation
             if front[blob].max() < MIN_REACH_MM:
                 continue   # ends at the block face: a shroud, not insulation
-            end = pts[blob][np.argmin(front[blob])]
+            end = tip_mean(pts[blob], front[blob], TIP_MM)
             slot, _, dist = assign(end, pose, block, reach_mm)
             part = f"{colour} wire"
             rows.append({"part": part, "terminal": slot, "end_mm": tuple(end), "dist_mm": dist, "area_mm2": area})
