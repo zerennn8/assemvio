@@ -78,6 +78,21 @@ class ColourObservationTests(unittest.TestCase):
             cv2.rectangle(img, (x - 2, y0 * PX), (x + 2, round((y0 + 1.5) * PX)), RED, -1)
         self.assertEqual({s: o.part for s, o in observe(img)[0].occupied.items()}, {"T2": "red wire"})
 
+    def test_printed_ink_in_front_of_the_block_is_not_a_wire(self):
+        # Oct 29 live run: the label "T2 - (black lead)" read blue in front of T4: a 0.5-0.7 mm tall stroke,
+        # 7 mm out, with nothing running away from the block. Real insulation runs away >= 4 mm (builder).
+        img = scene()
+        x = 59 + BLOCK.hole1_mm + 3 * BLOCK.pitch_mm                       # hole 4
+        cv2.rectangle(img, (round((x - 2.5) * PX), round(99 * PX)), (round((x + 2.5) * PX), round(99.7 * PX)), BLUE, -1)
+        self.assertEqual(observe(img)[0].occupied, {})
+
+    def test_a_wire_that_starts_near_the_reach_limit_still_counts(self):
+        # Its 4 mm run is measured past the 15 mm reach, so a wire first seen 13 mm out isn't cut short.
+        img = scene()
+        x = 59 + BLOCK.hole1_mm + BLOCK.pitch_mm                           # hole 2
+        cv2.line(img, (round(x * PX), round(105 * PX)), (round(x * PX), round(140 * PX)), RED, round(1.5 * PX))
+        self.assertEqual({s: o.part for s, o in observe(img)[0].occupied.items()}, {"T2": "red wire"})
+
     def test_black_wire_and_empty_board_are_not_seen(self):
         self.assertEqual(observe(scene([(4, BLACK)]))[0].occupied, {})
         self.assertEqual(observe(scene())[0].occupied, {})
@@ -103,6 +118,9 @@ class RealPhotoTests(unittest.TestCase):
 
     def test_moved_block(self):
         self.assertEqual(self.colour_obs("02_block_moved.png"), {"T2": "red wire", "T3": "blue wire"})
+
+    def test_todays_frame_has_no_phantom_blue_from_printed_ink(self):
+        self.assertNotIn("T4", self.colour_obs("04_edge_shadow.png"))
 
     def test_overnight_static_scene(self):
         self.assertEqual(self.colour_obs("03_overnight_static.png"), {"T2": "red wire", "T3": "blue wire"})
