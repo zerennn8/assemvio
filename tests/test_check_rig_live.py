@@ -345,6 +345,21 @@ class RunLiveTest(unittest.TestCase):
         self.assertTrue(shown)
         self.assertIn("rho", out)
 
+    def test_shown_image_fits_the_screen_but_the_saved_overlay_is_full_size(self):
+        frame = bgr(warped_page())
+        keys, shown, t = iter([ord("s"), ord("q")]), [], iter(range(0, 100))
+        with tempfile.TemporaryDirectory() as d:
+            capture(run_live, FakeCap([frame]), Board.from_dict(board_dict()),
+                    show=lambda img: shown.append(img), key=lambda: next(keys), clock=lambda: float(next(t)),
+                    out_dir=Path(d), stamp=lambda: "x", baseline_w=own_w(frame), screen=(800, 600))
+            saved = cv2.imread(str(Path(d) / "x_overlay.png"))
+        h, w = shown[0].shape[:2]
+        mw, mh = 800 * check_rig.SCREEN_FILL, 600 * check_rig.SCREEN_FILL
+        self.assertTrue(w <= mw + 0.5 and h <= mh + 0.5, (w, h))
+        self.assertTrue(abs(w - mw) <= 1 or abs(h - mh) <= 1, (w, h))   # as big as fits, not smaller
+        self.assertGreater(saved.shape[1], 800)
+        self.assertAlmostEqual(w / h, saved.shape[1] / saved.shape[0], delta=0.02)
+
     def test_report_is_refreshed_once_per_second_not_every_frame(self):
         frame = bgr(warped_page())
         calls, keys = [], iter([0, 0, 0, 0, 0, ord("q")])
@@ -357,6 +372,22 @@ class RunLiveTest(unittest.TestCase):
         finally:
             check_rig.rig_report = real
         self.assertEqual(len(calls), 2)
+
+
+class FitToScreenTest(unittest.TestCase):
+    def test_a_wide_overlay_is_shrunk_to_fit_keeping_its_aspect(self):
+        out = check_rig.fit_to_screen(frame_of(3700, 1118), (1920, 1080))
+        want_w = 1920 * check_rig.SCREEN_FILL                    # width is the tight side
+        self.assertAlmostEqual(out.shape[1], want_w, delta=1)
+        self.assertAlmostEqual(out.shape[0], 1118 * want_w / 3700, delta=1)
+
+    def test_a_small_image_is_never_enlarged(self):
+        img = frame_of(640, 480)
+        self.assertIs(check_rig.fit_to_screen(img, (1728, 972)), img)
+
+    def test_screen_size_is_positive_with_a_fallback(self):
+        w, h = check_rig.screen_size()
+        self.assertTrue(w > 0 and h > 0)
 
 
 class SaveLocationTest(unittest.TestCase):
