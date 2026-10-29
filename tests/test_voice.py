@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import sys
 import tempfile
 import threading
@@ -155,10 +156,18 @@ class ConfigTests(VoiceTest):
         self.assertNotIn(FAKE_KEY, repr(config))
         self.assertNotIn(FAKE_KEY, str(config))
 
-    def test_bad_max_api_calls_falls_back(self):
+    def test_bad_max_api_calls_means_zero(self):
+        # CLAUDE.md rule 1: no stated budget means zero calls, so an unreadable budget is no budget.
         env = self.tmp / ".env"
         env.write_text("META_API_KEY=x\nMAX_API_CALLS=lots\n")
-        self.assertEqual(load_config(env).max_api_calls, 30)
+        self.assertEqual(load_config(env).max_api_calls, 0)
+
+    def test_missing_max_api_calls_means_zero(self):
+        env = self.tmp / ".env"
+        env.write_text("META_API_KEY=x\n")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MAX_API_CALLS", None)
+            self.assertEqual(load_config(env).max_api_calls, 0)
 
 
 # ---------------------------------------------------------------- audio

@@ -6,7 +6,7 @@ is never logged and never shown in ``repr``.
 Keys read from ``.env``:
 
     META_API_KEY=...           required for any API call
-    MAX_API_CALLS=30           hard cap on billed API calls per process
+    MAX_API_CALLS=30           hard cap on billed API calls (0 or unset: no calls)
     VOICE_SILENCE_DBFS=-42     optional: frame level that counts as "voice"
     VOICE_KEYWORDS=a,b,c       optional: words to bias recognition toward
 """
@@ -28,7 +28,7 @@ API_MAX_AUDIO_SECONDS = 10 * 60
 API_MAX_BODY_BYTES = 32 * 1024 * 1024
 
 RECORD_SAMPLE_RATE = 16_000  # contract: record mono 16-bit 16 kHz
-DEFAULT_MAX_API_CALLS = 30
+DEFAULT_MAX_API_CALLS = 0  # CLAUDE.md rule 1: no stated budget means zero calls
 DEFAULT_SILENCE_DBFS = -42.0
 
 # knowforge/voice/config.py -> repo root is two levels above the package dir.
@@ -125,7 +125,7 @@ def load_config(env_file: Path | None = None) -> VoiceConfig:
 
     max_calls_raw = env.get("MAX_API_CALLS", os.environ.get("MAX_API_CALLS"))
     if max_calls_raw is None:
-        log.warning("MAX_API_CALLS not set; using %d", DEFAULT_MAX_API_CALLS)
+        log.warning("MAX_API_CALLS not set in .env; no API calls will be made")
 
     keywords = tuple(
         k.strip() for k in env.get("VOICE_KEYWORDS", "").split(",") if k.strip()
