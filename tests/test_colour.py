@@ -46,6 +46,10 @@ class ColourMaskTests(unittest.TestCase):
                 if hit:
                     self.assertEqual(classify_color(pixel), colour, (colour, pixel))
 
+    def test_witness_red_starts_at_hue_165_too(self):
+        hsv = np.array([[[168, 140, 156], [160, 140, 156]]], np.uint8)
+        self.assertEqual(list(colour_mask(hsv, "red")[0]), [True, False])
+
     def test_shroud_pixels_are_not_wire(self):
         # Medians of black-shroud pixels that read red / blue after the paper gains (10 Oct 28 frames):
         # red-hued S 82 V 78, blue-hued S 73 V 92. Real insulation medians: red S 140 V 156, blue S 137 V 96.
