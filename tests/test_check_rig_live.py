@@ -102,10 +102,15 @@ class OpenCameraTest(unittest.TestCase):
         caps = [FakeCap([frame_of(1920, 1080)]), FakeCap([frame_of(1280, 720)])]
         it = iter(caps)
         with self.assertRaisesRegex(RigError, "DSHOW 1920x1080.*MSMF 1280x720.*2160"):
-            capture(open_camera, 0, lambda i, b: next(it))
+            capture(open_camera, 0, lambda i, b: next(it), min_rows=2160)
         self.assertTrue(all(c.released for c in caps))
 
-    def test_min_rows_1080_warns_instead_of_failing_when_both_backends_give_1080p(self):
+    def test_1080p_is_accepted_by_default_and_prints_the_size_without_a_warning(self):
+        _, out = capture(open_camera, 0, lambda i, b: FakeCap([frame_of(1920, 1080)]))
+        self.assertIn("1920x1080", out)
+        self.assertNotIn("WARNING", out)
+
+    def test_both_backends_giving_1080p_keeps_the_capture_open(self):
         made = []
 
         def factory(i, b):
@@ -115,7 +120,6 @@ class OpenCameraTest(unittest.TestCase):
         cap, out = capture(open_camera, 0, factory, min_rows=1080)
         self.assertIs(cap, made[-1])
         self.assertFalse(cap.released)
-        self.assertIn("WARNING", out)
         self.assertIn("1920x1080", out)
 
     def test_min_rows_keeps_the_better_backend_when_neither_reaches_2160(self):
@@ -130,15 +134,11 @@ class OpenCameraTest(unittest.TestCase):
         self.assertEqual([b for b, _ in made], [cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_DSHOW])   # reopened DSHOW
         self.assertIs(cap, made[-1][1])
         self.assertTrue(made[0][1].released and made[1][1].released)
-        self.assertIn("WARNING", out)
+        self.assertIn("1920x1080", out)
 
     def test_below_min_rows_still_fails_even_when_min_rows_is_lowered(self):
         with self.assertRaisesRegex(RigError, "need 1080 rows"):
             capture(open_camera, 0, lambda i, b: FakeCap([frame_of(1280, 720)]), min_rows=1080)
-
-    def test_2160_gives_no_warning(self):
-        _, out = capture(open_camera, 0, lambda i, b: FakeCap([frame_of(3840, 2160)]), min_rows=1080)
-        self.assertNotIn("WARNING", out)
 
     def test_camera_that_will_not_open_fails(self):
         with self.assertRaisesRegex(RigError, "camera 3"):
@@ -332,6 +332,42 @@ class SaveLocationTest(unittest.TestCase):
         self.assertIn("frames/", ignored)
 
 
+class RhoGateTest(unittest.TestCase):
+    def setUp(self):
+        self.board = Board.from_dict(board_dict())
+
+    def test_min_rho_is_4_5(self):
+        self.assertEqual(check_rig.MIN_RHO, 4.5)
+
+    def test_file_mode_fails_below_min_rho_and_says_so(self):
+        small = cv2.resize(warped_page(), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "small.png"
+            cv2.imwrite(str(path), small)
+            code, out = capture(main, ["check_rig.py", str(path)])
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"rho = \d\.\d+ px/mm")
+        self.assertIn("FAIL", out)
+        self.assertIn("4.5", out)
+
+    def test_file_mode_passes_at_or_above_min_rho(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "ok.png"
+            cv2.imwrite(str(path), warped_page())
+            code, out = capture(main, ["check_rig.py", str(path)])
+        self.assertEqual(code, 0)
+        self.assertIn("PASS", out)
+
+    def test_live_summary_and_exit_code_follow_the_last_report(self):
+        good = bgr(warped_page())
+        small = bgr(cv2.resize(warped_page(), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
+        for frame, want_code, word in ((good, 0, "PASS"), (small, 1, "FAIL")):
+            code, out = capture(run_live, FakeCap([frame]), self.board, show=lambda i: None,
+                                key=lambda: ord("q"), clock=lambda: 0.0, out_dir=Path("."), stamp=lambda: "x")
+            self.assertEqual(code, want_code)
+            self.assertIn(word, out)
+
+
 class MainTest(unittest.TestCase):
     def test_file_mode_still_works(self):
         with tempfile.TemporaryDirectory() as d:
@@ -346,7 +382,7 @@ class MainTest(unittest.TestCase):
         self.assertEqual(bad, 1)
         self.assertIn("FAIL", bad_out)
 
-    def test_min_rows_defaults_to_2160_and_is_passed_to_open_camera(self):
+    def test_min_rows_defaults_to_1080_and_is_passed_to_open_camera(self):
         seen = []
         orig = (check_rig.open_camera, check_rig.run_live, check_rig.Board.load)
         check_rig.open_camera = lambda idx, factory=None, min_rows=None: seen.append((idx, min_rows)) or FakeCap([])
@@ -354,10 +390,10 @@ class MainTest(unittest.TestCase):
         check_rig.Board.load = classmethod(lambda cls, p: Board.from_dict(board_dict()))
         try:
             capture(main, ["check_rig.py", "--live"])
-            capture(main, ["check_rig.py", "--live", "--cam", "2", "--min-rows", "1080"])
+            capture(main, ["check_rig.py", "--live", "--cam", "2", "--min-rows", "720"])
         finally:
             check_rig.open_camera, check_rig.run_live, check_rig.Board.load = orig
-        self.assertEqual(seen, [(0, 2160), (2, 1080)])
+        self.assertEqual(seen, [(0, 1080), (2, 720)])
 
     def test_list_flag_needs_no_frame(self):
         orig = check_rig.list_cameras

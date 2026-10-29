@@ -4,8 +4,8 @@
     python scripts/check_rig.py --list                                # delivered resolution of cameras 0-4
     python scripts/check_rig.py --live [--cam N] [--min-rows N] [--config PATH]   # live overlay, 's' saves to frames/, 'q' quits
 
-rho is the camera's pixels per board mm measured along the printed ruler. It fails (exit 1) if the config
-has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
+rho is the camera's pixels per board mm measured along the printed ruler. It fails (exit 1) if rho is below
+MIN_RHO (4.5), the config has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
 from the config, so a different ruler needs no code change. Live mode and file mode share one rho
 computation (rig_report -> _fit).
 """
@@ -24,7 +24,9 @@ from knowforge.board import ARUCO_DICT, Board  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
 PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
-WANT_W, WANT_H = 3840, 2160
+WANT_W, WANT_H = 3840, 2160   # what we ask the camera for
+MIN_ROWS = 1080                # fewest rows accepted; the real requirement is rho
+MIN_RHO = 4.5                  # px per board mm the rig needs (fail below)
 OPEN_TIMEOUT_S = 5.0         # per backend, for open + first reads; a hung driver can't be interrupted
 PANEL_PX_PER_MM = 4        # warped board view: 170 mm -> 680 px
 REPORT_EVERY_S = 1.0
@@ -234,11 +236,11 @@ def _open_best(index, factory, reopen_min=None):
     return cap3, info3, tried
 
 
-def open_camera(index, factory=cv2.VideoCapture, min_rows=WANT_H):
+def open_camera(index, factory=cv2.VideoCapture, min_rows=MIN_ROWS):
     """Open camera `index`, ask for MJPG 3840x2160, print what was delivered and by which backend.
 
-    DSHOW first, MSMF if DSHOW stays below 2160 rows. Fewer than min_rows rows is a RigError; between
-    min_rows and 2160 it only prints a WARNING (use --min-rows 1080 to look at a feed and identify it).
+    DSHOW first, MSMF if DSHOW stays below 2160 rows. Fewer than min_rows rows is a RigError. Rows are
+    only a sanity floor: whether the rig is good enough is decided by rho (MIN_RHO), not by the size.
     """
     cap, info, tried = _open_best(index, factory, reopen_min=min_rows)
     if all(t["size"] is None for t in tried):
@@ -253,9 +255,6 @@ def open_camera(index, factory=cv2.VideoCapture, min_rows=WANT_H):
         raise RigError(f"camera {index} delivered {got}; need {min_rows} rows (asked {WANT_W}x{WANT_H})")
     w, h = info["size"]
     print(f"camera {index} delivered {w}x{h} {info['fourcc']} via {info['backend']} (asked {WANT_W}x{WANT_H})")
-    if h < WANT_H:
-        print(f"WARNING: camera {index} gives {h} rows, below the {WANT_H} the rig needs; "
-              f"fine for finding the camera, not for checking the rig")
     return cap
 
 
@@ -266,7 +265,7 @@ def list_cameras(factory=cv2.VideoCapture, indices=range(5)):
     """
     result = {}
     for i in indices:
-        cap, info, tried = _open_best(i, factory)
+        cap, _, tried = _open_best(i, factory)
         if cap is not None:
             cap.release()
         best = max((t for t in tried if t["size"]), key=_rows, default=None)
@@ -282,16 +281,23 @@ def list_cameras(factory=cv2.VideoCapture, indices=range(5)):
     return result
 
 
+def rho_ok(report):
+    return report["rho"] is not None and report["rho"] >= MIN_RHO
+
+
 def _summary(r):
     if r["rho"] is None:
         return f"no rho: {r['error']}  (ids {r['ids']})"
-    return (f"rho {r['rho']:.3f} px/mm  ids {r['ids']}  sharpness {r['sharpness']:.0f}"
+    return (f"rho {r['rho']:.3f} px/mm {'PASS' if rho_ok(r) else 'FAIL'} (need {MIN_RHO:g})"
+            f"  ids {r['ids']}  sharpness {r['sharpness']:.0f}"
             f"  brightness {r['brightness']:.0f}")
 
 
 def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOTO_DIR,
              stamp=lambda: time.strftime("%Y%m%d-%H%M%S")):
-    """Show frames with the overlay; refresh the numbers once a second. 's' saves, 'q'/Esc quits."""
+    """Show frames with the overlay; refresh the numbers once a second. 's' saves, 'q'/Esc quits.
+
+    Returns 0 if the last report had rho >= MIN_RHO, else 1."""
     if show is None:
         def show(img):
             cv2.imshow("check_rig", img)
@@ -318,7 +324,7 @@ def run_live(cap, board, show=None, key=None, clock=time.monotonic, out_dir=PHOT
             cv2.imwrite(str(out_dir / f"{name}_overlay.png"), overlay)
             print(f"saved {out_dir / name}.png and {name}_overlay.png")
         elif k in (ord("q"), 27):
-            return 0
+            return 0 if rho_ok(report) else 1
 
 
 def main(argv):
@@ -329,8 +335,8 @@ def main(argv):
     ap.add_argument("--live", action="store_true", help="live camera overlay")
     ap.add_argument("--list", action="store_true", help="list cameras 0-4 and their delivered resolution")
     ap.add_argument("--cam", type=int, default=0, help="camera index for --live")
-    ap.add_argument("--min-rows", type=int, default=WANT_H,
-                    help="fewest frame rows --live accepts (default 2160); below 2160 it only warns")
+    ap.add_argument("--min-rows", type=int, default=MIN_ROWS,
+                    help="fewest frame rows --live accepts (default 1080); rho decides pass/fail")
     args = ap.parse_args(argv[1:])
     if args.live + args.list + (args.frame is not None) != 1:
         ap.error("give exactly one of: a frame file, --live, --list")
@@ -351,8 +357,10 @@ def main(argv):
         if image is None:
             print(f"can't read {args.frame}")
             return 1
-        print(f"rho = {rig_rho(image, board):.3f} px/mm")
-        return 0
+        rho = rig_rho(image, board)
+        ok = rho >= MIN_RHO
+        print(f"rho = {rho:.3f} px/mm  {'PASS' if ok else 'FAIL'} (need >= {MIN_RHO:g})")
+        return 0 if ok else 1
     except RigError as e:
         print(f"FAIL: {e}")
         return 1
