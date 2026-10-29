@@ -1,35 +1,23 @@
-"""Voice contract:
+"""knowforge.voice: the ears and mouth of Knowforge.
 
-    listen() -> Utterance                  hold space to talk; text + key-down/up times
-    speak(text) -> None                    TTS to the earbuds, blocks until done, mic muted meanwhile
-    transcribe_file(path) -> Transcript    expert narration -> timestamped segments (plan input)
+    from knowforge import voice
 
-Imports nothing from the perception or rig code. Every paid Muse call is counted against
-budget.MAX_API_CALLS (zero until a budget is stated) and cached by audio hash.
+    utt = voice.listen()            # hold SPACE, speak, release -> Utterance | None
+    voice.speak("Next, slot three.")
+    t = voice.transcribe_file("narration.wav")   # Transcript | None
+
+See docs/VOICE_SPEC.md for the contract and knowforge/voice/README.md for setup.
 """
-from .types import Segment, Transcript, Utterance, VoiceError
 
-_voice = None
+from .api import api_calls_used, listen, speak, transcribe_file, was_cancelled
+from .schema import Transcript, Utterance
 
-
-def _default():
-    global _voice
-    if _voice is None:
-        from .io import default_voice
-        _voice = default_voice()
-    return _voice
-
-
-def listen():
-    return _default().listen()
-
-
-def speak(text):
-    _default().speak(text)
-
-
-def transcribe_file(path):
-    return _default().transcriber.transcribe_file(path)
-
-
-__all__ = ["Segment", "Transcript", "Utterance", "VoiceError", "listen", "speak", "transcribe_file"]
+__all__ = [
+    "listen",
+    "speak",
+    "transcribe_file",
+    "Utterance",
+    "Transcript",
+    "was_cancelled",
+    "api_calls_used",
+]
