@@ -163,6 +163,15 @@ class SparkTests(unittest.TestCase):
         self.assertEqual(body["reasoning_effort"], "minimal")
         self.assertGreaterEqual(body["max_completion_tokens"], 2048)
 
+    def test_logs_the_content_part_types_sent_never_the_bytes(self):
+        c = self.client(reply())
+        with self.assertLogs("knowforge.spark", level="INFO") as logs:
+            c.ask([{"role": "system", "content": "Be brief."}, {"role": "user", "content": "What is this?"}],
+                  image=np.zeros((20, 30, 3), np.uint8))
+        out = "\n".join(logs.output)
+        self.assertIn("content parts: system[text] user[text, image_url (image/jpeg", out)
+        self.assertNotIn("base64,", out)
+
     def test_key_never_in_repr_or_logs(self):
         c = self.client(reply())
         self.assertNotIn(FAKE_KEY, repr(c))

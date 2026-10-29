@@ -88,6 +88,27 @@ def _with_image(messages, image):
     return out
 
 
+def _parts_summary(messages):
+    """'system[text] user[text, image_url (image/jpeg, 12.3 kB)]': what was sent, never the bytes."""
+    out = []
+    for m in messages:
+        c = m["content"]
+        if isinstance(c, str):
+            out.append(f"{m['role']}[text]")
+            continue
+        kinds = []
+        for part in c:
+            if part.get("type") == "image_url":
+                url = part["image_url"]["url"]
+                head, _, b64 = url.partition(",")
+                kinds.append(f"image_url ({head[5:].split(';')[0]}, {len(b64) * 3 / 4 / 1000:.1f} kB)"
+                             if url.startswith("data:") else "image_url (url)")
+            else:
+                kinds.append(part.get("type", "?"))
+        out.append(f"{m['role']}[{', '.join(kinds)}]")
+    return " ".join(out)
+
+
 class SparkClient:
     def __init__(self, post=None, env=None, cache_dir=DEFAULT_CACHE, max_calls=MAX_CALLS, today=None,
                  clock=time.monotonic):
@@ -110,6 +131,7 @@ class SparkClient:
             body["response_format"] = {"type": "json_schema", "json_schema": json_schema}
         key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
         cached = self.cache_dir / f"{key}.json.cache"
+        log.info("%s content parts: %s", MODEL, _parts_summary(body["messages"]))
         if cached.is_file():
             entry = json.loads(cached.read_text(encoding="utf-8"))
             log.info("%s: cache hit %s, 0 calls", MODEL, key[:12])

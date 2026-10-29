@@ -18,7 +18,12 @@ class SparkCheckTests(unittest.TestCase):
         self.assertEqual(spark_check.parse(["--max-calls", "8"]).max_calls, 8)
 
     def test_the_questions_and_narration_are_the_overnight_ones(self):
-        self.assertEqual(spark_check.QUESTIONS, ("what's in terminal 2?", "why isn't this step done?", "what is this?"))
+        self.assertEqual(spark_check.QUESTIONS, ("what's in terminal 2?", "why isn't this step done?", "what is this?",
+                                                 "What color is the terminal block?"))
+
+    def test_the_block_colour_check_needs_the_colour_absent_from_the_json(self):
+        self.assertTrue(spark_check.colour_absent({"observed": {"camera": {"T2": "red wire"}}}, "green"))
+        self.assertFalse(spark_check.colour_absent({"note": "the GREEN block"}, "green"))
         self.assertEqual(spark_check.NARRATION, "First the red wire goes into terminal 2. Then blue into terminal 3.")
 
 
