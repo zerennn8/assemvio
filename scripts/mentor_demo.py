@@ -81,6 +81,7 @@ def main(argv):
     plan = Plan.load(args.plan, board)
     cam = args.cam if args.cam is not None else load_camera_json(CAMERA_CONFIG).get("camera", 0)
     from knowforge.voice import speak   # after the camera args are parsed: pyttsx3 loads slowly
+    from knowforge.voice.cue import tick
 
     def check(frame):
         stem = f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}"
@@ -101,7 +102,7 @@ def main(argv):
     except RigError as e:
         print(f"FAIL: {e}")
         return 1
-    mentor = Mentor(plan, perceive=check, speak=speak)
+    mentor = Mentor(plan, perceive=check, speak=speak, cue=tick)
     print(f"{status()}. n = step done, check it; ? = repeat; q = quit.")
     mentor.start()
     try:

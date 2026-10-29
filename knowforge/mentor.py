@@ -6,8 +6,8 @@
 
 Spending rules (builder's calls, Oct 28): SAM runs only after the worker says the step is done (key n), and
 only on a frame that has been still for STILL_S, shows all four markers, and has no hand on the board. Each
-n press gets at most MAX_RECHECKS automatic re-looks; after that the worker presses n again. "Checking." is
-said before every SAM call, so the pause has a reason.
+n press gets at most MAX_RECHECKS automatic re-looks; after that the worker presses n again. A short tick
+(voice/cue.py) starts as each SAM call does and plays during it, so the pause has a sound.
 
 Rechecks only follow VERIFYING (the verifier wants another look at a scene it already has a reading of).
 INCOMPLETE is not rechecked here, unlike loop.CheckLoop: there the gate fires on any change, here the
@@ -208,11 +208,11 @@ class ViewGate:
 
 class Mentor:
     """perceive(frame) -> observe.Observation (one paid SAM call unless cached); speak(text) blocks;
-    say(step, verdict) -> text. The plan's steps run in order; done is True after the last one passes."""
+    say(step, verdict) -> text; cue() starts a short sound without blocking, right before each SAM call. The plan's steps run in order; done is True after the last one passes."""
 
-    def __init__(self, plan, perceive, speak, say=say_instruction, max_rechecks=MAX_RECHECKS,
+    def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
                  make_verifier=StepVerifier):
-        self.plan, self.perceive, self.speak, self.say = plan, perceive, speak, say
+        self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
         self.done, self.status = False, ""
 
@@ -244,7 +244,7 @@ class Mentor:
         if self.done or not self.wanted or not view.ready:
             return None
         self.wanted = False
-        self.speak("Checking.")
+        self.cue()   # returns at once; the tick plays while SAM runs
         try:
             observation = self.perceive(frame)
         except BudgetExceeded as e:
