@@ -144,6 +144,13 @@ class ConfigTests(VoiceTest):
         self.assertEqual(config.max_api_calls, 12)
         self.assertEqual(config.keywords, ("JST connector", "breadboard"))
 
+    def test_quoted_value_with_trailing_comment(self):
+        # .env is read by python-dotenv (CLAUDE.md), which strips both the comment and the quotes.
+        env = self.tmp / ".env"
+        env.write_text('META_API_KEY="abc"  # from the console\nMAX_API_CALLS="12"  # per day\n')
+        config = load_config(env)
+        self.assertEqual((config.api_key, config.max_api_calls), ("abc", 12))
+
     def test_key_comes_from_meta_api_key(self):
         # The project's .env holds META_API_KEY (the same key perceive.py uses); MODEL_API_KEY is not read.
         env = self.tmp / ".env"

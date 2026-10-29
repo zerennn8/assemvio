@@ -18,6 +18,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dotenv import dotenv_values
+
 from ..budget import LEDGER
 
 log = logging.getLogger("knowforge.voice")
@@ -39,24 +41,10 @@ DEFAULT_CACHE_DIR = REPO_ROOT / "cache" / "voice"
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
-    """Parse a simple KEY=VALUE .env file (comments, blank lines, quotes, ``export``)."""
-    values: dict[str, str] = {}
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        if line.startswith("export "):
-            line = line[len("export "):]
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-        elif " #" in value:  # inline comment on an unquoted value
-            value = value.split(" #", 1)[0].rstrip()
-        if key:
-            values[key] = value
-    return values
+    """Read a .env file with python-dotenv (CLAUDE.md), the same parser perceive.py uses.
+    Returns the values without touching os.environ; keys with no value are dropped."""
+    values = dotenv_values(path, encoding="utf-8-sig")  # utf-8-sig: Notepad may save a BOM
+    return {k: v for k, v in values.items() if v is not None}
 
 
 def find_env_file() -> Path | None:

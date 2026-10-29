@@ -44,7 +44,7 @@ python -m unittest tests.test_voice -v  # offline: no API calls, no mic, no spea
 
 | Rule | Where |
 |---|---|
-| Key only from `.env`, never logged | `config.py` (`repr` hides it); `client.py` puts it only in the Authorization header |
+| Key only from `.env` (python-dotenv), never logged | `config.py` (`repr` hides it); `client.py` puts it only in the Authorization header |
 | Count every API call that gets a response, except 429 | `client.py`: a budget slot is reserved before sending and released on a 429 or when no response arrives |
 | Stop at `MAX_API_CALLS` | `client.py` + `knowforge/budget.py`: counted per day in the ledger shared with SAM (`cache/sam/calls.json`), thread-safe |
 | 429: wait 1 s, 2 s, 4 s, at most 3 retries | `client.py` `RETRY_DELAYS_429` |
