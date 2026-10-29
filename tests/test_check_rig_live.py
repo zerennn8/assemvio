@@ -62,9 +62,15 @@ def capture(fn, *a, **k):
 
 
 class OpenCameraTest(unittest.TestCase):
-    def test_requests_4k_with_dshow_and_prints_the_delivered_size(self):
+    def test_requests_1080p_by_default_never_4k(self):
+        cap = FakeCap([frame_of(1920, 1080)])
+        got, out = capture(open_camera, 1, lambda i, b: cap)
+        self.assertEqual((cap.sets[cv2.CAP_PROP_FRAME_WIDTH], cap.sets[cv2.CAP_PROP_FRAME_HEIGHT]), (1920, 1080))
+        self.assertIn("1920x1080", out)
+
+    def test_requests_exactly_the_size_given_and_prints_the_delivered_size(self):
         cap, calls = FakeCap([frame_of(3840, 2160)]), []
-        got, out = capture(open_camera, 1, lambda i, backend: calls.append((i, backend)) or cap)
+        got, out = capture(open_camera, 1, lambda i, backend: calls.append((i, backend)) or cap, **{"size": (3840, 2160)})
         self.assertIs(got, cap)
         self.assertEqual(calls, [(1, cv2.CAP_DSHOW)])
         self.assertEqual((cap.sets[cv2.CAP_PROP_FRAME_WIDTH], cap.sets[cv2.CAP_PROP_FRAME_HEIGHT]), (3840, 2160))
@@ -89,7 +95,7 @@ class OpenCameraTest(unittest.TestCase):
             calls.append((i, backend))
             return caps[backend]
 
-        cap, out = capture(open_camera, 2, factory)
+        cap, out = capture(open_camera, 2, factory, size=(3840, 2160))
         self.assertEqual(calls, [(2, cv2.CAP_DSHOW), (2, cv2.CAP_MSMF)])
         self.assertIs(cap, caps[cv2.CAP_MSMF])
         self.assertTrue(caps[cv2.CAP_DSHOW].released)
@@ -102,7 +108,7 @@ class OpenCameraTest(unittest.TestCase):
         caps = [FakeCap([frame_of(1920, 1080)]), FakeCap([frame_of(1280, 720)])]
         it = iter(caps)
         with self.assertRaisesRegex(RigError, "DSHOW 1920x1080.*MSMF 1280x720.*2160"):
-            capture(open_camera, 0, lambda i, b: next(it), min_rows=2160)
+            capture(open_camera, 0, lambda i, b: next(it), min_rows=2160, size=(3840, 2160))
         self.assertTrue(all(c.released for c in caps))
 
     def test_1080p_is_accepted_by_default_and_prints_the_size_without_a_warning(self):
@@ -117,7 +123,7 @@ class OpenCameraTest(unittest.TestCase):
             made.append(FakeCap([frame_of(1920, 1080)]))
             return made[-1]
 
-        cap, out = capture(open_camera, 0, factory, min_rows=1080)
+        cap, out = capture(open_camera, 0, factory, min_rows=1080, size=(3840, 2160))
         self.assertIs(cap, made[-1])
         self.assertFalse(cap.released)
         self.assertIn("1920x1080", out)
@@ -130,7 +136,7 @@ class OpenCameraTest(unittest.TestCase):
             made.append((backend, FakeCap([frame_of(rows * 16 // 9, rows)])))
             return made[-1][1]
 
-        cap, out = capture(open_camera, 0, factory, min_rows=1080)
+        cap, out = capture(open_camera, 0, factory, min_rows=1080, size=(3840, 2160))
         self.assertEqual([b for b, _ in made], [cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_DSHOW])   # reopened DSHOW
         self.assertIs(cap, made[-1][1])
         self.assertTrue(made[0][1].released and made[1][1].released)
@@ -175,6 +181,17 @@ class TimeoutTest(unittest.TestCase):
         self.assertIn("camera 2: timed out via DSHOW", out)
         self.assertIn("camera 2: timed out via MSMF", out)
 
+    def test_timeout_retries_the_backend_once_without_fourcc(self):
+        caps = [HangingCap(self.gate), FakeCap([frame_of(1920, 1080)])]
+        it = iter(caps)
+        got, out = capture(open_camera, 1, lambda i, b: next(it))
+        self.assertIs(got, caps[1])
+        self.assertNotIn(cv2.CAP_PROP_FOURCC, caps[1].order)
+        self.assertEqual(caps[1].order, [cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT])
+        self.assertIn("camera 1: timed out via DSHOW", out)
+        self.assertIn("without setting FOURCC", out)
+        self.assertIn("1920x1080", out)
+
     def test_hanging_factory_times_out_too(self):
         def factory(i, b):
             self.gate.wait(10)
@@ -197,7 +214,7 @@ class TimeoutTest(unittest.TestCase):
         def factory(i, b):
             return HangingCap(self.gate) if i == 0 else FakeCap([frame_of(3840, 2160)])
 
-        result, out = capture(list_cameras, factory, range(2))
+        result, out = capture(list_cameras, factory, range(2), size=(3840, 2160))
         self.assertIsNone(result[0])
         self.assertEqual(result[1]["size"], (3840, 2160))
         self.assertIn("camera 0: timed out via DSHOW", out)
@@ -219,7 +236,7 @@ class ListCamerasTest(unittest.TestCase):
             tried.append(i)
             return caps.get(i, FakeCap([], opened=False))
 
-        result, out = capture(list_cameras, factory)
+        result, out = capture(list_cameras, factory, size=(3840, 2160))
         self.assertEqual(tried[:3], [0, 0, 1])        # camera 0 is retried on MSMF (stuck at 720p), then 1
         self.assertEqual(sorted(set(tried)), [0, 1, 2, 3, 4])
         self.assertEqual(result[2], {"size": (3840, 2160), "fourcc": "MJPG", "backend": "DSHOW"})
@@ -233,7 +250,8 @@ class ListCamerasTest(unittest.TestCase):
     def test_list_requests_4k_mjpg_in_order_and_retries_a_1080p_index_on_msmf(self):
         caps = {cv2.CAP_DSHOW: FakeCap([frame_of(1920, 1080)], fourcc="YUY2"),
                 cv2.CAP_MSMF: FakeCap([frame_of(3840, 2160)], fourcc="MJPG")}
-        result, out = capture(list_cameras, lambda i, b: caps[b] if i == 0 else FakeCap([], opened=False))
+        result, out = capture(list_cameras, lambda i, b: caps[b] if i == 0 else FakeCap([], opened=False),
+                              size=(3840, 2160))
         self.assertEqual(caps[cv2.CAP_DSHOW].order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH,
                                                      cv2.CAP_PROP_FRAME_HEIGHT])
         self.assertEqual(caps[cv2.CAP_DSHOW].sets[cv2.CAP_PROP_FRAME_HEIGHT], 2160)
@@ -385,15 +403,19 @@ class MainTest(unittest.TestCase):
     def test_min_rows_defaults_to_1080_and_is_passed_to_open_camera(self):
         seen = []
         orig = (check_rig.open_camera, check_rig.run_live, check_rig.Board.load)
-        check_rig.open_camera = lambda idx, factory=None, min_rows=None: seen.append((idx, min_rows)) or FakeCap([])
+        check_rig.open_camera = lambda idx, factory=None, min_rows=None, size=None: seen.append((idx, min_rows, size)) or FakeCap([])
         check_rig.run_live = lambda cap, board, **k: 0
         check_rig.Board.load = classmethod(lambda cls, p: Board.from_dict(board_dict()))
         try:
             capture(main, ["check_rig.py", "--live"])
-            capture(main, ["check_rig.py", "--live", "--cam", "2", "--min-rows", "720"])
+            capture(main, ["check_rig.py", "--live", "--cam", "2", "--min-rows", "720", "--size", "1280x720"])
         finally:
             check_rig.open_camera, check_rig.run_live, check_rig.Board.load = orig
-        self.assertEqual(seen, [(0, 1080), (2, 720)])
+        self.assertEqual(seen, [(0, 1080, (1920, 1080)), (2, 720, (1280, 720))])
+
+    def test_bad_size_is_a_usage_error(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main(["check_rig.py", "--live", "--size", "big"])
 
     def test_list_flag_needs_no_frame(self):
         orig = check_rig.list_cameras
