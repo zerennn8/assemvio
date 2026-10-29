@@ -1,0 +1,42 @@
+"""Paid-call budget shared by every Meta API client (SAM 3.1, Voice Transcribe, ...).
+
+CLAUDE.md rule 1: no budget stated in the session means zero calls. The cap is MAX_API_CALLS in .env, counted
+per calendar day in one JSON ledger, so restarts don't reset it and every client draws from the same pool.
+"""
+import json
+from datetime import date
+from pathlib import Path
+
+BUDGET_ENV = "MAX_API_CALLS"
+ROOT = Path(__file__).resolve().parent.parent
+# Lives under cache/sam/ because SAM was the first paid client; kept there so counts already spent today carry over.
+LEDGER = ROOT / "cache" / "sam" / "calls.json"     # gitignored
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class DailyBudget:
+    """Paid-call cap per calendar day, kept in a JSON ledger {date: calls} so restarts don't reset it.
+    spend() runs before the request: a request the server rejects may still be billed."""
+
+    def __init__(self, max_calls, ledger=LEDGER, today=lambda: date.today().isoformat()):
+        self.max_calls, self.ledger, self.today = max_calls, Path(ledger), today
+
+    def _read(self):
+        return json.loads(self.ledger.read_text()) if self.ledger.is_file() else {}
+
+    @property
+    def used(self):
+        return self._read().get(self.today(), 0)
+
+    def spend(self, what="API call"):
+        data = self._read()
+        used = data.get(self.today(), 0)
+        if used >= self.max_calls:
+            raise BudgetExceeded(f"{what} refused: {used} of {self.max_calls} calls already used today "
+                                 f"({BUDGET_ENV} in .env)")
+        data[self.today()] = used + 1
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        self.ledger.write_text(json.dumps(data, indent=1) + "\n")

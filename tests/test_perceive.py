@@ -14,7 +14,7 @@ from meta_sam_parser._mask_codec import _encode_raster   # the official encoder,
 from knowforge import perceive
 from knowforge.observe import Detection
 from knowforge.perceive import DailyBudget, PerceiveError, SamClient
-from knowforge.voice.budget import BudgetExceeded
+from knowforge.budget import BudgetExceeded
 
 FAKE_KEY = "test-key-not-real-0123456789"
 

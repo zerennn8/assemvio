@@ -30,7 +30,7 @@ from knowforge.normalize import normalize_paper, warp_board  # noqa: E402
 from knowforge.observe import (Observation, Seen, axis_projection, classify_color, is_wire,  # noqa: E402
                                orientation_deg, wire_ends)
 from knowforge.perceive import PROMPTS, PerceiveError, save_overlay, segment  # noqa: E402
-from knowforge.voice.budget import BudgetExceeded  # noqa: E402
+from knowforge.budget import BudgetExceeded  # noqa: E402
 from scripts.check_rig import DEFAULT_CONFIG, RigError, _fit, _gray  # noqa: E402
 
 # Warped-board resolution sent to SAM. Camera 1 at zoom 250 gives rho ~5 px/mm (docs/HARDWARE.md); 6 keeps
