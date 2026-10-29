@@ -37,7 +37,7 @@ On macOS, allow the terminal under Accessibility, which `pynput` needs to read S
 
 ```
 python scripts/voice_demo.py           # hold SPACE, ask, hear the canned reply, Esc to quit
-python -m pytest tests/test_voice.py   # offline: no API calls, no mic, no speakers
+python -m unittest tests.test_voice -v  # offline: no API calls, no mic, no speakers
 ```
 
 ## How it follows the rules

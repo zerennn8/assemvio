@@ -52,7 +52,7 @@ def record_push_to_talk(sample_rate: int = RECORD_SAMPLE_RATE) -> Recording:
         from pynput import keyboard
     except Exception as exc:  # ImportError, or OSError when PortAudio is missing
         log.error("Recording needs sounddevice + pynput "
-                  "(pip install -r knowforge/voice/requirements-voice.txt): %s", exc)
+                  "(pip install -r requirements.txt): %s", exc)
         return Recording(ERROR)
 
     pressed = threading.Event()
