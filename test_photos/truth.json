@@ -3,5 +3,13 @@
   "example_empty.jpg": {},
   "example_two_wires.jpg": {"T1": "red wire", "T3": "blue wire"},
   "example_diode.jpg": {"T1": "red wire", "T3": "blue wire", "T5": "diode"},
-  "02_block_moved.png": {"T2": "red wire", "T3": "blue wire"}
+  "02_block_moved.png": {"T2": "red wire", "T3": "blue wire"},
+  "04_edge_shadow.png": {"T2": "red wire"},
+  "oct29_140515.png": {"T2": "red wire"},
+  "oct29_140517.png": {"T2": "red wire"},
+  "oct29_140527.png": {"T2": "red wire"},
+  "oct29_140624.png": {"T2": "red wire"},
+  "oct29_140626.png": {"T2": "red wire"},
+  "oct29_140556.png": {},
+  "oct29_140558.png": {}
 }
