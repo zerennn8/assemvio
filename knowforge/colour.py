@@ -31,6 +31,13 @@ BEHIND_MM = 2.0                  # the band starts this far behind the front edg
 # 1.5 mm2 added false blobs). Tuned on the frames it was scored on: re-check on new frames.
 CLOSE_MM = 1.0
 MIN_AREA_MM2 = 2.0
+# Real insulation runs away from the block; printed ink in front of it (zone labels, ticks) doesn't. Oct 29 live
+# run: the label "T2 - (black lead)" read blue in front of T4 as a stroke 0.5-0.7 mm tall, while real wires ran
+# 3-56 mm. A blob must run >= MIN_RUN_MM away from the block (builder), measured out to reach + CONTINUE_MM so
+# a wire first seen near the reach limit isn't cut short. Black shrouds also run 5-8 mm from the block face and
+# are NOT caught by this rule.
+MIN_RUN_MM = 4.0
+CONTINUE_MM = 10.0
 
 
 def colour_mask(hsv, colour):
@@ -52,7 +59,7 @@ def colour_observation(norm, pose, block, px_per_mm, reach_mm=15.0):
     rel = pts - pose.p0
     along, front = rel @ pose.u, rel @ pose.n
     band = ((along >= -block.pitch_mm) & (along <= pose.length_mm + block.pitch_mm)
-            & (front >= -BEHIND_MM) & (front <= reach_mm))
+            & (front >= -BEHIND_MM) & (front <= reach_mm + CONTINUE_MM))
     if pose.mask is not None and pose.mask.shape == band.shape:
         g = 2 * round(BLOCK_GROW_MM * px_per_mm) + 1
         band &= ~(cv2.dilate(pose.mask.astype(np.uint8), np.ones((g, g), np.uint8)) > 0)
@@ -68,6 +75,9 @@ def colour_observation(norm, pose, block, px_per_mm, reach_mm=15.0):
             if area < MIN_AREA_MM2:
                 continue
             blob = labels == i
+            run = float(front[blob].max() - front[blob].min())
+            if run < MIN_RUN_MM:
+                continue   # a stroke with no continuation away from the block: ink, not insulation
             end = pts[blob][np.argmin(front[blob])]
             slot, _, dist = assign(end, pose, block, reach_mm)
             part = f"{colour} wire"
