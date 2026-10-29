@@ -26,7 +26,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from knowforge.block import Block, assign, find_block  # noqa: E402
+from knowforge.block import Block, BlockUnsure, assign, find_block  # noqa: E402
 from knowforge.board import Board  # noqa: E402
 from knowforge.normalize import normalize_paper, warp_board  # noqa: E402
 from knowforge.observe import (Observation, Seen, axis_projection, classify_color, is_wire,  # noqa: E402
@@ -97,6 +97,8 @@ def perceive(image, board, prompts, px_per_mm=SEG_PX_PER_MM, block=None):
     if pose is None:
         raise RigError("terminal block not found (no green blob of its size)")
     print(pose)
+    if not pose.ok:
+        raise BlockUnsure(str(pose))   # before SAM: don't pay to assign wires to holes we can't number
     dets = segment(norm, prompts)
     rows, claims = [], {}
     for d in dets:
@@ -190,7 +192,7 @@ def main(argv):
     board, block = Board.load(args.config), Block.load()
     try:
         obs, rows, norm, dets, pose = perceive(image, board, args.prompts, block=block)
-    except (RigError, PerceiveError, BudgetExceeded) as e:
+    except (RigError, PerceiveError, BudgetExceeded, BlockUnsure) as e:
         print(f"FAIL: {e}")
         return 2
 

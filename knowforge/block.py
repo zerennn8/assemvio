@@ -31,6 +31,10 @@ ROOT = Path(__file__).resolve().parent.parent
 BLOCK_CONFIG = ROOT / "config" / "terminal_block.json"
 
 
+class BlockUnsure(Exception):
+    """The block was found, but neither body end held up against L: which hole is which is not known."""
+
+
 @dataclass(frozen=True)
 class Block:
     pitch_mm: float      # hole to hole

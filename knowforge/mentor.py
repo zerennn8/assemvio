@@ -23,7 +23,7 @@ import cv2
 import numpy as np
 
 from .answer import build_context
-from .block import Block, find_block
+from .block import Block, BlockUnsure, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import normalize_paper, warp_board
@@ -232,6 +232,8 @@ class ViewGate:
         pose = find_block(norm, GATE_PX_PER_MM, self.board, self.block)
         if pose is None:
             return View(False, "terminal block not found")
+        if not pose.ok:
+            return View(False, "block ends not sure")
         hand, _ = hand_in_view(norm, self.board, pose.mask)
         if hand:
             return View(False, "hand in view")
@@ -295,6 +297,11 @@ class Mentor:
         self.cue()   # returns at once; the tick plays while SAM runs
         try:
             look = self.perceive(frame)
+        except BlockUnsure as e:
+            log.info("check refused: %s", e)
+            self.status = "block ends not sure"
+            self.speak("Not sure where the holes are.")
+            return None
         except BudgetExceeded as e:
             log.info("check refused: %s", e)
             self.status = "out of API calls for today"
