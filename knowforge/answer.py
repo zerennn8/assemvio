@@ -2,9 +2,10 @@
 
 The verifier decides; Spark only explains (CLAUDE.md: code decides, models judge and explain). Spark gets
 the warped board crop, the plan step, what should be on the board after it (expected map), what both
-witnesses saw, and the verdict. Its reply goes through guard(): any terminal or part that isn't in that
-context becomes "not sure", and the reply is cut to two sentences, so a confident invention can't reach
-the worker's ear. Any failure (no budget, HTTP error) answers "not sure".
+witnesses saw, and the verdict. Its reply goes through guard() (builder, Oct 29): every terminal the block
+has (config/terminal_block.json) may be named, but a sentence that pairs a part with a terminal must match
+the JSON, and a sentence with an unknown terminal or part is dropped whole. Two sentences at most; nothing
+left means "not sure". Any failure (no budget, HTTP error) answers "not sure".
 """
 import json
 import logging
@@ -40,34 +41,42 @@ def build_context(step, expected, look, verdict):
     }
 
 
-def _known(context):
-    slots, parts = set(), set()
-    slots |= set(context["step"]["place"]); parts |= set(context["step"]["place"].values())
-    slots |= set(context["expected_after_step"]); parts |= set(context["expected_after_step"].values())
+def _pairs(context):
+    """{(slot, part)} the JSON supports: observed by either witness, expected, placed by the step, or named in
+    a verdict error. A sentence's contents claims must come from here."""
+    pairs = set(context["step"]["place"].items()) | set(context["expected_after_step"].items())
     for side in (context["observed"] or {}).values():
-        slots |= set(side); parts |= set(side.values())
-    v = context["verdict"] or {}
-    for e in v.get("errors", []):
-        slots.add(e["slot"])
-        parts |= {p for p in (e.get("expected"), e.get("observed")) if isinstance(p, str)}
-    slots |= set(v.get("missing", []))
-    return {s.upper() for s in slots}, {p.lower() for p in parts}
+        pairs |= set(side.items())
+    for e in (context["verdict"] or {}).get("errors", []):
+        pairs |= {(e["slot"], p) for p in (e.get("expected"), e.get("observed")) if isinstance(p, str)}
+    return {(s.upper(), p.lower()) for s, p in pairs}
 
 
-def guard(text, context):
-    """text with unknown terminals/parts replaced by "not sure", cut to 2 sentences."""
-    slots, parts = _known(context)
+def _block_terminals():
+    from .block import Block
+    return {f"T{i}" for i in range(1, Block.load().holes + 1)}
 
-    def terminal(m):
-        return m.group(0) if f"T{m.group(1) or m.group(2)}" in slots else NOT_SURE
 
-    def part(m):
-        word = m.group(0).lower()
-        return m.group(0) if word in parts or word.rstrip("s") in parts else NOT_SURE
+def _keep(sentence, nameable, pairs, parts):
+    terminals = {f"T{a or b}".upper() for a, b in TERMINAL_RE.findall(sentence)}
+    named = {m.group(0).lower().rstrip("s") for m in PART_RE.finditer(sentence)}
+    if terminals - nameable or named - parts:
+        return False          # a terminal the block doesn't have, or a part nobody saw or planned
+    if terminals and named:   # a contents claim: each part must sit in one of this sentence's terminals
+        return all(any((t, p) in pairs for t in terminals) for p in named)
+    return True
 
-    text = PART_RE.sub(part, TERMINAL_RE.sub(terminal, text.strip()))
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+", text) if s]
-    return " ".join(sentences[:2]) or NOT_SURE
+
+def guard(text, context, nameable=None):
+    """At most 2 of text's sentences that hold up against the context; "not sure" if none do.
+    nameable: terminals that may always be named (default T1..Tn from config/terminal_block.json)."""
+    pairs = _pairs(context)
+    parts = {p for _, p in pairs}
+    nameable = (nameable or _block_terminals()) | {s for s, _ in pairs} | {
+        s.upper() for s in (context["verdict"] or {}).get("missing", [])}
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
+    kept = [s for s in sentences if _keep(s, nameable, pairs, parts)]
+    return " ".join(kept[:2]) or NOT_SURE
 
 
 def messages_for(question, context):

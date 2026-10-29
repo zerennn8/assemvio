@@ -47,12 +47,35 @@ class GuardTests(unittest.TestCase):
         text = "Terminal 3 has the blue wire, but it belongs in terminal 4."
         self.assertEqual(guard(text, CTX), text)
 
-    def test_unknown_terminal_is_replaced(self):
-        self.assertEqual(guard("Move it to terminal 6.", CTX), f"Move it to {NOT_SURE}.")
-        self.assertEqual(guard("T5 is empty.", CTX), f"{NOT_SURE} is empty.")
+    def test_every_block_terminal_is_nameable(self):
+        # Builder, Oct 29: T1-T8 (config/terminal_block.json) can always be named; Spark reads them off the crop.
+        self.assertEqual(guard("The terminal block is green from terminal 1 to terminal 8.", CTX),
+                         "The terminal block is green from terminal 1 to terminal 8.")
+        self.assertEqual(guard("T5 is empty.", CTX), "T5 is empty.")
+        self.assertEqual(guard("Move it to terminal 6.", CTX), "Move it to terminal 6.")
 
-    def test_unknown_part_is_replaced(self):
-        self.assertEqual(guard("That is a green wire next to a diode.", CTX), f"That is a {NOT_SURE} next to a {NOT_SURE}.")
+    def test_a_terminal_the_block_does_not_have_drops_the_sentence(self):
+        self.assertEqual(guard("Move it to terminal 9.", CTX), NOT_SURE)
+        self.assertEqual(guard("The block is green. Move it to terminal 9.", CTX), "The block is green.")
+
+    def test_an_unknown_part_drops_the_sentence_whole(self):
+        self.assertEqual(guard("That is a green wire next to a diode.", CTX), NOT_SURE)
+        self.assertEqual(guard("Terminal 2 has the red wire. There is a diode in terminal 5.", CTX),
+                         "Terminal 2 has the red wire.")
+
+    def test_contents_claims_must_match_the_json(self):
+        # Nameable is not the same as true: what a terminal holds must come from observed/expected/plan/verdict.
+        self.assertEqual(guard("Terminal 5 has the red wire.", CTX), NOT_SURE)
+        self.assertEqual(guard("The terminal block is green. Terminal 6 has the blue wire.", CTX),
+                         "The terminal block is green.")
+        self.assertEqual(guard("Terminal 2 has the blue wire.", CTX), NOT_SURE)          # T2 holds red
+
+    def test_the_mornings_answers_pass_unchanged(self):
+        for text in ("Terminal 2 has red wire. The check failed because the blue wire is in terminal 3 instead "
+                     "of terminal 4.",
+                     "The step is not done because terminal 4 is missing the blue wire. The blue wire is in "
+                     "terminal 3 instead, with terminal 2 correctly holding the red wire."):
+            self.assertEqual(guard(text, CTX), text)
 
     def test_at_most_two_sentences(self):
         self.assertEqual(guard("Terminal 2 has the red wire. Terminal 3 has the blue wire. Terminal 4 is empty.", CTX),
@@ -100,7 +123,9 @@ class AnswerTests(unittest.TestCase):
         self.assertNotIn("If the JSON doesn't answer", SYSTEM)
 
     def test_the_answer_is_guarded(self):
-        self.assertEqual(answer("q", CTX, ask=FakeAsk("It goes in terminal 7.")), f"It goes in {NOT_SURE}.")
+        self.assertEqual(answer("q", CTX, ask=FakeAsk("It goes in terminal 9.")), NOT_SURE)
+        self.assertEqual(answer("q", CTX, ask=FakeAsk("The block is green. It goes in terminal 9.")),
+                         "The block is green.")
 
     def test_spark_failure_or_no_budget_is_not_sure(self):
         self.assertEqual(answer("q", CTX, ask=FakeAsk(error=SparkError("HTTP 500"))), NOT_SURE)
