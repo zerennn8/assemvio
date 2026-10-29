@@ -58,6 +58,11 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard("Terminal 2 has the red wire. Terminal 3 has the blue wire. Terminal 4 is empty.", CTX),
                          "Terminal 2 has the red wire. Terminal 3 has the blue wire.")
 
+    def test_terminal_block_and_colour_words_pass(self):
+        for text in ("The terminal block is green.", "It is a green terminal block with eight screws.",
+                     "The terminal block is green; terminal 2 has the red wire."):
+            self.assertEqual(guard(text, CTX), text)
+
     def test_empty_is_not_sure(self):
         self.assertEqual(guard("   ", CTX), NOT_SURE)
 
@@ -86,6 +91,13 @@ class AnswerTests(unittest.TestCase):
     def test_the_rules_say_who_decides(self):
         for rule in ("2 sentences", "terminal", "not sure", "verdict"):
             self.assertIn(rule, SYSTEM)
+
+    def test_json_wins_and_the_image_is_for_appearance(self):
+        # Builder, Oct 29: the old "if the JSON doesn't answer, say not sure" blocked every image-only question.
+        self.assertIn("Use the JSON for what is in each terminal and for the verdict; the JSON always wins. "
+                      "Use the image for appearance and identity (colours, shapes, what an object is). "
+                      "If neither answers, say: not sure.", SYSTEM)
+        self.assertNotIn("If the JSON doesn't answer", SYSTEM)
 
     def test_the_answer_is_guarded(self):
         self.assertEqual(answer("q", CTX, ask=FakeAsk("It goes in terminal 7.")), f"It goes in {NOT_SURE}.")
