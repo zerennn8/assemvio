@@ -218,6 +218,15 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("not in", out)
 
+    def test_answer_crop_is_the_block_and_its_reach_with_hole_labels(self):
+        norm = np.full((170 * PX, 170 * PX, 3), 190, np.uint8)
+        pose = pose_at()                                   # block 53 x 18 mm, front edge y = 92 from x 59
+        crop = perceive_photo.answer_crop(norm, pose, BLOCK, PX)
+        # block (18 mm deep, behind the edge) + 15 mm reach + 10 mm margin each side; 53 mm + 2 x 10 mm wide
+        self.assertAlmostEqual(crop.shape[1] / PX, 53 + 20, delta=1)
+        self.assertAlmostEqual(crop.shape[0] / PX, 18 + 15 + 20, delta=1)
+        self.assertTrue((crop != 190).any())               # the labels and lanes are drawn on it
+
     def test_uses_the_existing_warp_and_normalization(self):
         from knowforge import normalize
         from scripts import check_rig

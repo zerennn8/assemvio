@@ -1,4 +1,5 @@
-"""Mentor demo: the voice says each step, n = "done, check it", ? = "say that again", q / Esc quits.
+"""Mentor demo: the voice says each step, n = "done, check it", r = "say that again", ? = type a question
+(Muse Spark answers from the last look; Enter asks, Esc cancels), q / Esc quits.
 
     python scripts/mentor_demo.py [--plan config/plan_demo.json] [--cam N] [--prompts wire]
 
@@ -29,29 +30,37 @@ from knowforge.mentor import Mentor, ViewGate  # noqa: E402
 from knowforge.plan import Plan  # noqa: E402
 from scripts.camera_settings import CAMERA_CONFIG, load_camera_json  # noqa: E402
 from scripts.check_rig import DEFAULT_CONFIG, PHOTO_DIR, RigError, open_camera  # noqa: E402
-from scripts.perceive_photo import SEG_PX_PER_MM, draw_terminal_debug, perceive  # noqa: E402
+from scripts.perceive_photo import SEG_PX_PER_MM, answer_crop, draw_terminal_debug, perceive  # noqa: E402
 
 DEFAULT_PLAN = ROOT / "config" / "plan_demo.json"
 SHOW_W = 960
 log = logging.getLogger("knowforge.mentor")
 
 
-def render(frame, view, mentor, status):
-    """The frame at SHOW_W wide with three lines on top: the step, the gate, the budget."""
+def render(frame, view, mentor, status, typing=None):
+    """The frame at SHOW_W wide with lines on top: the step, the gate, the budget, and the question being typed."""
     scale = SHOW_W / frame.shape[1]
     out = cv2.resize(frame, (SHOW_W, max(1, round(frame.shape[0] * scale))))
-    lines = [mentor.status, f"view: {view.reason}", f"{status()}   n = check   ? = repeat   q = quit"]
+    lines = [mentor.status, f"view: {view.reason}",
+             f"{status()}   n = check   r = repeat   ? = ask   q = quit"]
+    if typing is not None:
+        lines.append(f"Q: {typing}_   (Enter = ask, Esc = cancel)")
     cv2.rectangle(out, (0, 0), (SHOW_W, 26 * len(lines) + 8), (0, 0, 0), -1)
     for i, text in enumerate(lines):
-        color = (0, 255, 0) if i == 1 and view.ready else (255, 255, 255)
+        color = (0, 255, 0) if i == 1 and view.ready else (0, 255, 255) if i == 3 else (255, 255, 255)
         cv2.putText(out, text, (10, 24 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 1, cv2.LINE_AA)
     return out
 
 
-def run(cap, gate, mentor, show, key, status):
+ENTER, ESC, BACKSPACE = (10, 13), 27, 8
+
+
+def run(cap, gate, mentor, show, key, status, on_typing=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
-    Returns 0 on q / Esc, 1 if the camera stops."""
-    keys = {ord("n"): "n", ord("?"): "?", ord("/"): "?"}   # / is ? without shift
+    '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
+    asks it (mentor.ask), Esc drops it. Returns 0 on q / Esc, 1 if the camera stops."""
+    commands = {ord("n"): "n", ord("r"): "r"}
+    typing = None   # the question so far, or None when not typing
     while True:
         ok, frame = cap.read()
         if not ok or frame is None:
@@ -59,12 +68,28 @@ def run(cap, gate, mentor, show, key, status):
             return 1
         view = gate.assess(frame)
         mentor.frame(frame, view)   # blocks while it speaks and SAM runs
-        show(render(frame, view, mentor, status))
+        if typing is not None and on_typing:
+            on_typing(typing)
+        show(render(frame, view, mentor, status, typing))
         k = key()
-        if k in (ord("q"), 27):
+        if typing is not None:
+            if k in ENTER:
+                if typing.strip():
+                    mentor.ask(typing.strip())   # blocks while Spark answers and the answer is spoken
+                typing = None
+            elif k == ESC:
+                typing = None
+            elif k == BACKSPACE:
+                typing = typing[:-1]
+            elif 32 <= k <= 126:
+                typing += chr(k)
+            continue
+        if k in (ord("q"), ESC):
             return 0
-        if k in keys:
-            mentor.key(keys[k])
+        if k in (ord("?"), ord("/")):   # / is ? without shift
+            typing = ""
+        elif k in commands:
+            mentor.key(commands[k])
 
 
 def main(argv):
@@ -102,7 +127,7 @@ def main(argv):
             log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
                      r["dist_mm"], r["area_mm2"])
         log.info("  saved %s.png and _ends.png; %s", stem, status())
-        return Look(obs, colour)
+        return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM))
 
     try:
         cap = open_camera(cam)
@@ -110,7 +135,7 @@ def main(argv):
         print(f"FAIL: {e}")
         return 1
     mentor = Mentor(plan, perceive=check, speak=speak, cue=tick)
-    print(f"{status()}. n = step done, check it; ? = repeat; q = quit.")
+    print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); q = quit.")
     mentor.start()
     try:
         return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Knowforge mentor", img),

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .answer import build_context
 from .block import Block, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
@@ -213,10 +214,13 @@ class Mentor:
     say(step, verdict) -> text; cue() starts a short sound without blocking, right before each SAM call. The plan's steps run in order; done is True after the last one passes."""
 
     def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
-                 make_verifier=CrossCheckVerifier):
+                 make_verifier=CrossCheckVerifier, answer=None):
         self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
-        self.done, self.status = False, ""
+        if answer is None:
+            from .answer import answer
+        self.answer = answer
+        self.done, self.status, self.last_look = False, "", None
 
     @property
     def step(self):
@@ -237,9 +241,19 @@ class Mentor:
         if ch == "n":
             self.wanted, self.rechecks = True, 0
             self.status = f"step {self.step.id}: waiting for a clear view"
-        elif ch == "?":
+        elif ch == "r":
             # Repeat what matters now: the problem if the last check found one, else the instruction.
             self.speak(self.say(self.step, self.last if self.last and self.last.state in PROBLEMS else None))
+
+    def ask(self, question):
+        """ANSWER mode: Spark explains the last look and verdict for this step; nothing it says changes them.
+        Speaks and returns the guarded answer."""
+        expected = {s: p.part for s, p in self.plan.expected_after(self.k).items()}
+        context = build_context(self.step, expected, self.last_look, self.last)
+        text = self.answer(question, context, crop=self.last_look.crop if self.last_look else None)
+        log.info("Q: %s -> A: %s", question, text)
+        self.speak(text)
+        return text
 
     def frame(self, frame, view):
         """Run a check if one is wanted and the view allows it. Returns the Verdict, or None."""
@@ -259,6 +273,7 @@ class Mentor:
             self.status = "check failed"
             self.speak("I couldn't check that. Press n to try again.")
             return None
+        self.last_look = look
         v = self.last = self.verifier.update(look)
         sam = {s: o.part for s, o in look.sam.occupied.items()}
         colour = {s: o.part for s, o in look.colour.occupied.items()}

@@ -137,6 +137,19 @@ def _draw_block(image, pose, block, px_per_mm, reach_mm=REACH_MM, bands=False):
     return out
 
 
+def answer_crop(norm, pose, block, px_per_mm, reach_mm=REACH_MM, margin_mm=10.0):
+    """The normalized board around the block (its depth behind the front edge, the reach band in front, plus
+    margin_mm), with the hole lanes and T1..Tn labels drawn: what Spark sees in ANSWER mode."""
+    drawn = _draw_block(norm, pose, block, px_per_mm, reach_mm, bands=True)
+    corners = [pose.p0 - pose.depth_mm * pose.n, pose.p0 + pose.length_mm * pose.u - pose.depth_mm * pose.n,
+               pose.p0 + reach_mm * pose.n, pose.p0 + pose.length_mm * pose.u + reach_mm * pose.n]
+    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+    h, w = drawn.shape[:2]
+    x0, x1 = (int(np.clip(round(v * px_per_mm), 0, w)) for v in (min(xs) - margin_mm, max(xs) + margin_mm))
+    y0, y1 = (int(np.clip(round(v * px_per_mm), 0, h)) for v in (min(ys) - margin_mm, max(ys) + margin_mm))
+    return drawn[y0:y1, x0:x1].copy()
+
+
 def draw_terminal_debug(image, pose, block, rows, px_per_mm, reach_mm=REACH_MM):
     """Hole lanes from the block's front edge out to the reach line, front edge and reach line, T1..Tn labels,
     and each wire's ends: END_DOT on the end that picks the terminal (with its terminal and distance),
