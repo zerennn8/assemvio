@@ -79,14 +79,25 @@ class SayInstructionTests(unittest.TestCase):
 
 # ---------------------------------------------------------------- view gate
 
-def page_frame():
-    """The rendered letter page as a BGR "camera frame" (paper board, no parts)."""
+GREEN = (40, 170, 40)
+
+
+def page_frame(block_at=(59, 74), angle_deg=0.0):
+    """The rendered letter page as a BGR "camera frame" with the green 53 x 18 mm block, its back-left
+    corner at block_at (board mm), turned by angle_deg; block_at None leaves it off."""
     gray, _ = mpb.build_page()
-    return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    frame = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    if block_at is not None:
+        a = np.radians(angle_deg)
+        u, n = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+        o = np.array(block_at, float)
+        corners = [o, o + 53 * u, o + 53 * u + 18 * n, o + 18 * n]
+        cv2.fillPoly(frame, [np.array([board_px(frame, *c) for c in corners], np.int32)], GREEN)
+    return frame
 
 
 def board_px(frame, x_mm, y_mm):
-    """Image px of a board-mm point in a rendered page frame."""
+    """Image px of a board-mm point in a rendered page frame (markers only are needed)."""
     _, H = find_board(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), BOARD)
     p = H @ np.array([x_mm, y_mm, 1.0])
     return int(p[0] / p[2]), int(p[1] / p[2])
@@ -152,6 +163,21 @@ class ViewGateTests(unittest.TestCase):
         frame = page_frame()
         for x, color in ((72, (40, 40, 220)), (77, (220, 80, 40))):
             cv2.line(frame, board_px(frame, x, 90), board_px(frame, x + 30, 165), color, 18)  # ~2 mm wide
+        _, view = self.assess_still(frame)
+        self.assertTrue(view.ready, view.reason)
+
+    def test_a_moved_block_is_not_a_hand(self):
+        # Slid 20 mm and turned 10 deg: the gate ignores the block where it is now, not the printed outline.
+        _, view = self.assess_still(page_frame(block_at=(70, 98), angle_deg=-10))
+        self.assertTrue(view.ready, view.reason)
+
+    def test_no_block_blocks(self):
+        _, view = self.assess_still(page_frame(block_at=None))
+        self.assertFalse(view.ready)
+        self.assertEqual(view.reason, "terminal block not found")
+
+    def test_moved_block_real_photo_is_ready(self):
+        frame = cv2.imread(str(ROOT / "test_photos" / "02_block_moved.png"), cv2.IMREAD_COLOR)
         _, view = self.assess_still(frame)
         self.assertTrue(view.ready, view.reason)
 
