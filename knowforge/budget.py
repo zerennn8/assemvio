@@ -38,5 +38,16 @@ class DailyBudget:
             raise BudgetExceeded(f"{what} refused: {used} of {self.max_calls} calls already used today "
                                  f"({BUDGET_ENV} in .env)")
         data[self.today()] = used + 1
+        self._write(data)
+
+    def refund(self):
+        """Give back one call spent today, for a request the API documents as unbilled (e.g. 429)."""
+        data = self._read()
+        used = data.get(self.today(), 0)
+        if used > 0:
+            data[self.today()] = used - 1
+            self._write(data)
+
+    def _write(self, data):
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
         self.ledger.write_text(json.dumps(data, indent=1) + "\n")

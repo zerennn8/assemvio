@@ -23,7 +23,7 @@ The voice packages (`sounddevice`, `pynput`, `pyttsx3`) are pinned in the main `
 
 ```
 META_API_KEY=<from Zeren>
-MAX_API_CALLS=30
+MAX_API_CALLS=30                          # per day, shared with SAM; unset or 0 means no calls
 # optional
 VOICE_KEYWORDS=JST connector,breadboard   # bias recognition toward part names
 VOICE_SILENCE_DBFS=-42                    # raise toward -35 for noisy rooms, lower toward -50 for quiet mics
@@ -46,7 +46,7 @@ python -m unittest tests.test_voice -v  # offline: no API calls, no mic, no spea
 |---|---|
 | Key only from `.env`, never logged | `config.py` (`repr` hides it); `client.py` puts it only in the Authorization header |
 | Count every API call that gets a response, except 429 | `client.py`: a budget slot is reserved before sending and released on a 429 or when no response arrives |
-| Stop at `MAX_API_CALLS` | `client.py`: one shared client per process, thread-safe |
+| Stop at `MAX_API_CALLS` | `client.py` + `knowforge/budget.py`: counted per day in the ledger shared with SAM (`cache/sam/calls.json`), thread-safe |
 | 429: wait 1 s, 2 s, 4 s, at most 3 retries | `client.py` `RETRY_DELAYS_429` |
 | Cache by audio hash | `cache/voice/<sha256(settings + wav)>.json`; cache hits cost no budget and survive restarts |
 | Never crash | `listen`/`speak`/`transcribe_file` log and return `None` |
@@ -70,7 +70,9 @@ since the API caps audio at 10 minutes.
    from the start of the file.
 4. **Two extra helpers.** `was_cancelled()` (did the last `listen()` end on Esc?) and `api_calls_used()`.
 5. **Types are dataclasses** with `.to_dict()`: `Utterance` (frozen) and `Transcript`.
-6. **The budget is per process.** It resets each time the program starts. The cache is permanent.
+6. **The budget is per day and shared.** Voice and SAM draw from one `MAX_API_CALLS` pool in
+   `cache/sam/calls.json`, and restarts don't reset it. `api_calls_used()` counts this process only.
+   The cache is permanent.
 7. **There's no Meta text-to-speech model** in the Model API, so `speak()` uses `pyttsx3`.
 
 ## Files
