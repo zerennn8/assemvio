@@ -530,13 +530,28 @@ class FakeEngine:
         pass
 
     def stop(self):
-        pass
+        self.stopped = True
 
 
 class SpeakTests(VoiceTest):
+    def test_each_speak_gets_a_fresh_engine(self):
+        # pyttsx3 2.99's SAPI5 driver goes silent after its first runAndWait(): a reused engine
+        # returns in ~0.3 s and says nothing (seen live, Oct 28). So every speak() builds its own.
+        engines = []
+
+        def new_engine():
+            engines.append(FakeEngine())
+            return engines[-1]
+
+        self.patch(tts, "_new_engine", new_engine)
+        tts.speak("Next, slot three.")
+        tts.speak("What's next?")
+        self.assertEqual([e.said for e in engines], [["Next, slot three."], ["What's next?"]])
+        self.assertTrue(all(getattr(e, "stopped", False) for e in engines))
+
     def test_speak_blocks_and_mutes_mic(self):
         engine = FakeEngine()
-        self.patch(tts, "_engine", engine)
+        self.patch(tts, "_new_engine", lambda: engine)
         tts.speak("Next, slot three.")
         self.assertEqual(engine.said, ["Next, slot three."])
         self.assertEqual(engine.muted_during_speech, [True])
@@ -546,17 +561,18 @@ class SpeakTests(VoiceTest):
 
     def test_speak_ignores_empty_text(self):
         engine = FakeEngine()
-        self.patch(tts, "_engine", engine)
+        self.patch(tts, "_new_engine", lambda: engine)
         tts.speak("   ")
         tts.speak(None)  # type: ignore[arg-type]
         self.assertEqual(engine.said, [])
 
     def test_speak_never_raises_and_unmutes(self):
-        self.patch(tts, "_engine", FakeEngine(fail=True))
+        engine = FakeEngine(fail=True)
+        self.patch(tts, "_new_engine", lambda: engine)
         with self.assertLogs("knowforge.voice", level="ERROR"):
             tts.speak("hello")
         self.assertFalse(mic_state._speaking.is_set())
-        self.assertIsNone(tts._engine)  # reset for a fresh start next time
+        self.assertTrue(engine.stopped)  # released even when it failed
 
 
 # ---------------------------------------------------------------- push-to-talk recorder
