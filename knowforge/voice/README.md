@@ -15,8 +15,9 @@ t = voice.transcribe_file("narr.wav")   # Transcript | None (timestamped segment
 
 ```
 python -m pip install -r requirements.txt
-python -m pip install -r knowforge/voice/requirements-voice.txt
 ```
+
+The voice packages (`sounddevice`, `pynput`, `pyttsx3`) are pinned in the main `requirements.txt`.
 
 `.env` (never commit it):
 

@@ -1,9 +1,0 @@
-# Extra packages for knowforge/voice. Install after the main requirements:
-#   python -m pip install -r knowforge/voice/requirements-voice.txt
-# (Ask Zeren to fold these into requirements.txt when the voice PR merges.)
-requests>=2.31
-numpy>=1.26
-sounddevice>=0.4.6
-pynput>=1.7.6
-pyttsx3>=2.90
-pytest>=8.0
