@@ -105,7 +105,7 @@ def main(argv):
     print(f"{status()}. n = step done, check it; ? = repeat; q = quit.")
     mentor.start()
     try:
-        return run(cap, ViewGate(board), mentor, show=lambda img: cv2.imshow("Knowforge mentor", img),
+        return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Knowforge mentor", img),
                    key=lambda: cv2.waitKey(1) & 0xFF, status=status)
     finally:
         cap.release()

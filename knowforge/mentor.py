@@ -21,6 +21,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .block import Block, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import PAPER_TARGET, normalize_paper, warp_board
@@ -36,14 +37,14 @@ STILL_TAU = 3.0
 STILL_WIDTH = 160
 
 # Hand check, on the paper-normalized board at GATE_PX_PER_MM. A pixel is "not paper" if any channel is more
-# than NOT_PAPER_DEV from the paper target (190). The strip body (grown by STRIP_GROW_MM: the real connector
-# and its shrouds are bigger than the printed outline) and the markers (+ MARKER_MARGIN_MM) are ignored. An
+# than NOT_PAPER_DEV from the paper target (190). The terminal block, found by color where it is now (grown by
+# BLOCK_GROW_MM to cover its shrouds and plugs), and the markers (+ MARKER_MARGIN_MM) are ignored. An
 # opening of OPEN_MM wipes out wires and printed lines (1-2 mm wide); what survives and covers at least
 # HAND_MIN_MM2 is a hand. On test_photos/01_baseline.png the largest blob left is 63 mm2; 600 mm2 is about a
 # fingertip (15 x 40 mm). Your call to tune: there is no real photo with a hand yet.
 GATE_PX_PER_MM = 2
 NOT_PAPER_DEV = 60
-STRIP_GROW_MM = 10
+BLOCK_GROW_MM = 10
 MARKER_MARGIN_MM = 2
 OPEN_MM = 5
 HAND_MIN_MM2 = 600
@@ -136,17 +137,16 @@ def _box(mask, rect_mm, px_per_mm):
     mask[y0:y1, x0:x1] = True
 
 
-def hand_in_view(norm, board, px_per_mm=GATE_PX_PER_MM):
-    """(hand?, largest blob in mm2) on a paper-normalized top-down board image."""
+def hand_in_view(norm, board, block_mask, px_per_mm=GATE_PX_PER_MM):
+    """(hand?, largest blob in mm2) on a paper-normalized top-down board image. block_mask: the block's
+    pixels (BlockPose.mask), ignored after growing by BLOCK_GROW_MM."""
     not_paper = np.abs(norm.astype(np.int16) - PAPER_TARGET).max(axis=2) > NOT_PAPER_DEV
     ignore = np.zeros_like(not_paper)
     for cx, cy in board.markers.values():
         s = board.marker_size_mm / 2 + MARKER_MARGIN_MM
         _box(ignore, (cx - s, cy - s, cx + s, cy + s), px_per_mm)
-    if board.strip_body:
-        x0, y0, x1, y1 = board.strip_body
-        g = STRIP_GROW_MM
-        _box(ignore, (x0 - g, y0 - g, x1 + g, y1 + g), px_per_mm)
+    g = 2 * round(BLOCK_GROW_MM * px_per_mm) + 1
+    ignore |= cv2.dilate(block_mask.astype(np.uint8), np.ones((g, g), np.uint8)) > 0
     k = max(1, round(OPEN_MM * px_per_mm))
     opened = cv2.morphologyEx((not_paper & ~ignore).astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
     n, _, stats, _ = cv2.connectedComponentsWithStats(opened)
@@ -155,11 +155,11 @@ def hand_in_view(norm, board, px_per_mm=GATE_PX_PER_MM):
 
 
 class ViewGate:
-    """Is this frame worth a SAM call? Still for still_s, all markers visible, paper patch readable, no hand.
-    The cheap test runs first: markers and the hand check only run once the view has settled."""
+    """Is this frame worth a SAM call? Still for still_s, all markers visible, paper patch readable, the
+    terminal block found, no hand. The cheap test runs first: the rest only once the view has settled."""
 
-    def __init__(self, board, still_s=STILL_S, clock=time.monotonic):
-        self.board, self.still_s = board, still_s
+    def __init__(self, board, block=None, still_s=STILL_S, clock=time.monotonic):
+        self.board, self.block, self.still_s = board, block or Block.load(), still_s
         self.stillness = Stillness(clock=clock)
 
     def assess(self, frame):
@@ -173,7 +173,10 @@ class ViewGate:
         norm, _, why = normalize_paper(warp_board(frame, H, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
         if norm is None:
             return View(False, why)
-        hand, _ = hand_in_view(norm, self.board)
+        pose = find_block(norm, GATE_PX_PER_MM, self.board, self.block)
+        if pose is None:
+            return View(False, "terminal block not found")
+        hand, _ = hand_in_view(norm, self.board, pose.mask)
         if hand:
             return View(False, "hand in view")
         return View(True, "clear")
