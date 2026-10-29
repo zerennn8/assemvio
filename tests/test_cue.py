@@ -36,6 +36,15 @@ class TickTests(unittest.TestCase):
         self.assertLess(time.perf_counter() - t, 0.05)
         self.assertTrue(done.wait(2.0))
 
+    def test_prewarm_plays_50_ms_of_silence_without_waiting(self):
+        # The first sounddevice.play opens PortAudio (~1.4 s here); doing it at startup keeps the first tick on time.
+        calls = []
+        cue.prewarm(play=lambda data, rate, blocking: calls.append((data.copy(), rate, blocking))).join(2.0)
+        data, rate, blocking = calls[0]
+        self.assertAlmostEqual(len(data) / rate, 0.05, places=3)
+        self.assertFalse(data.any())
+        self.assertFalse(blocking)
+
     def test_tick_never_raises(self):
         def broken(*a, **k):
             raise RuntimeError("no output device")
