@@ -1,0 +1,10 @@
+{
+  "_note": "The green pluggable terminal block (knowforge/block.py). pitch_mm: 0.2 in. hole1_mm: fitted on test_photos/01_baseline.png (red end 12.72 mm along = hole 2, blue 18.91 = hole 3). hsv/close/area: set from the 10 Oct 28 frames; tune on new light.",
+  "pitch_mm": 5.08,
+  "hole1_mm": 8.2,
+  "holes": 8,
+  "hsv_lo": [35, 80, 50],
+  "hsv_hi": [90, 255, 255],
+  "close_mm": 1.2,
+  "area_mm2": [500, 1500]
+}

@@ -2,5 +2,6 @@
   "01_baseline.png": {"T2": "red wire", "T3": "blue wire"},
   "example_empty.jpg": {},
   "example_two_wires.jpg": {"T1": "red wire", "T3": "blue wire"},
-  "example_diode.jpg": {"T1": "red wire", "T3": "blue wire", "T5": "diode"}
+  "example_diode.jpg": {"T1": "red wire", "T3": "blue wire", "T5": "diode"},
+  "02_block_moved.png": {"T2": "red wire", "T3": "blue wire"}
 }
