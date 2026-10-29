@@ -46,6 +46,17 @@ class FakeCap:
         self.released = True
 
 
+def setUpModule():
+    # open_camera applies config/camera.json; keep a real one on this machine out of the fake-camera tests
+    global _orig_config
+    _orig_config = check_rig.CAMERA_CONFIG
+    check_rig.CAMERA_CONFIG = Path("no-such-dir") / "camera.json"
+
+
+def tearDownModule():
+    check_rig.CAMERA_CONFIG = _orig_config
+
+
 def bgr(gray):
     return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
 

@@ -21,6 +21,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the package
 from knowforge.board import ARUCO_DICT, Board  # noqa: E402
+from scripts.camera_settings import CAMERA_CONFIG, apply_config  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
 PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
@@ -247,12 +248,15 @@ def _open_best(index, factory, size, reopen_min=None):
     return cap3, info3, tried
 
 
-def open_camera(index, factory=cv2.VideoCapture, min_rows=MIN_ROWS, size=DEFAULT_SIZE):
+def open_camera(index, factory=cv2.VideoCapture, min_rows=MIN_ROWS, size=DEFAULT_SIZE, settings_path=...):
     """Open camera `index`, ask for MJPG at `size` (default 1920x1080), print what was delivered and by which backend.
 
     DSHOW first, MSMF if DSHOW delivers fewer rows than asked. Fewer than min_rows rows is a RigError. Rows are
     only a sanity floor: whether the rig is good enough is decided by rho (MIN_RHO), not by the size.
+    Then config/camera.json (settings_path, default CAMERA_CONFIG; pass None to skip) is applied and read back.
     """
+    if settings_path is ...:
+        settings_path = CAMERA_CONFIG   # looked up now, not at def time, so tests can point it elsewhere
     cap, info, tried = _open_best(index, factory, size, reopen_min=min_rows)
     if all(t["size"] is None for t in tried):
         raise RigError(f"camera {index} did not open or delivered no frames")
@@ -266,6 +270,7 @@ def open_camera(index, factory=cv2.VideoCapture, min_rows=MIN_ROWS, size=DEFAULT
         raise RigError(f"camera {index} delivered {got}; need {min_rows} rows (asked {size[0]}x{size[1]})")
     w, h = info["size"]
     print(f"camera {index} delivered {w}x{h} {info['fourcc']} via {info['backend']} (asked {size[0]}x{size[1]})")
+    apply_config(cap, settings_path)
     return cap
 
 
