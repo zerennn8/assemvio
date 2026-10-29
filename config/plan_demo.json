@@ -1,0 +1,6 @@
+{"steps": [
+  {"id": 1, "instruction": "Red wire into terminal 2.",
+   "place": [{"slot": "T2", "part": "red wire"}], "verification": "visual"},
+  {"id": 2, "instruction": "Blue wire into terminal 3.",
+   "place": [{"slot": "T3", "part": "blue wire"}], "verification": "visual"}
+]}
