@@ -1,10 +1,15 @@
 {
-  "_note": "The green pluggable terminal block (knowforge/block.py). pitch_mm: 0.2 in. hole1_mm: minimax fit over 17 SAM wire ends in 10 frames (01_baseline + the 9 Oct 28 run frames): worst margin 1.37 mm; least squares 8.96 gives 1.22. hsv/close/area: set from the 10 Oct 28 frames; tune on new light.",
+  "_note": "The green pluggable terminal block (knowforge/block.py). pitch_mm: 0.2 in. hole1_mm: from the full-depth body's front corner (p0) to hole 1; minimax fit over 60 SAM wire ends with known holes in 40 frames (Oct 28, Oct 29 before and after the block moved): worst margin 1.01 mm. body_length_mm: full-depth body, no end piece, no latch (42.5-44.0 measured in every frame). latch_mm: the narrow latch tab past the body (4.5-5.7 measured). hsv/close/area: set from the 10 Oct 28 frames; tune on new light.",
   "pitch_mm": 5.08,
-  "hole1_mm": 8.8,
+  "hole1_mm": 3.26,
   "holes": 8,
   "hsv_lo": [35, 80, 50],
   "hsv_hi": [90, 255, 255],
   "close_mm": 1.2,
-  "area_mm2": [500, 1500]
+  "area_mm2": [500, 1500],
+  "body_length_mm": 43.0,
+  "latch_mm": 5.0,
+  "latch_tol_mm": 1.5,
+  "end_tol_mm": 2.0,
+  "full_depth_frac": 0.8
 }

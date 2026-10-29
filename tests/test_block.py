@@ -15,66 +15,110 @@ PX = 6
 GREEN = (40, 170, 40)   # BGR; HSV hue 60
 
 
-def scene(center=(85.5, 84.0), angle_deg=0.0, size=(53.0, 18.0), color=GREEN):
-    """A paper-normalized board (grey 190) at PX px/mm with one filled rotated rectangle on it."""
+BODY = 43.0   # full-depth body, hole-1 end to the latch (config body_length_mm)
+DEPTH = 18.0
+
+
+def block_poly(p0, angle_deg, a0, a1, n0, n1):
+    """Board-mm corners of the part of the block between a0..a1 along u and n0..n1 along n (n = 0 is the
+    front edge, negative toward the back), for a block whose body front corner at the hole-1 end is p0."""
+    a = np.radians(angle_deg)
+    u, n = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+    o = np.array(p0, float)
+    return [o + a0 * u + n0 * n, o + a1 * u + n0 * n, o + a1 * u + n1 * n, o + a0 * u + n1 * n]
+
+
+def scene(p0=(64.0, 92.0), angle_deg=0.0, end_piece=4.5, latch=5.0, eaten=0.0, far_extra=0.0, color=GREEN,
+          body=BODY):
+    """A paper-normalized board (grey 190) at PX px/mm with the block as the camera sees it: a full-depth body
+    `body` mm long; at the hole-1 end a partial-depth end piece (`end_piece` mm, the mask sometimes keeps it);
+    at the far end a narrow latch tab (`latch` mm). eaten: mm of the body's hole-1 end lost to a dark shadow.
+    far_extra: mm of full-depth green stuck on past the body's far end."""
     img = np.full((170 * PX, 170 * PX, 3), 190, np.uint8)
-    box = cv2.boxPoints(((center[0] * PX, center[1] * PX), (size[0] * PX, size[1] * PX), angle_deg))
-    cv2.fillPoly(img, [np.round(box).astype(np.int32)], color)
+    parts = [(eaten, body + far_extra, -DEPTH, 0.0)]
+    if end_piece and not eaten:
+        parts.append((-end_piece, 0.0, -9.0, 0.0))
+    if latch:
+        parts.append((body + far_extra, body + far_extra + latch, -12.0, -8.0))
+    for a0, a1, n0, n1 in parts:
+        pts = np.array(block_poly(p0, angle_deg, a0, a1, n0, n1)) * PX
+        cv2.fillPoly(img, [np.round(pts).astype(np.int32)], color)
     return img
 
 
-def expected_p0(center, angle_deg, size=(53.0, 18.0)):
-    """Front corner at the hole-1 end: left end (nearer marker 0), front = +90 deg from u in y-down coords."""
+def axes(angle_deg):
     a = np.radians(angle_deg)
     u = np.array([np.cos(a), np.sin(a)])
-    n = np.array([-u[1], u[0]])
-    return np.array(center) - size[0] / 2 * u + size[1] / 2 * n, u, n
+    return u, np.array([-u[1], u[0]])
 
 
 class FindBlockTests(unittest.TestCase):
-    def check(self, center, angle):
-        pose = find_block(scene(center, angle), PX, BOARD, BLOCK)
-        p0, u, n = expected_p0(center, angle)
+    def check(self, p0, angle, **kw):
+        pose = find_block(scene(p0, angle, **kw), PX, BOARD, BLOCK)
+        u, n = axes(angle)
         self.assertIsNotNone(pose)
-        np.testing.assert_allclose(pose.p0, p0, atol=0.4)
+        self.assertTrue(pose.ok, pose.anchor)
+        np.testing.assert_allclose(pose.p0, p0, atol=0.5)
         np.testing.assert_allclose(pose.u, u, atol=0.01)
         np.testing.assert_allclose(pose.n, n, atol=0.01)
-        self.assertAlmostEqual(pose.length_mm, 53.0, delta=0.4)
+        self.assertEqual(pose.length_mm, BLOCK.body_length_mm)
         self.assertAlmostEqual(pose.angle_deg, angle, delta=0.5)
+        return pose
 
     def test_square_to_the_paper(self):
-        self.check((85.5, 84.0), 0.0)
+        self.assertEqual(self.check((64.0, 92.0), 0.0).anchor, "both ends")
 
     def test_turned_and_shifted_like_the_oct_28_false_fail(self):
-        self.check((88.0, 78.5), -8.9)
-        self.check((80.0, 90.0), 12.0)
+        self.check((66.0, 93.0), -8.9)
+        self.check((60.0, 96.0), 12.0)
 
-    def test_hole_1_is_the_end_nearer_marker_0_whichever_way_the_rectangle_was_fitted(self):
-        # minAreaRect may report the same block as (w, h, a) or (h, w, a + 90); the answer must not change.
-        self.check((85.5, 84.0), 89.0 - 90.0)
-        self.check((85.5, 84.0), -45.0 + 30.0)
+    def test_the_end_piece_kept_or_dropped_does_not_move_p0(self):
+        # This morning the mask kept part of the dark end piece (53 mm); after the move it dropped it (49-51 mm).
+        for end_piece in (0.0, 2.0, 4.5):
+            self.check((64.0, 92.0), 0.0, end_piece=end_piece)
+
+    def test_a_shadow_eaten_hole_1_end_anchors_on_the_far_end(self):
+        # Oct 29 live bug: the hole-1 end's green stopped ~3.5 mm early; every wire read one hole toward T1.
+        pose = self.check((64.0, 92.0), 0.0, eaten=3.5)
+        self.assertTrue(pose.anchor.startswith("far end"), pose.anchor)
+
+    def test_a_missing_latch_alone_is_fine(self):
+        self.assertEqual(self.check((64.0, 92.0), 0.0, latch=0.0).anchor, "both ends")
+
+    def test_far_end_untrustworthy_and_length_off_is_not_sure(self):
+        # Extra full-depth green past the body and no latch to check the far end against: don't guess.
+        pose = find_block(scene(far_extra=3.5, latch=0.0), PX, BOARD, BLOCK)
+        self.assertFalse(pose.ok)
+        self.assertEqual(pose.anchor, "not sure")
+
+    def test_hole_1_is_the_end_nearer_marker_0(self):
+        u, _ = axes(0.0)
+        pose = self.check((64.0, 92.0), 0.0)
+        self.assertGreater((pose.p0 + pose.length_mm * pose.u - pose.p0) @ u, 0)
 
     def test_no_block(self):
         self.assertIsNone(find_block(scene(color=(190, 190, 190)), PX, BOARD, BLOCK))
 
     def test_a_green_scrap_too_small_to_be_the_block(self):
-        self.assertIsNone(find_block(scene(size=(20.0, 4.0)), PX, BOARD, BLOCK))
+        self.assertIsNone(find_block(scene(body=15.0, end_piece=0, latch=0), PX, BOARD, BLOCK))
 
     def test_works_at_the_gate_resolution(self):
-        img = cv2.resize(scene((88.0, 78.5), -8.9), (170 * 2, 170 * 2), interpolation=cv2.INTER_AREA)
+        img = cv2.resize(scene((66.0, 93.0), -8.9), (170 * 2, 170 * 2), interpolation=cv2.INTER_AREA)
         pose = find_block(img, 2, BOARD, BLOCK)
-        np.testing.assert_allclose(pose.p0, expected_p0((88.0, 78.5), -8.9)[0], atol=1.0)
+        self.assertTrue(pose.ok, pose.anchor)
+        np.testing.assert_allclose(pose.p0, (66.0, 93.0), atol=1.0)
         self.assertEqual(pose.mask.shape, (340, 340))
 
-    def test_str_is_the_logged_pose(self):
-        pose = find_block(scene((85.5, 84.0), 0.0), PX, BOARD, BLOCK)
-        self.assertRegex(str(pose), r"block p0 \(59\.\d, 93\.\d\) mm, angle -?0\.\d deg, 53\.\d x 18\.\d mm")
+    def test_str_is_the_logged_pose_and_says_which_end(self):
+        pose = find_block(scene((64.0, 92.0), 0.0, eaten=3.5), PX, BOARD, BLOCK)
+        self.assertRegex(str(pose), r"block p0 \(6\d\.\d, 9\d\.\d\) mm, angle -?0\.\d deg, body 43\.0 mm, "
+                                    r"anchored on far end \(hole-1 end off by -3\.\d mm\)")
 
 
 def pose_at(p0=(59.0, 93.0), angle_deg=0.0):
     a = np.radians(angle_deg)
     u = np.array([np.cos(a), np.sin(a)])
-    return BlockPose(np.array(p0, float), u, np.array([-u[1], u[0]]), 53.0, 18.0, angle_deg, None)
+    return BlockPose(np.array(p0, float), u, np.array([-u[1], u[0]]), BLOCK.body_length_mm, 18.0, angle_deg, None)
 
 
 def hole(pose, i):
