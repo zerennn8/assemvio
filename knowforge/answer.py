@@ -13,11 +13,15 @@ import re
 log = logging.getLogger("knowforge.answer")
 
 NOT_SURE = "not sure"
+# Builder, Oct 29: the JSON (what the code saw and decided) wins for terminals and the verdict; the image is
+# for appearance and identity. The old last rule ("if the JSON doesn't answer, say not sure") made every
+# image-only question, like the block's colour, come back "not sure".
 SYSTEM = (
-    "You help a new worker wire a terminal block. Answer in at most 2 sentences. "
-    "Use only the JSON you are given and the image; name terminals as 'terminal N'. "
-    "The verdict was decided by the checking code: explain it, never overrule it or say a step is done when "
-    "the verdict says otherwise. If the JSON doesn't answer the question, say exactly: not sure."
+    "You help a new worker wire a terminal block. Answer in at most 2 sentences; name terminals as "
+    "'terminal N'. Use the JSON for what is in each terminal and for the verdict; the JSON always wins. "
+    "Use the image for appearance and identity (colours, shapes, what an object is). If neither answers, "
+    "say: not sure. The verdict was decided by the checking code: explain it, never overrule it or say a "
+    "step is done when the verdict says otherwise."
 )
 PART_WORDS = r"(?:(?:red|blue|black|green|yellow|white|orange|brown|grey|gray) wire|diode|resistor|LED|capacitor|battery holder)"
 TERMINAL_RE = re.compile(r"\b(?:terminal|slot|hole)s?\s+(\d+)\b|\bT(\d+)\b", re.IGNORECASE)

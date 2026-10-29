@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from knowforge.budget import BudgetExceeded
-from knowforge.spark import MODEL, URL, SparkClient, SparkError
+from knowforge.spark import MAX_CALLS, MODEL, URL, SparkClient, SparkError
 
 FAKE_KEY = "sk-test-not-a-real-key-456"
 
@@ -47,7 +47,7 @@ class SparkTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    def client(self, *responses, max_calls=30, key=FAKE_KEY):
+    def client(self, *responses, max_calls=MAX_CALLS, key=FAKE_KEY):
         self.post = FakePost(*responses)
         env = {"META_API_KEY": key} if key else {}
         return SparkClient(post=self.post, env=env, cache_dir=self.dir, max_calls=max_calls,
@@ -126,8 +126,9 @@ class SparkTests(unittest.TestCase):
         self.assertEqual(len(self.post.calls), 2)
         self.assertEqual(json.loads((self.dir / "calls.json").read_text()), {"2026-10-29": 2})
 
-    def test_default_cap_is_30(self):
-        self.assertEqual(SparkClient(post=FakePost(), env={}, cache_dir=self.dir).budget.max_calls, 30)
+    def test_default_cap_is_50(self):
+        # Builder, Oct 29: 50 a day for rehearsals (was 30).
+        self.assertEqual(SparkClient(post=FakePost(), env={}, cache_dir=self.dir).budget.max_calls, 50)
 
     def test_missing_key_makes_no_request(self):
         c = self.client(key=None)
@@ -179,7 +180,7 @@ class SparkTests(unittest.TestCase):
             c.ask([{"role": "user", "content": "q"}])
         self.assertNotIn(FAKE_KEY, "\n".join(logs.output))
         self.assertRegex("\n".join(logs.output), r"muse-spark-1\.3 .*s, prompt 812 \(cached 0\), completion 95 "
-                                                 r"\(reasoning 40\), call 1/30 today, \$0\.\d+")
+                                                 r"\(reasoning 40\), call 1/50 today, \$0\.\d+")
 
 
 if __name__ == "__main__":
