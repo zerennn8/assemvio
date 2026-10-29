@@ -1,0 +1,99 @@
+"""knowforge/answer.py: Spark explains what the verifier decided; a guard keeps it to what was seen or planned."""
+import json
+import unittest
+from types import SimpleNamespace
+
+import numpy as np
+
+from knowforge.answer import NOT_SURE, SYSTEM, answer, build_context, guard
+from knowforge.budget import BudgetExceeded
+from knowforge.crosscheck import Look
+from knowforge.observe import Observation, Seen
+from knowforge.plan import Placement, Step
+from knowforge.spark import SparkError
+from knowforge.verifier import Verdict
+
+STEP = Step(2, "Blue wire into terminal 4.", {"T4": Placement("blue wire")}, "visual")
+EXPECTED = {"T2": "red wire", "T4": "blue wire"}
+
+
+def obs(**slots):
+    return Observation({s: Seen(p, 90.0) for s, p in slots.items()}, set())
+
+
+LOOK = Look(obs(T2="red wire", T3="blue wire"), obs(T2="red wire", T3="blue wire"))
+VERDICT = Verdict("FAIL", errors=[{"slot": "T3", "kind": "unexpected", "expected": None, "observed": "blue wire"}],
+                  missing=["T4"], reason="mistake seen by both", expected=EXPECTED)
+CTX = build_context(STEP, EXPECTED, LOOK, VERDICT)
+
+
+class ContextTests(unittest.TestCase):
+    def test_context_has_step_expected_observation_and_verdict(self):
+        self.assertEqual(CTX["step"], {"id": 2, "instruction": "Blue wire into terminal 4.", "place": {"T4": "blue wire"}})
+        self.assertEqual(CTX["expected_after_step"], EXPECTED)
+        self.assertEqual(CTX["observed"], {"camera": {"T2": "red wire", "T3": "blue wire"},
+                                           "colour_check": {"T2": "red wire", "T3": "blue wire"}})
+        self.assertEqual(CTX["verdict"]["state"], "FAIL")
+        self.assertEqual(CTX["verdict"]["missing"], ["T4"])
+
+    def test_no_look_yet(self):
+        ctx = build_context(STEP, EXPECTED, None, None)
+        self.assertIsNone(ctx["observed"])
+        self.assertIsNone(ctx["verdict"])
+
+
+class GuardTests(unittest.TestCase):
+    def test_known_terminals_and_parts_stay(self):
+        text = "Terminal 3 has the blue wire, but it belongs in terminal 4."
+        self.assertEqual(guard(text, CTX), text)
+
+    def test_unknown_terminal_is_replaced(self):
+        self.assertEqual(guard("Move it to terminal 6.", CTX), f"Move it to {NOT_SURE}.")
+        self.assertEqual(guard("T5 is empty.", CTX), f"{NOT_SURE} is empty.")
+
+    def test_unknown_part_is_replaced(self):
+        self.assertEqual(guard("That is a green wire next to a diode.", CTX), f"That is a {NOT_SURE} next to a {NOT_SURE}.")
+
+    def test_at_most_two_sentences(self):
+        self.assertEqual(guard("Terminal 2 has the red wire. Terminal 3 has the blue wire. Terminal 4 is empty.", CTX),
+                         "Terminal 2 has the red wire. Terminal 3 has the blue wire.")
+
+    def test_empty_is_not_sure(self):
+        self.assertEqual(guard("   ", CTX), NOT_SURE)
+
+
+class FakeAsk:
+    def __init__(self, text="Terminal 2 has the red wire.", error=None):
+        self.text, self.error, self.calls = text, error, []
+
+    def __call__(self, messages, image=None, json_schema=None):
+        self.calls.append({"messages": messages, "image": image, "json_schema": json_schema})
+        if self.error:
+            raise self.error
+        return SimpleNamespace(text=self.text)
+
+
+class AnswerTests(unittest.TestCase):
+    def test_sends_rules_question_context_and_crop(self):
+        ask, crop = FakeAsk(), np.zeros((10, 10, 3), np.uint8)
+        self.assertEqual(answer("What's in terminal 2?", CTX, crop=crop, ask=ask), "Terminal 2 has the red wire.")
+        msgs = ask.calls[0]["messages"]
+        self.assertEqual(msgs[0], {"role": "system", "content": SYSTEM})
+        self.assertIn("What's in terminal 2?", msgs[1]["content"])
+        self.assertEqual(json.loads(msgs[1]["content"].split("\n", 1)[1].split("\n", 1)[1]), CTX)
+        self.assertIs(ask.calls[0]["image"], crop)
+
+    def test_the_rules_say_who_decides(self):
+        for rule in ("2 sentences", "terminal", "not sure", "verdict"):
+            self.assertIn(rule, SYSTEM)
+
+    def test_the_answer_is_guarded(self):
+        self.assertEqual(answer("q", CTX, ask=FakeAsk("It goes in terminal 7.")), f"It goes in {NOT_SURE}.")
+
+    def test_spark_failure_or_no_budget_is_not_sure(self):
+        self.assertEqual(answer("q", CTX, ask=FakeAsk(error=SparkError("HTTP 500"))), NOT_SURE)
+        self.assertEqual(answer("q", CTX, ask=FakeAsk(error=BudgetExceeded("30 of 30"))), NOT_SURE)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -324,12 +324,50 @@ class MentorTests(unittest.TestCase):
         self.assertEqual(self.perceive.calls, 1)
         self.assertEqual(self.said()[-1], "Terminal 2 is empty: add red wire.")
 
-    def test_question_repeats_the_instruction_without_a_check(self):
+    def test_r_repeats_the_instruction_without_a_check(self):
+        # '?' is a typed question now (ANSWER mode); 'r' repeats.
         m = self.make(look())
+        m.key("r")
         m.key("?")
         self.run_frames(m)
         self.assertEqual(self.said(), ["Red wire into terminal 2.", "Red wire into terminal 2."])
         self.assertEqual(self.perceive.calls, 0)
+
+    def test_ask_gives_the_answerer_the_last_look_verdict_expected_step_and_crop(self):
+        got = []
+
+        def answerer(question, context, crop=None):
+            got.append((question, context, crop))
+            return "Terminal 3 has the blue wire."
+
+        self.events = []
+        crop = np.zeros((4, 4, 3), np.uint8)
+        self.perceive = FakePerceive(self.events, Look(obs(T2="red wire", T3="blue wire"),
+                                                       obs(T2="red wire", T3="blue wire"), crop))
+        m = Mentor(PLAN, perceive=self.perceive, speak=self.events.append, answer=answerer)
+        m.start()
+        self.press_n(m)                                   # step 1: blue in T3 is early -> FAIL
+        state, k = m.last.state, m.k
+        self.assertEqual(m.ask("why isn't this step done?"), "Terminal 3 has the blue wire.")
+        question, context, given_crop = got[0]
+        self.assertEqual(question, "why isn't this step done?")
+        self.assertEqual(context["step"]["id"], 1)
+        self.assertEqual(context["expected_after_step"], {"T2": "red wire"})
+        self.assertEqual(context["observed"]["camera"], {"T2": "red wire", "T3": "blue wire"})
+        self.assertEqual(context["verdict"]["state"], "FAIL")
+        self.assertIs(given_crop, crop)
+        self.assertEqual(self.said()[-1], "Terminal 3 has the blue wire.")
+        self.assertEqual((m.last.state, m.k, self.perceive.calls), (state, k, 1))   # explaining changes nothing
+
+    def test_ask_before_any_look(self):
+        got = []
+        self.events = []
+        m = Mentor(PLAN, perceive=FakePerceive(self.events, look()), speak=self.events.append,
+                   answer=lambda q, c, crop=None: got.append((c, crop)) or "not sure")
+        m.start()
+        self.assertEqual(m.ask("what is this?"), "not sure")
+        self.assertIsNone(got[0][0]["observed"])
+        self.assertIsNone(got[0][1])
 
     def test_out_of_budget_is_said_not_raised(self):
         m = self.make(BudgetExceeded("SAM 3.1 refused: 20 of 20 calls already used today"))

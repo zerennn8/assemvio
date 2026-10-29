@@ -22,6 +22,7 @@ SEEN_BY_COLOUR = {f"{c} wire" for c in WIRE_COLOURS}
 class Look:
     sam: Observation
     colour: Observation
+    crop: object = None    # the normalized board around the block (BGR), for ANSWER mode
 
 
 def disagreements(sam, colour):
