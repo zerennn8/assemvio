@@ -69,8 +69,8 @@ def classify_color(hsv, black_v=60, min_s=60):
         return "black"   # dark enough that hue is noise
     if s < min_s:
         return None      # white, grey, or washed out by glare
-    if h < 10 or h >= 170:
-        return "red"     # red wraps around H = 0
+    if h < 10 or h >= 165:
+        return "red"     # red wraps around H = 0; from 165, not 170: under the lamp red read 168-169 (Oct 29)
     if 20 <= h < 35:
         return "yellow"
     if 35 <= h < 85:

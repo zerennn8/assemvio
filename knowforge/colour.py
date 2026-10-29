@@ -17,7 +17,7 @@ from .block import assign
 from .observe import Observation, Seen, orientation_deg
 
 WIRE_COLOURS = ("red", "blue", "yellow")
-HUES = {"red": ((0, 10), (170, 180)), "blue": ((90, 130),), "yellow": ((20, 35),)}   # as classify_color
+HUES = {"red": ((0, 10), (165, 180)), "blue": ((90, 130),), "yellow": ((20, 35),)}   # as classify_color
 # (min S, min V) per colour, stricter than classify_color's (60, 60): under the cyan lamp the paper gains
 # boost red ~1.6x, so black shrouds and print read red or blue at S ~75-80, V ~80-90 (medians over the 10
 # Oct 28 frames). Insulation medians: red S 140 V 156, blue S 137 V 96. Blue V doesn't separate, so blue

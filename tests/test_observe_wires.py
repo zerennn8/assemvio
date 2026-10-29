@@ -66,6 +66,13 @@ class ColorTest(unittest.TestCase):
             hsv = cv2.cvtColor(np.uint8([[bgr]]), cv2.COLOR_BGR2HSV)[0, 0]
             self.assertEqual(classify_color(hsv), name, f"{bgr} -> {hsv}")
 
+    def test_red_starts_at_hue_165(self):
+        # Builder, Oct 29: the live run's red insulation read hue 168-169 under the lamp (SAM's T2 mask came back
+        # as an uncoloured "wire"). Red now wraps from 165 through 0 to 10.
+        for h in (165, 168, 169, 175, 0, 9):
+            self.assertEqual(classify_color(np.array([h, 110, 150])), "red", h)
+        self.assertIsNone(classify_color(np.array([160, 110, 150])))   # magenta stays unclassified
+
     def test_white_or_grey_is_not_a_color(self):
         self.assertIsNone(classify_color(np.array([0, 10, 200])))
 
