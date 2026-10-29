@@ -424,6 +424,21 @@ class MainTest(unittest.TestCase):
             check_rig.open_camera, check_rig.run_live, check_rig.Board.load = orig
         self.assertEqual(seen, [(0, 1080, (1920, 1080)), (2, 720, (1280, 720))])
 
+    def test_zoom_flag_is_set_after_open_and_read_back(self):
+        from tests.test_camera_settings import ZoomCap
+        cap = ZoomCap(100, 500, 100)
+        orig = (check_rig.open_camera, check_rig.run_live, check_rig.Board.load)
+        check_rig.open_camera = lambda idx, factory=None, min_rows=None, size=None: cap
+        check_rig.run_live = lambda c, board, **k: 0
+        check_rig.Board.load = classmethod(lambda cls, p: Board.from_dict(board_dict()))
+        try:
+            _, out = capture(main, ["check_rig.py", "--live", "--cam", "1", "--zoom", "300"])
+            _, out2 = capture(main, ["check_rig.py", "--live", "--cam", "1", "--zoom", "900"])
+        finally:
+            check_rig.open_camera, check_rig.run_live, check_rig.Board.load = orig
+        self.assertRegex(out, r"zoom.*300")
+        self.assertRegex(out2, r"WARNING.*zoom.*900")
+
     def test_bad_size_is_a_usage_error(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             main(["check_rig.py", "--live", "--size", "big"])
