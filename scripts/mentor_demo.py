@@ -75,7 +75,30 @@ def render(frame, view, mentor, status, typing=None, block=None):
     for i, text in enumerate(lines):
         color = (0, 255, 0) if i == 1 and view.ready else (0, 255, 255) if i == 3 else (255, 255, 255)
         cv2.putText(out, text, (10, 24 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 1, cv2.LINE_AA)
+    draw_message(out, getattr(mentor, "message", ""))
     return out
+
+
+MSG_SCALE, MSG_THICK = 1.4, 3   # ~30 px tall caps at SHOW_W: readable from arm's length, unlike the 0.6 status
+
+
+def draw_message(out, text):
+    """The last words said, big, white on a black band across the bottom, word-wrapped to the window."""
+    if not text:
+        return
+    font, lines = cv2.FONT_HERSHEY_SIMPLEX, [""]
+    for word in text.split():
+        trial = f"{lines[-1]} {word}".strip()
+        if cv2.getTextSize(trial, font, MSG_SCALE, MSG_THICK)[0][0] <= out.shape[1] - 20 or not lines[-1]:
+            lines[-1] = trial
+        else:
+            lines.append(word)
+    line_h = cv2.getTextSize("Ag", font, MSG_SCALE, MSG_THICK)[0][1] + 20
+    top = out.shape[0] - line_h * len(lines) - 10
+    cv2.rectangle(out, (0, top), (out.shape[1], out.shape[0]), (0, 0, 0), -1)
+    for i, line in enumerate(lines):
+        cv2.putText(out, line, (10, top + line_h * (i + 1) - 10), font, MSG_SCALE, (255, 255, 255), MSG_THICK,
+                    cv2.LINE_AA)
 
 
 ENTER, ESC, BACKSPACE = (10, 13), 27, 8
