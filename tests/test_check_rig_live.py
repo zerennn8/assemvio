@@ -402,8 +402,8 @@ class RhoGateTest(unittest.TestCase):
     def setUp(self):
         self.board = Board.from_dict(board_dict())
 
-    def test_min_rho_eff_defaults_to_4(self):
-        self.assertEqual(check_rig.MIN_RHO_EFF, 4.0)
+    def test_min_rho_eff_defaults_to_3_3(self):
+        self.assertEqual(check_rig.MIN_RHO_EFF, 3.3)
         self.assertFalse(hasattr(check_rig, "MIN_RHO"))   # no second gate on raw rho
 
     def test_file_mode_fails_below_min_rho_eff_and_says_so(self):
@@ -415,7 +415,7 @@ class RhoGateTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertRegex(out, r"rho = \d\.\d+ px/mm")
         self.assertIn("FAIL", out)
-        self.assertIn("rho_eff >= 4)", out)
+        self.assertIn("rho_eff >= 3.3)", out)     # the half-size page has rho_eff 2.67
 
     def test_min_rho_eff_flag_moves_the_threshold_in_file_mode(self):
         # the page has rho_eff 5.34 against its own baseline
@@ -439,7 +439,7 @@ class RhoGateTest(unittest.TestCase):
             capture(main, ["check_rig.py", "--live", "--min-rho-eff", "3.5"])
         finally:
             check_rig.open_camera, check_rig.run_live, check_rig.Board.load = orig
-        self.assertEqual(seen, [4.0, 3.5])
+        self.assertEqual(seen, [3.3, 3.5])
 
     def test_run_live_exit_code_uses_the_given_threshold(self):
         frame = bgr(warped_page())
