@@ -19,12 +19,14 @@ import time as _time
 import types as _types
 import unittest
 import wave
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import requests
 
+from knowforge.budget import DailyBudget
 from knowforge.voice import api, audio, mic_state, record, tts
 from knowforge.voice.client import (
     MODE_ENDPOINTING,
@@ -82,8 +84,9 @@ class FakeSession:
 
 
 def make_client(tmp_path, *responses, max_calls=30, key=FAKE_KEY, keywords=()):
+    # The ledger is per test: the real one (cache/sam/calls.json) is never touched.
     config = VoiceConfig(api_key=key, max_api_calls=max_calls, cache_dir=tmp_path / "cache",
-                         keywords=tuple(keywords))
+                         keywords=tuple(keywords), ledger=tmp_path / "calls.json")
     sleeps: list[float] = []
     session = FakeSession(*responses)
     client = TranscribeClient(config, session=session, sleep=sleeps.append)
@@ -296,6 +299,27 @@ class ClientBudgetCacheTests(VoiceTest):
         self.assertEqual(client.calls_remaining, 0)
         self.assertIsNotNone(client.transcribe_wav(wav))
 
+    def test_calls_go_into_the_shared_daily_ledger(self):
+        client, _, _ = make_client(self.tmp, ok())
+        client.transcribe_wav(wav_bytes("tone_16k.wav"))
+        self.assertEqual(DailyBudget(30, self.tmp / "calls.json").used, 1)
+
+    def test_calls_spent_today_by_other_clients_count(self):
+        # SAM already spent 2 of 3 today in the same ledger: voice gets one call, not three.
+        (self.tmp / "calls.json").write_text(json.dumps({date.today().isoformat(): 2}))
+        client, session, _ = make_client(self.tmp, ok(), ok(), max_calls=3)
+        self.assertEqual(client.calls_remaining, 1)
+        self.assertIsNotNone(client.transcribe_wav(wav_bytes("tone_16k.wav")))
+        self.assertIsNone(client.transcribe_wav(wav_bytes("narration_3s_16k.wav")))
+        self.assertEqual(len(session.requests), 1)
+
+    def test_budget_survives_a_restart(self):
+        client, _, _ = make_client(self.tmp, ok(), max_calls=1)
+        client.transcribe_wav(wav_bytes("tone_16k.wav"))
+        fresh, fresh_session, _ = make_client(self.tmp, ok(), max_calls=1)
+        self.assertIsNone(fresh.transcribe_wav(wav_bytes("narration_3s_16k.wav")))
+        self.assertEqual(fresh_session.requests, [])
+
     def test_budget_holds_under_threads(self):
         client, session, _ = make_client(self.tmp, *[ok() for _ in range(10)], max_calls=3)
         wavs = [audio.encode_wav((np.random.default_rng(i).standard_normal(1600) * 0.2).astype(np.float32),
@@ -316,6 +340,7 @@ class ClientErrorTests(VoiceTest):
         self.assertIsNotNone(client.transcribe_wav(wav_bytes("tone_16k.wav")))
         self.assertEqual(sleeps, [1.0, 2.0])
         self.assertEqual((len(session.requests), client.calls_made), (3, 1))
+        self.assertEqual(DailyBudget(30, self.tmp / "calls.json").used, 1)  # the ledger got the refunds too
 
     def test_429_gives_up_after_three_retries(self):
         client, session, sleeps = make_client(self.tmp, *[FakeResponse(429)] * 4)

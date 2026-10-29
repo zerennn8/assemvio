@@ -18,6 +18,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..budget import LEDGER
+
 log = logging.getLogger("knowforge.voice")
 
 # From Meta's official docs (dev.meta.ai/docs/speech-to-text), checked 2026-10-28.
@@ -93,6 +95,7 @@ class VoiceConfig:
     api_key: str | None = field(default=None, repr=False)
     max_api_calls: int = DEFAULT_MAX_API_CALLS
     cache_dir: Path = DEFAULT_CACHE_DIR
+    ledger: Path = LEDGER  # the daily call count shared with every other paid client (knowforge/budget.py)
     silence_dbfs: float = DEFAULT_SILENCE_DBFS
     keywords: tuple[str, ...] = ()
     api_url: str = API_URL

@@ -2,7 +2,8 @@
 
 Rules this enforces (docs/VOICE_SPEC.md + onboarding):
   * Every request that gets a response counts against MAX_API_CALLS, except 429.
-  * Once MAX_API_CALLS is reached, no more requests are sent this process.
+  * Calls are counted per day in the ledger shared with every paid client (knowforge/budget.py);
+    once today's MAX_API_CALLS is reached, no more requests are sent.
   * On 429: wait 1 s, 2 s, 4 s and retry -- at most 3 retries, never unbounded.
   * Responses are cached on disk by sha256(settings + audio), so the same
     audio with the same settings never triggers a second call.
@@ -31,6 +32,7 @@ from typing import Callable
 
 import requests
 
+from ..budget import BudgetExceeded, DailyBudget
 from .audio import audio_hash
 from .config import API_MAX_BODY_BYTES, VoiceConfig
 
@@ -53,6 +55,9 @@ class TranscribeClient:
         self._session = session or requests.Session()
         self._sleep = sleep
         self._lock = threading.Lock()
+        # Today's calls live in the ledger every paid client shares, so SAM and voice draw from one
+        # MAX_API_CALLS pool and a restart doesn't reset it. _calls only counts this process's calls.
+        self.budget = DailyBudget(config.max_api_calls, config.ledger)
         self._calls = 0
 
     # ---- budget -------------------------------------------------------------
@@ -63,18 +68,21 @@ class TranscribeClient:
 
     @property
     def calls_remaining(self) -> int:
-        return max(self.config.max_api_calls - self._calls, 0)
+        return max(self.config.max_api_calls - self.budget.used, 0)
 
     def _reserve_call(self) -> bool:
         """Claim one slot of the budget before sending. Released again on 429/no response."""
         with self._lock:
-            if self._calls >= self.config.max_api_calls:
+            try:
+                self.budget.spend("voice transcribe")
+            except BudgetExceeded:
                 return False
             self._calls += 1
             return True
 
     def _release_call(self) -> None:
         with self._lock:
+            self.budget.refund()
             self._calls = max(self._calls - 1, 0)
 
     # ---- cache --------------------------------------------------------------
@@ -140,7 +148,7 @@ class TranscribeClient:
         for attempt in range(len(RETRY_DELAYS_429) + 1):
             if not self._reserve_call():
                 log.error(
-                    "MAX_API_CALLS=%d reached; no more API calls this run. "
+                    "MAX_API_CALLS=%d reached for today; no more API calls. "
                     "If you didn't expect this, tell Zeren (possible usage spike).",
                     self.config.max_api_calls,
                 )
@@ -168,8 +176,8 @@ class TranscribeClient:
                 log.error("API still rate limited after %d retries; giving up", len(RETRY_DELAYS_429))
                 return None
 
-            log.info("transcribe API call %.2f s (HTTP %d, %s, call %d/%d)",
-                     elapsed, resp.status_code, mode, self._calls, self.config.max_api_calls)
+            log.info("transcribe API call %.2f s (HTTP %d, %s, call %d/%d today)",
+                     elapsed, resp.status_code, mode, self.budget.used, self.config.max_api_calls)
             if self.calls_remaining <= max(self.config.max_api_calls // 5, 1):
                 log.warning("Only %d API calls left (MAX_API_CALLS=%d)",
                             self.calls_remaining, self.config.max_api_calls)
