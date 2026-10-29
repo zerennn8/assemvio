@@ -27,7 +27,7 @@ from .block import Block, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import normalize_paper, warp_board
-from .crosscheck import CrossCheckVerifier
+from .crosscheck import DISAGREE, CrossCheckVerifier
 
 log = logging.getLogger("knowforge.mentor")
 
@@ -122,6 +122,10 @@ def say_instruction(step, verdict=None):
         return f"Not sure: clear {_terminal(first)}, press n."
     if verdict.state == "UNKNOWN":
         return "Not sure: camera can't check this."
+    if verdict.state == "VERIFYING" and verdict.reason.startswith(DISAGREE):
+        # The witnesses still disagree after the recheck (builder, Oct 29): point at the terminal, don't loop.
+        first = verdict.reason[len(DISAGREE):].split(",")[0].strip()
+        return f"Not sure about {_terminal(first)}. Check it."
     return "Not sure yet. Press n again."   # VERIFYING with no rechecks left
 
 
