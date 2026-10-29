@@ -7,7 +7,7 @@
 rho is the camera's pixels per board mm measured along the printed ruler. It fails (exit 1) if rho is below
 MIN_RHO (4.5), the config has no ruler, or any of the board's markers isn't found in the frame. The ruler's ends and length come
 from the config, so a different ruler needs no code change. Live mode and file mode share one rho
-computation (rig_report -> _fit).
+computation (rig_report -> _fit). The overlay shows the raw warped board beside the paper-normalized one.
 """
 import argparse
 import sys
@@ -21,6 +21,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the package
 from knowforge.board import ARUCO_DICT, Board  # noqa: E402
+from knowforge.normalize import PAPER_PATCH_MM, normalize_paper, warp_board  # noqa: E402
 from scripts.camera_settings import CAMERA_CONFIG, apply_config  # noqa: E402
 
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
@@ -116,10 +117,13 @@ def render_overlay(frame, board, report):
     for c in report["corners"].values():
         cv2.polylines(raw, [np.round(c * scale).astype(np.int32)], True, GREEN, 2)
 
+    why = None
     if report["H"] is not None:
-        S = np.diag([PANEL_PX_PER_MM, PANEL_PX_PER_MM, 1.0])
-        panel = cv2.warpPerspective(frame, S @ np.linalg.inv(report["H"]),
-                                    (round(board.width_mm * PANEL_PX_PER_MM), side))
+        panel = warp_board(frame, report["H"], board, PANEL_PX_PER_MM)
+        norm, gains, why = normalize_paper(panel, PANEL_PX_PER_MM)   # on the clean warp, before anything is drawn
+        if norm is None:
+            norm = np.full_like(panel, 40)   # skipped frame: a dark placeholder, never a half-trusted image
+            cv2.putText(norm, "SKIPPED: " + why, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1, cv2.LINE_AA)
         def p(x, y):
             return round(x * PANEL_PX_PER_MM), round(y * PANEL_PX_PER_MM)
         for x0, y0, x1, y1 in board.zones.values():
@@ -129,14 +133,19 @@ def render_overlay(frame, board, report):
                 cv2.rectangle(panel, p(*rect[:2]), p(*rect[2:]), (255, 160, 0), 1)
         if board.ruler:
             cv2.line(panel, p(*board.ruler["from"]), p(*board.ruler["to"]), YELLOW, 2)
+        for im in (panel, norm):
+            x0, y0, x1, y1 = PAPER_PATCH_MM
+            cv2.rectangle(im, p(x0, y0), p(x1, y1), (255, 255, 0), 1)   # where the paper is sampled
     else:
-        panel = np.zeros((side, round(board.width_mm * PANEL_PX_PER_MM), 3), np.uint8)
+        panel = norm = np.zeros((side, round(board.width_mm * PANEL_PX_PER_MM), 3), np.uint8)
+        gains = None
 
-    out = np.hstack([raw, panel])
+    out = np.hstack([raw, panel, norm])   # raw frame | warped board | warped + paper-normalized
     n = len(board.markers)
     lines = [f"markers {' '.join(map(str, report['ids'])) or 'none'} ({len(report['ids'])}/{n})",
              f"rho {report['rho']:.3f} px/mm" if report["rho"] is not None else "rho n/a",
-             f"sharpness {report['sharpness']:.0f}", f"brightness {report['brightness']:.0f}"]
+             f"sharpness {report['sharpness']:.0f}", f"brightness {report['brightness']:.0f}",
+             "paper gains " + (" ".join(f"{g:.2f}" for g in gains) + " (BGR)" if gains is not None else "n/a")]
     cv2.rectangle(out, (0, 44), (330, 44 + 26 * len(lines) + 8), BLACK, -1)
     for i, t in enumerate(lines):
         cv2.putText(out, t, (8, 68 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.65, WHITE, 1, cv2.LINE_AA)
