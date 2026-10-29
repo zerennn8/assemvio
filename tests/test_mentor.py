@@ -369,6 +369,44 @@ class MentorTests(unittest.TestCase):
         self.press_n(m)
         self.assertEqual(self.perceive.calls, 2)   # nothing left to check
 
+    def test_ahead_of_plan_passes_every_step_already_done(self):
+        # Red T2 and blue T3 at step 1: step 2's placement is right, not an extra blue wire to take out.
+        m = self.make(look(T2="red wire", T3="blue wire"))
+        self.press_n(m)
+        self.assertEqual(self.perceive.calls, 1)
+        self.assertEqual(self.said()[-2:], ["Steps 1 and 2 done.", "All steps done."])
+        self.assertTrue(m.done)
+
+    def test_out_of_order_says_the_early_step_and_the_current_one(self):
+        # Blue T3 with T2 empty at step 1: step 2 is done early; step 1 is still the one to do.
+        m = self.make(look(T3="blue wire"))
+        self.press_n(m)
+        self.assertEqual(self.said()[-1], "Step 2 done early. Now red wire into terminal 2.")
+        self.assertEqual(m.k, 0)
+        self.perceive.results = [look(T2="red wire", T3="blue wire")]
+        self.press_n(m)
+        self.assertEqual(self.said()[-2:], ["Steps 1 and 2 done.", "All steps done."])
+
+    def test_ahead_never_skips_a_step_only_the_worker_can_confirm(self):
+        plan = Plan.from_dict({"steps": [
+            {"id": 1, "instruction": "Red wire into terminal 2.", "verification": "visual",
+             "place": [{"slot": "T2", "part": "red wire"}]},
+            {"id": 2, "instruction": "Tighten the screw.", "verification": "human", "place": []},
+            {"id": 3, "instruction": "Blue wire into terminal 3.", "verification": "visual",
+             "place": [{"slot": "T3", "part": "blue wire"}]}]}, BOARD)
+        self.events = []
+        self.perceive = FakePerceive(self.events, look(T2="red wire", T3="blue wire"))
+        m = Mentor(plan, perceive=self.perceive, speak=self.events.append, cue=lambda: None)
+        m.start()
+        self.press_n(m)
+        self.assertEqual(self.said()[-2:], ["Step 1 done. Step 3 done early.", "Tighten the screw."])
+        self.assertEqual(m.k, 1)
+
+    def test_the_last_words_said_are_the_on_screen_message(self):
+        m = self.make(look(T3="blue wire"))
+        self.press_n(m)
+        self.assertEqual(m.message, "Step 2 done early. Now red wire into terminal 2.")
+
     def test_wrong_wire_seen_by_both_fails_in_one_look(self):
         m = self.make(look(T2="blue wire"))
         self.press_n(m)
