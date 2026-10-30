@@ -4,6 +4,9 @@ CLAUDE.md rule 1: no budget stated in the session means zero calls. The cap is M
 per calendar day in one JSON ledger, so restarts don't reset it and every client draws from the same pool.
 """
 import json
+import os
+import tempfile
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -11,6 +14,18 @@ BUDGET_ENV = "MAX_API_CALLS"
 ROOT = Path(__file__).resolve().parent.parent
 # Lives under cache/sam/ because SAM was the first paid client; kept there so counts already spent today carry over.
 LEDGER = ROOT / "cache" / "sam" / "calls.json"     # gitignored
+
+
+# One lock per ledger file, shared by every DailyBudget on it (SAM and voice each make their own), so a
+# read-modify-write in one thread can't interleave with another's. Other processes are covered only by
+# the atomic replace in _write: a reader sees the old file or the new one, never a truncated one.
+_locks = {}
+_locks_guard = threading.Lock()
+
+
+def _lock_for(path):
+    with _locks_guard:
+        return _locks.setdefault(path.resolve(), threading.Lock())
 
 
 class BudgetExceeded(Exception):
@@ -23,31 +38,42 @@ class DailyBudget:
 
     def __init__(self, max_calls, ledger=LEDGER, today=lambda: date.today().isoformat()):
         self.max_calls, self.ledger, self.today = max_calls, Path(ledger), today
+        self._lock = _lock_for(self.ledger)
 
     def _read(self):
         return json.loads(self.ledger.read_text()) if self.ledger.is_file() else {}
 
     @property
     def used(self):
-        return self._read().get(self.today(), 0)
+        with self._lock:
+            return self._read().get(self.today(), 0)
 
     def spend(self, what="API call"):
-        data = self._read()
-        used = data.get(self.today(), 0)
-        if used >= self.max_calls:
-            raise BudgetExceeded(f"{what} refused: {used} of {self.max_calls} calls already used today "
-                                 f"({BUDGET_ENV} in .env)")
-        data[self.today()] = used + 1
-        self._write(data)
+        with self._lock:
+            data = self._read()
+            used = data.get(self.today(), 0)
+            if used >= self.max_calls:
+                raise BudgetExceeded(f"{what} refused: {used} of {self.max_calls} calls already used today "
+                                     f"({BUDGET_ENV} in .env)")
+            data[self.today()] = used + 1
+            self._write(data)
 
     def refund(self):
         """Give back one call spent today, for a request the API documents as unbilled (e.g. 429)."""
-        data = self._read()
-        used = data.get(self.today(), 0)
-        if used > 0:
-            data[self.today()] = used - 1
-            self._write(data)
+        with self._lock:
+            data = self._read()
+            used = data.get(self.today(), 0)
+            if used > 0:
+                data[self.today()] = used - 1
+                self._write(data)
 
     def _write(self, data):
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
-        self.ledger.write_text(json.dumps(data, indent=1) + "\n")
+        fd, tmp = tempfile.mkstemp(dir=self.ledger.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(data, indent=1) + "\n")
+            os.replace(tmp, self.ledger)
+        except BaseException:
+            os.unlink(tmp)
+            raise
