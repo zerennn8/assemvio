@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from assemvio.board import Board  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
+from assemvio.jobs import Worker  # noqa: E402
 from assemvio.learn import Learner  # noqa: E402
 from assemvio.mentor import Mentor, ViewGate  # noqa: E402
 from assemvio.observe import Observation, Seen  # noqa: E402
@@ -86,6 +87,8 @@ def main(argv=None):
     ap.add_argument("--seconds", type=float, default=60.0)
     ap.add_argument("--sam-s", type=float, default=0.5, help="fake SAM call time (default 0.5 s)")
     ap.add_argument("--spark-s", type=float, default=0.8, help="fake Spark answer time (default 0.8 s)")
+    ap.add_argument("--async", dest="use_jobs", action="store_true",
+                    help="SAM, Spark, speak and learn on the worker thread (assemvio/jobs.py)")
     ap.add_argument("--photo", default=str(ROOT / "test_photos" / "oct29_144847.png"))
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
@@ -116,17 +119,16 @@ def main(argv=None):
     def no_compiler(messages, **kw):
         raise RuntimeError("fake compiler: always down")   # LF-2: learn falls back to camera-only
 
-    speak = TIMINGS.wrap("speak", fake_speak)
-    mentor = Mentor(plan, perceive=TIMINGS.wrap("sam", perceive), speak=speak,
-                    answer=TIMINGS.wrap("spark", answer))
-    mentor.ask = TIMINGS.wrap("spark_ask", mentor.ask)
+    jobs = Worker() if args.use_jobs else None   # the worker times each job under its kind
+    wrap = (lambda name, fn: fn) if jobs else TIMINGS.wrap
+    mentor = Mentor(plan, perceive=wrap("sam", perceive), speak=wrap("speak", fake_speak),
+                    answer=wrap("spark", answer), jobs=jobs)
+    mentor.ask = TIMINGS.wrap("spark_ask", mentor.ask)   # with the worker: only the submit
 
-    def say(text):
-        mentor.message = text
-        speak(text)
     learned = Path(tempfile.mkdtemp()) / "plan_learned.json"
-    learner = Learner(board, look=TIMINGS.wrap("learn_look", learn_look), speak=say, ask=no_compiler, path=learned)
-    learner.finish = TIMINGS.wrap("learn_finish", learner.finish)
+    learner = Learner(board, look=wrap("learn_look", learn_look), speak=mentor._out, ask=no_compiler, path=learned)
+    if not jobs:
+        learner.finish = TIMINGS.wrap("learn_finish", learner.finish)
 
     cap = ReplayCap(frame, args.seconds)
     scripted = script(cap.t0, schedule_for(args.seconds))
@@ -137,7 +139,10 @@ def main(argv=None):
         return scripted()
 
     mentor.start()
-    run(cap, ViewGate(board), mentor, show=lambda img: None, key=key, status=lambda: "perf", learner=learner)
+    run(cap, ViewGate(board), mentor, show=lambda img: None, key=key, status=lambda: "perf", learner=learner,
+        jobs=jobs)
+    if jobs:
+        jobs.stop()
     print(TIMINGS.table())
     return 0
 

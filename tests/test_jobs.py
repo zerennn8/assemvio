@@ -1,0 +1,212 @@
+"""assemvio/jobs.py: one worker thread + queue for SAM / Spark / TTS / learn, and the mentor on top of it.
+
+No camera, no API: jobs are fakes held on threading.Events, so "the camera loop never blocks" is a timing
+fact the test can check (a held job, a frame() that returns at once).
+"""
+import threading
+import time
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from assemvio.board import Board
+from assemvio.crosscheck import Look
+from assemvio.jobs import Worker
+from assemvio.mentor import Mentor, View
+from assemvio.observe import Observation, Seen
+from assemvio.plan import Plan
+
+ROOT = Path(__file__).resolve().parent.parent
+BOARD = Board.load(ROOT / "config" / "board_paper.json")
+PLAN = Plan.load(ROOT / "config" / "plan_demo.json", BOARD)
+READY = View(True, "clear")
+FRAME = np.zeros((8, 8, 3), np.uint8)
+
+
+def look(**slots):
+    o = lambda: Observation({s: Seen(p, 90.0) for s, p in slots.items()}, set())
+    return Look(o(), o())
+
+
+class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.w = Worker()
+        self.addCleanup(self.w.stop)
+
+    def test_a_job_runs_on_the_worker_thread_and_its_result_is_applied_by_poll(self):
+        seen = []
+        job = self.w.submit("sam", lambda: threading.current_thread().name, step_id=1, frame_id="abc",
+                            on_done=lambda j: seen.append((j.result, threading.current_thread().name)))
+        self.assertEqual((job.kind, job.step_id, job.frame_id), ("sam", 1, "abc"))
+        self.assertIsInstance(job.t_monotonic, float)
+        self.assertTrue(self.w.drain(2.0))
+        self.assertEqual(seen, [])   # nothing is applied until the main thread polls
+        self.w.poll(current_step=1)
+        self.assertEqual(seen, [("assemvio-worker", threading.current_thread().name)])
+
+    def test_submit_never_waits_for_a_running_job(self):
+        hold = threading.Event()
+        self.w.submit("sam", hold.wait)
+        t0 = time.perf_counter()
+        for _ in range(5):
+            self.w.submit("spark", lambda: None)
+        self.assertLess(time.perf_counter() - t0, 0.05)
+        self.assertTrue(self.w.busy())
+        hold.set()
+        self.assertTrue(self.w.drain(2.0))
+        self.assertFalse(self.w.busy())
+
+    def test_job_ids_increase_and_jobs_run_in_order(self):
+        order = []
+        jobs = [self.w.submit("learn", lambda i=i: order.append(i)) for i in range(3)]
+        self.assertTrue(self.w.drain(2.0))
+        self.assertEqual(order, [0, 1, 2])
+        self.assertEqual([j.job_id for j in jobs], sorted(j.job_id for j in jobs))
+
+    def test_an_exception_is_handed_to_on_done_not_raised(self):
+        got = []
+        self.w.submit("sam", lambda: 1 / 0, on_done=lambda j: got.append(type(j.error)))
+        self.w.drain(2.0)
+        self.w.poll()
+        self.assertEqual(got, [ZeroDivisionError])
+
+    def test_each_job_is_timed_under_its_kind(self):
+        from assemvio.perf import Timings
+        tm = Timings()
+        w = Worker(timings=tm)
+        self.addCleanup(w.stop)
+        w.submit("speak", lambda: time.sleep(0.01))
+        w.drain(2.0)
+        self.assertGreaterEqual(tm.report()["speak"][1], 9.0)
+
+
+class AsyncMentorTests(unittest.TestCase):
+    def make(self, perceive, answer=lambda q, c, crop=None: "Terminal 2."):
+        self.w = Worker()
+        self.addCleanup(self.w.stop)
+        self.said = []
+        m = Mentor(PLAN, perceive=perceive, speak=self.said.append, answer=answer, jobs=self.w)
+        m.start()
+        return m
+
+    def settle(self, m):
+        self.assertTrue(self.w.drain(3.0))
+        self.w.poll(current_step=m.step.id)
+        self.assertTrue(self.w.drain(3.0))   # the speech that poll queued
+
+    def test_frame_returns_at_once_while_sam_runs_and_the_verdict_lands_on_poll(self):
+        hold = threading.Event()
+        m = self.make(lambda f: (hold.wait(), look(T2="red wire"))[1])
+        m.key("n")
+        t0 = time.perf_counter()
+        for _ in range(3):
+            self.assertIsNone(m.frame(FRAME, READY))   # one job submitted, then frames go on
+        self.assertLess(time.perf_counter() - t0, 0.1)
+        self.assertEqual(m.k, 0)
+        hold.set()
+        self.settle(m)
+        self.assertEqual(m.k, 1)   # step 1 passed, step 2 begun
+        self.assertEqual(self.said[-1], "Blue wire into terminal 3.")
+
+    def test_one_sam_job_per_n_press(self):
+        calls = []
+        m = self.make(lambda f: (calls.append(1), look())[1])
+        m.key("n")
+        for _ in range(5):
+            m.frame(FRAME, READY)
+        self.settle(m)
+        self.assertEqual(len(calls), 1)
+
+    def test_the_look_is_stamped_with_the_jobs_step_and_frame(self):
+        m = self.make(lambda f: look(T2="red wire"))
+        m.key("n")
+        m.frame(FRAME, READY)
+        self.settle(m)
+        self.assertEqual(m.last_look.step_id, 1)
+        self.assertEqual(len(m.last_look.frame_id), 12)
+
+    def test_a_failed_check_is_spoken_not_raised(self):
+        def boom(f):
+            raise RuntimeError("socket")
+        m = self.make(boom)
+        m.key("n")
+        m.frame(FRAME, READY)
+        self.settle(m)
+        self.assertEqual(self.said[-1], "I couldn't check that. Press n to try again.")
+
+    def test_ask_runs_spark_off_the_loop_and_speaks_the_answer(self):
+        hold = threading.Event()
+        m = self.make(lambda f: look(), answer=lambda q, c, crop=None: (hold.wait(), "Terminal 2.")[1])
+        t0 = time.perf_counter()
+        m.ask("where does red go?")
+        self.assertLess(time.perf_counter() - t0, 0.05)
+        hold.set()
+        self.settle(m)
+        self.assertEqual(self.said[-1], "Terminal 2.")
+
+    def test_speech_runs_on_the_worker(self):
+        threads = []
+        self.w = Worker()
+        self.addCleanup(self.w.stop)
+        m = Mentor(PLAN, perceive=lambda f: look(), speak=lambda t: threads.append(threading.current_thread().name),
+                   jobs=self.w)
+        m.start()
+        self.assertTrue(self.w.drain(2.0))
+        self.assertEqual(threads, ["assemvio-worker"])
+        self.assertEqual(m.message, "Red wire into terminal 2.")   # on screen at once
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class LoopTests(unittest.TestCase):
+    """mentor_view.run with a worker: L and Enter hand the learner to the worker; frames keep coming."""
+
+    def test_l_runs_the_look_on_the_worker_and_typing_starts_when_it_lands(self):
+        from assemvio.vision.mentor_view import run
+        w = Worker()
+        self.addCleanup(w.stop)
+        hold, calls = threading.Event(), []
+
+        class Learner:
+            showing = None
+
+            def start(self, frame, view):
+                calls.append(("start", threading.current_thread().name))
+                hold.wait(2.0)
+                return True
+
+            def finish(self, text):
+                calls.append(("finish", text))
+
+            def cancel(self):
+                calls.append(("cancel",))
+
+        class Cap:
+            n = 0
+
+            def read(self):
+                self.n += 1
+                if self.n == 5:
+                    hold.set()   # the look finishes while frames keep coming
+                if self.n in (6, 7, 8):
+                    w.drain(2.0)
+                return self.n < 40, FRAME
+
+        class Gate:
+            def assess(self, frame):
+                return READY
+
+        mentor = Mentor(PLAN, perceive=lambda f: look(), speak=lambda t: None, jobs=w)
+        mentor.start()
+        keys = iter([ord("L")] + [-1] * 9 + [ord(c) for c in "red"] + [13] + [-1] * 5 + [ord("q")])
+        frames = []
+        code = run(Cap(), Gate(), mentor, show=frames.append, key=lambda: next(keys, -1), status=lambda: "",
+                   learner=Learner(), jobs=w)
+        w.drain(2.0)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0], ("start", "assemvio-worker"))
+        self.assertIn(("finish", "red"), calls)
+        self.assertGreater(len(frames), 15)

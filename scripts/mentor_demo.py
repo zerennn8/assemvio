@@ -33,7 +33,9 @@ from assemvio.crosscheck import Look  # noqa: E402
 from assemvio.learn import Learner  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.budget import BUDGET_ENV, DailyBudget  # noqa: E402
+from assemvio.jobs import Worker  # noqa: E402
 from assemvio.mentor import Mentor, ViewGate  # noqa: E402
+from assemvio.perf import TIMINGS  # noqa: E402
 from assemvio.plan import Plan  # noqa: E402
 from assemvio.camera import CAMERA_CONFIG, RigError, load_camera_json, open_camera  # noqa: E402
 from assemvio.vision.mentor_view import DEFAULT_PLAN, log, run  # noqa: E402
@@ -87,18 +89,18 @@ def main(argv=None):
     except RigError as e:
         print(f"FAIL: {e}")
         return 1
-    mentor = Mentor(plan, perceive=check, speak=speak, cue=tick)
-
-    def say(text):   # learn mode's words go on screen big, as the mentor's do
-        mentor.message = text
-        speak(text)
-    learner = Learner(board, look=learn_look, speak=say)
+    jobs = Worker()   # SAM, Spark, speech and learn run here; the window never waits on them (P4)
+    mentor = Mentor(plan, perceive=check, speak=speak, cue=tick, jobs=jobs)
+    # learn mode's words go on screen big and into the speech queue, as the mentor's do
+    learner = Learner(board, look=learn_look, speak=mentor._out)
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
     try:
         return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
-                   key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner)
+                   key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs)
     finally:
+        jobs.stop()
+        log.info("timings (ms):\n%s", TIMINGS.table())
         cap.release()
         cv2.destroyAllWindows()
 
