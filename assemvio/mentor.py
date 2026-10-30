@@ -292,13 +292,28 @@ class Mentor:
         self.done, self.status, self.last_look = False, "", None
         self.message = ""   # the last words said, drawn big on screen (mentor_demo.render)
 
-    def _out(self, text):
-        self.message = text   # on screen at once, even while the voice is still queued
+    def _out(self, text, instruction=False):
+        """Say text. With a speech lane (P4b-3), lines still queued are never dropped: they and this one
+        become one utterance, in order, each said once. The only line replaced is a queued instruction for
+        an older step: that step is over, so its instruction is stale. A line already being said finishes."""
         if self.speech is None:
+            self.message = text
             self.speak(text)
-        else:
-            # speak() mutes the mic itself (voice/mic_state), on whichever thread says it
-            self.speech.submit("speak", lambda: self.speak(text), replace_queued=True)
+            return
+        step_id = self.step.id
+        lines = []
+        for job in self.speech.take_queued("speak"):
+            for line, was_instruction, sid in job.data:
+                if was_instruction and sid != step_id:
+                    continue
+                if line not in (seen[0] for seen in lines):
+                    lines.append((line, was_instruction, sid))
+        if text not in (seen[0] for seen in lines):
+            lines.append((text, instruction, step_id))
+        said = " ".join(seen[0] for seen in lines)
+        self.message = said   # on screen at once: what the worker is about to hear
+        # speak() mutes the mic itself (voice/mic_state), on whichever thread says it
+        self.speech.submit("speak", lambda: self.speak(said), step_id=step_id, data=lines)
 
     @property
     def step(self):
@@ -363,7 +378,7 @@ class Mentor:
         self.rechecks, self.wanted, self.last = 0, False, None
         key = "c" if self.step.verification == "human" else "n"
         self.status = f"step {self.step.id}/{len(self.plan.steps)}: press {key} when done"
-        self._out(self.say(self.step))
+        self._out(self.say(self.step), instruction=True)
 
     def key(self, ch):
         if self.done:

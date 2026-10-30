@@ -107,7 +107,7 @@ class AsyncMentorTests(unittest.TestCase):
         hold.set()
         self.settle(m)
         self.assertEqual(m.k, 1)   # step 1 passed, step 2 begun
-        self.assertEqual(self.said[-1], "Blue wire into terminal 3.")
+        self.assertTrue(self.said[-1].endswith("Blue wire into terminal 3."))   # with "Step 1 done." (P4b-3)
 
     def test_one_sam_job_per_n_press(self):
         calls = []
@@ -379,17 +379,19 @@ class SpeakQueueTests(unittest.TestCase):
         self.w.drain(2.0)
         self.assertEqual(ran, ["spark", "speak"])
 
-    def test_the_mentor_says_only_its_latest_words_when_the_worker_is_busy(self):
+    def test_the_mentor_coalesces_its_words_when_the_worker_is_busy(self):
+        # P4-4 said only the latest words; P4b-3 (builder, Oct 30): never drop a status line, coalesce.
         hold, said = threading.Event(), []
         self.w.submit("sam", hold.wait)   # the worker is busy: the start message waits in the queue
         m = Mentor(PLAN, perceive=lambda f: look(), speak=said.append, jobs=self.w)
         m.start()
-        m.key("r")   # repeat: the same instruction again, replacing the queued one
+        m.key("r")   # the same instruction again: said once, not twice
         m._out("Terminal 2 is empty: add red wire.")
         hold.set()
         self.w.drain(2.0)
-        self.assertEqual(said, ["Terminal 2 is empty: add red wire."])
-        self.assertEqual(m.message, "Terminal 2 is empty: add red wire.")
+        both = "Red wire into terminal 2. Terminal 2 is empty: add red wire."
+        self.assertEqual(said, [both])
+        self.assertEqual(m.message, both)
 
     def test_the_mic_is_zeroed_while_the_worker_speaks(self):
         import tempfile
@@ -570,3 +572,84 @@ class SpeechLaneTests(unittest.TestCase):
             self.speech.submit("speak", lambda: None)
         self.speech.drain(2.0)
         self.assertEqual(self.speech.poll(), [])
+
+
+class CoalesceTests(unittest.TestCase):
+    """P4b-3: a new message and a queued-not-started one become one utterance; a queued instruction for an
+    older step is the only thing replaced."""
+
+    def setUp(self):
+        self.speech = Worker(name="assemvio-speech")
+        self.addCleanup(self.speech.stop)
+        self.hold, self.said = threading.Event(), []
+        self.addCleanup(self.hold.set)
+
+    def mentor(self):
+        m = Mentor(PLAN, perceive=lambda f: look(T2="red wire"), speak=self.said.append, speech=self.speech,
+                   jobs=Worker())
+        self.addCleanup(m.jobs.stop)
+        return m
+
+    def busy(self):
+        """Hold the speech lane with a line being said, so the next ones queue."""
+        started = threading.Event()
+        self.speech.submit("speak", lambda: (started.set(), self.hold.wait(2.0)))
+        started.wait(1.0)
+
+    def finish(self):
+        self.hold.set()
+        self.assertTrue(self.speech.drain(2.0))
+
+    def test_a_status_line_and_the_next_instruction_become_one_utterance(self):
+        m = self.mentor()
+        m.start()
+        self.speech.drain(2.0)
+        self.said.clear()
+        self.busy()
+        m._out("Step 1 done.")
+        m._out("Now red wire into terminal 2.")
+        self.finish()
+        self.assertEqual(self.said, ["Step 1 done. Now red wire into terminal 2."])
+
+    def test_a_pass_says_done_and_the_next_step_together(self):
+        m = self.mentor()
+        m.start()
+        self.speech.drain(2.0)
+        self.said.clear()
+        self.busy()
+        m.key("n")
+        m.frame(FRAME, READY)
+        m.jobs.drain(2.0)
+        m.jobs.poll(current_step=m.step.id)   # PASS: "Step 1 done." then step 2's instruction
+        self.finish()
+        self.assertEqual(self.said, ["Step 1 done. Blue wire into terminal 3."])
+
+    def test_a_queued_instruction_for_an_older_step_is_replaced(self):
+        m = self.mentor()
+        self.busy()
+        m.start()   # step 1's instruction, queued
+        m._begin(1)   # the step moved on before it was said: step 2's instruction
+        self.finish()
+        self.assertEqual(self.said, ["Blue wire into terminal 3."])
+
+    def test_a_status_line_for_an_older_step_is_kept(self):
+        m = self.mentor()
+        self.busy()
+        m.start()
+        m._out("Step 1 done.")
+        m._begin(1)
+        self.finish()
+        self.assertEqual(self.said, ["Step 1 done. Blue wire into terminal 3."])
+
+    def test_a_line_being_said_is_never_merged_into(self):
+        m = self.mentor()
+        m.start()
+        self.speech.drain(2.0)
+        self.said.clear()
+        started = threading.Event()
+        m.speak = lambda t: (started.set(), self.hold.wait(2.0), self.said.append(t))
+        m._out("Step 1 done.")
+        started.wait(1.0)
+        m._out("Blue wire into terminal 3.")
+        self.finish()
+        self.assertEqual(self.said, ["Step 1 done.", "Blue wire into terminal 3."])

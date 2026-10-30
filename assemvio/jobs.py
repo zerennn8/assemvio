@@ -42,6 +42,7 @@ class Job:
     frame_id: str = None
     t_monotonic: float = None
     on_done: object = None
+    data: object = None   # the caller's own tags (speech: its text and whether it is an instruction)
     cancelled: bool = False
     started: bool = False
     polled: bool = False   # poll() has seen it finished, whether it was applied or dropped
@@ -76,10 +77,10 @@ class Worker:
 
     # ------------------------------------------------------------ any thread
 
-    def submit(self, kind, fn, step_id=None, frame_id=None, on_done=None, replace_queued=False):
+    def submit(self, kind, fn, step_id=None, frame_id=None, on_done=None, replace_queued=False, data=None):
         """replace_queued: cancel this kind's jobs that are queued but not started (speech, P4-4: the newest
         words replace words not yet said; words being said finish)."""
-        job = Job(next(self._ids), kind, fn, step_id, frame_id, self.clock(), on_done)
+        job = Job(next(self._ids), kind, fn, step_id, frame_id, self.clock(), on_done, data)
         with self._lock:
             if replace_queued:
                 for j in self._live:
@@ -89,6 +90,15 @@ class Worker:
             self._latest[kind] = job.job_id
         self._queue.put(job)
         return job
+
+    def take_queued(self, kind):
+        """Cancel this kind's jobs that are queued but not started and return them, oldest first, so the
+        caller can fold them into its next job (speech, P4b-3). A job already started is never taken."""
+        with self._lock:
+            taken = [j for j in self._live if j.kind == kind and not j.started and not j.cancelled]
+            for j in taken:
+                j.cancelled = True
+        return taken
 
     def cancel(self, job_id):
         """Mark a queued or running job cancelled. True if it was live and not cancelled already."""
