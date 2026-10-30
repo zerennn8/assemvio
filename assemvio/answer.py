@@ -2,7 +2,9 @@
 
 The verifier decides; Spark only explains (CLAUDE.md: code decides, models judge and explain). Spark gets
 the warped board crop, the plan step, what should be on the board after it (expected map), what both
-witnesses saw, and the verdict. Its reply goes through guard() (builder, Oct 29): every terminal the block
+witnesses saw, and the verdict; "expected" (the plan) and "observed" (the cross-check) are separate keys,
+never merged. Spark's words are only an answer: the status line, the step's completion and what a terminal
+holds are said and shown from templates over the verdict (mentor.say_instruction). Its reply goes through guard() (builder, Oct 29): every terminal the block
 has (config/terminal_block.json) may be named, but a sentence that pairs a part with a terminal must match
 the JSON, and a sentence with an unknown terminal or part is dropped whole. A sentence saying a step is
 done/passed/correct/complete/good to go is dropped unless that step's verdict is PASS. Two sentences at most; nothing
@@ -26,6 +28,9 @@ SYSTEM = (
     "step is done when the verdict says otherwise."
 )
 PART_WORDS = r"(?:(?:red|blue|black|green|yellow|white|orange|brown|grey|gray) wire|diode|resistor|LED|capacitor|battery holder)"
+# A sentence saying what a terminal holds NOW: it must match what was seen, never only the plan (P2-3).
+OCCUPANCY_RE = re.compile(r"\b(?:has|have|holds?|holding|contains?|containing|is in|are in|sits?|sitting|"
+                          r"there is|there's|see|sees|seen|saw|plugged|inserted|occupied)\b", re.IGNORECASE)
 TERMINAL_RE = re.compile(r"\b(?:terminal|slot|hole)s?\s+(\d+)\b|\bT(\d+)\b", re.IGNORECASE)
 PART_RE = re.compile(rf"\b{PART_WORDS}s?\b", re.IGNORECASE)
 # A claim that a step is finished. Only the verdict may say that: such a sentence survives only when the step it
@@ -40,7 +45,8 @@ def build_context(step, expected, look, verdict):
     seen = lambda o: {s: x.part for s, x in sorted(o.occupied.items())}
     return {
         "step": {"id": step.id, "instruction": step.instruction, "place": {s: p.part for s, p in step.place.items()}},
-        "expected_after_step": dict(expected),
+        "expected": dict(expected),   # the plan: what should be on the board after this step
+        # what the two witnesses saw (the cross-check), kept apart from the plan: never merged with "expected"
         "observed": None if look is None else {"camera": seen(look.sam), "colour_check": seen(look.colour)},
         "verdict": None if verdict is None else {"state": verdict.state, "reason": verdict.reason,
                                                  "errors": verdict.errors, "missing": verdict.missing},
@@ -48,14 +54,17 @@ def build_context(step, expected, look, verdict):
 
 
 def _pairs(context):
-    """{(slot, part)} the JSON supports: observed by either witness, expected, placed by the step, or named in
-    a verdict error. A sentence's contents claims must come from here."""
-    pairs = set(context["step"]["place"].items()) | set(context["expected_after_step"].items())
+    """({(slot, part)} seen, {(slot, part)} planned) that the JSON supports, kept apart (P2-3). Seen: either
+    witness, or the observed side of a verdict error. Planned: the step's placements, "expected", or the
+    expected side of a verdict error."""
+    seen, planned = set(), set(context["step"]["place"].items()) | set(context["expected"].items())
     for side in (context["observed"] or {}).values():
-        pairs |= set(side.items())
+        seen |= set(side.items())
     for e in (context["verdict"] or {}).get("errors", []):
-        pairs |= {(e["slot"], p) for p in (e.get("expected"), e.get("observed")) if isinstance(p, str)}
-    return {(s.upper(), p.lower()) for s, p in pairs}
+        seen |= {(e["slot"], e["observed"])} if isinstance(e.get("observed"), str) else set()
+        planned |= {(e["slot"], e["expected"])} if isinstance(e.get("expected"), str) else set()
+    norm = lambda ps: {(s.upper(), p.lower()) for s, p in ps}
+    return norm(seen), norm(planned)
 
 
 def _block_terminals():
@@ -63,13 +72,15 @@ def _block_terminals():
     return {f"T{i}" for i in range(1, Block.load().holes + 1)}
 
 
-def _keep(sentence, nameable, pairs, parts):
+def _keep(sentence, nameable, seen, planned, parts):
     terminals = {f"T{a or b}".upper() for a, b in TERMINAL_RE.findall(sentence)}
     named = {m.group(0).lower().rstrip("s") for m in PART_RE.finditer(sentence)}
     if terminals - nameable or named - parts:
         return False          # a terminal the block doesn't have, or a part nobody saw or planned
     if terminals and named:   # a contents claim: each part must sit in one of this sentence's terminals
-        return all(any((t, p) in pairs for t in terminals) for p in named)
+        fits = lambda pairs: all(any((t, p) in pairs for t in terminals) for p in named)
+        # what a terminal holds comes from the witnesses; plan talk ("needs", "goes in") from the plan
+        return fits(seen) or (not OCCUPANCY_RE.search(sentence) and fits(planned))
     return True
 
 
@@ -94,12 +105,13 @@ def _claims_done_wrongly(sentence, context):
 def guard(text, context, nameable=None):
     """At most 2 of text's sentences that hold up against the context; "not sure" if none do.
     nameable: terminals that may always be named (default T1..Tn from config/terminal_block.json)."""
-    pairs = _pairs(context)
+    seen, planned = _pairs(context)
+    pairs = seen | planned
     parts = {p for _, p in pairs}
     nameable = (nameable or _block_terminals()) | {s for s, _ in pairs} | {
         s.upper() for s in (context["verdict"] or {}).get("missing", [])}
     sentences = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
-    kept = [s for s in sentences if _keep(s, nameable, pairs, parts) and not _claims_done_wrongly(s, context)]
+    kept = [s for s in sentences if _keep(s, nameable, seen, planned, parts) and not _claims_done_wrongly(s, context)]
     return " ".join(kept[:2]) or NOT_SURE
 
 

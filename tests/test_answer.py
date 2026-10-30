@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from assemvio.answer import NOT_SURE, SYSTEM, answer, build_context, guard
+from assemvio.answer import messages_for
 from assemvio.budget import BudgetExceeded
 from assemvio.crosscheck import Look
 from assemvio.observe import Observation, Seen
@@ -30,7 +31,7 @@ CTX = build_context(STEP, EXPECTED, LOOK, VERDICT)
 class ContextTests(unittest.TestCase):
     def test_context_has_step_expected_observation_and_verdict(self):
         self.assertEqual(CTX["step"], {"id": 2, "instruction": "Blue wire into terminal 4.", "place": {"T4": "blue wire"}})
-        self.assertEqual(CTX["expected_after_step"], EXPECTED)
+        self.assertEqual(CTX["expected"], EXPECTED)
         self.assertEqual(CTX["observed"], {"camera": {"T2": "red wire", "T3": "blue wire"},
                                            "colour_check": {"T2": "red wire", "T3": "blue wire"}})
         self.assertEqual(CTX["verdict"]["state"], "FAIL")
@@ -137,6 +138,25 @@ STEP1 = Step(1, "Red wire into terminal 2.", {"T2": Placement("red wire")}, "vis
 FAIL1 = Verdict("FAIL", errors=[{"slot": "T2", "kind": "wrong_part", "expected": "red wire", "observed": "blue wire"}],
                 reason="mistake seen by both", expected={"T2": "red wire"})
 LOOK1 = Look(obs(T2="blue wire"), obs(T2="blue wire"))
+
+
+class ExpectedVsObservedTests(unittest.TestCase):
+    """P2-3: the plan ("expected") and what the witnesses saw ("observed") reach Spark as separate keys."""
+
+    def test_expected_and_observed_are_separate_and_never_merged(self):
+        ctx = build_context(STEP, EXPECTED, Look(obs(), obs()), VERDICT)
+        self.assertEqual(ctx["expected"], EXPECTED)
+        self.assertEqual(ctx["observed"], {"camera": {}, "colour_check": {}})   # nothing planned leaks in
+        self.assertNotIn("expected_after_step", ctx)
+        sent = json.loads(messages_for("q", ctx)[1]["content"].split("\n", 2)[2])
+        self.assertEqual(sent["expected"], EXPECTED)
+        self.assertEqual(sent["observed"], {"camera": {}, "colour_check": {}})
+
+    def test_an_occupancy_claim_needs_the_observation_not_the_plan(self):
+        # T4 should get the blue wire (expected), but nobody saw it there: "has" is an occupancy claim.
+        self.assertEqual(guard("Terminal 4 has the blue wire.", CTX), NOT_SURE)
+        self.assertEqual(guard("Terminal 4 needs the blue wire.", CTX), "Terminal 4 needs the blue wire.")
+        self.assertEqual(guard("Terminal 3 has the blue wire.", CTX), "Terminal 3 has the blue wire.")
 
 
 class CompletionClaimTests(unittest.TestCase):

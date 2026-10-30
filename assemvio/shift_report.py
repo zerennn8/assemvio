@@ -100,7 +100,7 @@ def _number_guard(text, allowed):
 
 def _guard_context(s):
     """answer.guard's context shape: the caught mistakes are the only terminal/part pairs prose may claim."""
-    return {"step": {"place": {}}, "expected_after_step": {}, "observed": None,
+    return {"step": {"place": {}}, "expected": {}, "observed": None,
             "verdict": {"errors": s["_errors"], "missing": []}}
 
 

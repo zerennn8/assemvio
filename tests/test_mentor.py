@@ -5,10 +5,12 @@ one real photo (test_photos/01_baseline.png, red in T2 and blue in T3, no hand).
 """
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 
+from assemvio.answer import answer
 from assemvio.board import Board
 from assemvio.block import BlockUnsure
 from assemvio.budget import BudgetExceeded
@@ -519,12 +521,29 @@ class MentorTests(unittest.TestCase):
         question, context, given_crop = got[0]
         self.assertEqual(question, "why isn't this step done?")
         self.assertEqual(context["step"]["id"], 1)
-        self.assertEqual(context["expected_after_step"], {"T2": "red wire"})
+        self.assertEqual(context["expected"], {"T2": "red wire"})
         self.assertEqual(context["observed"]["camera"], {"T2": "red wire", "T3": "blue wire"})
         self.assertEqual(context["verdict"]["state"], "FAIL")
         self.assertIs(given_crop, crop)
         self.assertEqual(self.said()[-1], "Terminal 3 has the blue wire.")
         self.assertEqual((m.last.state, m.k, self.perceive.calls), (state, k, 1))   # explaining changes nothing
+
+    def test_a_contradicting_spark_cannot_change_the_status_line(self):
+        # Spark says the step passed and claims a planned-but-unseen wire; the verdict says FAIL.
+        self.events = []
+        self.perceive = FakePerceive(self.events, look(T2="blue wire"))
+        m = Mentor(PLAN, perceive=self.perceive, speak=self.events.append,
+                   answer=lambda q, c, crop=None: answer(q, c, ask=lambda msgs, image=None: SimpleNamespace(
+                       text="Step 1 is done. Terminal 2 has the red wire.")))
+        m.start()
+        self.press_n(m)
+        status, verdict, said = m.status, m.last, self.said()[-1]
+        self.assertTrue(status.startswith("step 1: FAIL"))
+        self.assertEqual(m.ask("is it done?"), "not sure")
+        self.assertEqual((m.status, m.last, m.k), (status, verdict, 0))
+        m.key("r")                                         # the spoken status is the template, not Spark
+        self.assertEqual(self.said()[-1], said)
+        self.assertEqual(said, say_instruction(PLAN.steps[0], verdict))
 
     def test_ask_before_any_look(self):
         got = []
