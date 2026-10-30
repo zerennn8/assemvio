@@ -6,10 +6,20 @@ colour witness on the same frame, compared as crosscheck does. The narration dec
 "why" per step (compile_plan: Spark or Glimmer, one call). Code merges the two; where they contradict, the
 camera wins and says so. Any terminal the look is unsure of stops the learn: nothing is saved.
 """
-from . import hardware
-from .crosscheck import _colour_of, disagreements, merged
-from .plan import ALLOWED_COLOURS
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
 
+from . import hardware
+from .compile_text import compile_plan
+from .crosscheck import _colour_of, disagreements, merged
+from .plan import ALLOWED_COLOURS, Plan, PlanError, validate_plan
+
+log = logging.getLogger("assemvio.learn")
+ROOT = Path(__file__).resolve().parent.parent
+LEARNED_PLAN = ROOT / "config" / "plan_learned.json"
 LEARN_PROMPTS = tuple(f"{c} wire" for c in ALLOWED_COLOURS)[:3]   # one paid SAM call each
 
 
@@ -86,3 +96,77 @@ def merge(observed, compiled):
                           "verification": "visual", "why": ""})
             warnings.append(f"You didn't mention the {observed[t]} in {t}. Added it as step {len(steps)}.")
     return {"steps": [{"id": i, **s} for i, s in enumerate(steps, 1)]}, warnings
+
+
+@dataclass
+class Learned:
+    ok: bool
+    plan: dict = None
+    warnings: list = field(default_factory=list)
+    errors: list = field(default_factory=list)
+
+
+class Learner:
+    """Key L. start(frame, view): the gate's hand/marker check, then the one look; True if it can be trusted.
+    finish(narration): compile it (one call, none if empty), merge in code, validate. Nothing is saved
+    unless both validate_plan and Plan.from_dict(board) accept the merged plan.
+    look(frame, prompts) -> crosscheck.Look; speak(text) says it (and puts it on screen);
+    ask: compile_plan's backend (None = ASSEMVIO_COMPILER's choice)."""
+
+    def __init__(self, board, look, speak, ask=None, path=LEARNED_PLAN, clock=time.monotonic):
+        self.board, self.look, self.speak, self.ask, self.clock = board, look, speak, ask, clock
+        self.path = Path(path)
+        self.observed, self.lines = None, []
+
+    def start(self, frame, view):
+        self.observed, self.lines = None, []
+        if not view.ready:
+            self.speak(f"Can't look yet: {view.reason}. Press L again.")
+            return False
+        try:
+            look = self.look(frame, LEARN_PROMPTS)
+        except Exception as e:   # budget, block ends not sure, a bad frame: the demo carries on
+            log.info("learn look failed: %s: %s", type(e).__name__, e)
+            self.speak("I couldn't look. Press L again.")
+            return False
+        observed, unsure = observed_map(look)
+        log.info("learn look: observed %s, unsure %s", observed, unsure)
+        if unsure:
+            self.speak(unsure_message(unsure))
+            return False
+        self.observed = observed
+        return True
+
+    def finish(self, narration):
+        observed, self.observed = self.observed, None
+        if observed is None:
+            return Learned(False, errors=["press L first"])
+        compiled = {"steps": []}
+        if narration.strip():
+            try:
+                compiled = compile_plan(narration.strip(), self.board, ask=self.ask)
+            except Exception as e:   # CompileError, PlanError, the backend down or out of budget
+                return self._refuse([f"couldn't read the narration: {e}"])
+        plan, warnings = merge(observed, compiled)
+        for w in warnings:
+            self.speak(w)
+        errors = validate_plan(plan)
+        if not errors:
+            try:
+                Plan.from_dict(plan, self.board)   # slots on this board, no slot filled twice
+            except PlanError as e:
+                errors = [str(e)]
+        if errors:
+            return self._refuse(errors, warnings)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(plan, indent=1) + "\n")
+        tmp.replace(self.path)   # a crash mid-write never leaves half a plan behind
+        log.info("learned plan saved to %s", self.path)
+        return Learned(True, plan, warnings)
+
+    def _refuse(self, errors, warnings=()):
+        log.info("learn refused: %s", errors)
+        self.lines = list(errors)
+        self.speak(f"Plan not saved: {errors[0]}")
+        return Learned(False, None, list(warnings), list(errors))

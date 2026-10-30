@@ -1,9 +1,17 @@
 """assemvio/learn.py: key L, one look + typed narration -> config/plan_learned.json. Fakes only: no camera, no API."""
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
+from assemvio.board import Board
+from assemvio.budget import DailyBudget
 from assemvio.crosscheck import Look
-from assemvio.learn import LEARN_PROMPTS, merge, observed_map, unsure_message
+from assemvio.learn import LEARN_PROMPTS, Learner, merge, observed_map, unsure_message
+from assemvio.mentor import View
 from assemvio.observe import Observation, Seen
+from assemvio.plan import Plan
 
 
 def obs(parts, scores=None, occluded=()):
@@ -87,6 +95,118 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(plan["steps"], [{"id": 1, "instruction": "Tighten both screws.", "place": [],
                                           "verification": "human", "why": "So it can't pull out."}])
         self.assertEqual(warnings, ["You said red wire in T2, I didn't see it. Leaving it out."])
+
+
+ROOT = Path(__file__).resolve().parent.parent
+BOARD = Board.load(ROOT / "config" / "board_paper.json")
+CLEAR, HAND = View(True, "clear"), View(False, "hand in view")
+
+
+class Rig:
+    """A fake camera look and a fake compiler drawing from one fake daily ledger (DailyBudget on a temp file)."""
+
+    def __init__(self, tmp, sam, colour=None, scores=None, compiled=None):
+        self.ledger = DailyBudget(100, ledger=Path(tmp) / "calls.json", today=lambda: "2026-10-30")
+        self.look_result = look(sam, colour, scores)
+        self.compiled = compiled if compiled is not None else {"steps": []}
+        self.said, self.sam_calls, self.compile_calls = [], 0, 0
+        self.path = Path(tmp) / "plan_learned.json"
+
+    def look(self, frame, prompts):
+        for _ in prompts:   # one paid SAM call per prompt
+            self.ledger.spend("SAM")
+            self.sam_calls += 1
+        return self.look_result
+
+    def ask(self, messages, image=None, json_schema=None):
+        self.ledger.spend("compile")
+        self.compile_calls += 1
+        return SimpleNamespace(text=json.dumps(self.compiled), data=self.compiled)
+
+    def learner(self):
+        return Learner(BOARD, look=self.look, speak=self.said.append, ask=self.ask, path=self.path,
+                       clock=lambda: 100.0)
+
+
+def placed(slot, part, why=""):
+    s = {"id": 1, "instruction": f"{part} into terminal {slot[1:]}.", "place": [{"slot": slot, "part": part}],
+         "verification": "visual"}
+    if why:
+        s["why"] = why
+    return s
+
+
+class LearnerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def run_learn(self, rig, narration, view=CLEAR):
+        lr = rig.learner()
+        started = lr.start(object(), view)
+        return lr, started, (lr.finish(narration) if started else None)
+
+    def test_matching_narration_gives_the_right_plan(self):
+        compiled = {"steps": [placed("T2", "red wire", "Red is +."), placed("T3", "blue wire", "Blue returns.")]}
+        compiled["steps"][1]["id"] = 2
+        rig = Rig(self.tmp.name, {"T2": "red wire", "T3": "blue wire"}, compiled=compiled)
+        lr, started, result = self.run_learn(rig, "Red into 2 because it's plus, then blue into 3, the return.")
+        self.assertTrue(started)
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(result.plan, {"steps": [
+            {"id": 1, "instruction": "Red wire into terminal 2.", "place": [{"slot": "T2", "part": "red wire"}],
+             "verification": "visual", "why": "Red is +."},
+            {"id": 2, "instruction": "Blue wire into terminal 3.", "place": [{"slot": "T3", "part": "blue wire"}],
+             "verification": "visual", "why": "Blue returns."}]})
+        self.assertEqual(result.warnings, [])
+        self.assertEqual(json.loads(rig.path.read_text()), result.plan)   # saved, and it loads as a Plan
+        Plan.load(rig.path, BOARD)
+
+    def test_contradiction_keeps_observed_and_warns(self):
+        rig = Rig(self.tmp.name, {"T3": "red wire"}, compiled={"steps": [placed("T4", "red wire")]})
+        lr, _, result = self.run_learn(rig, "Red into terminal 4.")
+        self.assertTrue(result.ok)
+        self.assertEqual(result.plan["steps"][0]["place"], [{"slot": "T3", "part": "red wire"}])
+        self.assertIn("You said T4, I saw T3. Using T3.", result.warnings)
+        self.assertIn("You said T4, I saw T3. Using T3.", rig.said)
+
+    def test_unsure_saves_nothing_and_asks_for_a_fix(self):
+        rig = Rig(self.tmp.name, {"T3": "red wire"}, colour={"T3": "blue wire"})
+        lr, started, _ = self.run_learn(rig, "Red into 3.")
+        self.assertFalse(started)
+        self.assertEqual(rig.said, ["Not sure about terminal 3. Fix it and press L again."])
+        self.assertEqual(rig.compile_calls, 0)        # no narration is compiled for a look we don't trust
+        self.assertFalse(rig.path.exists())
+
+    def test_invalid_plan_saves_nothing_and_shows_the_errors(self):
+        # T7 is a real hole on the 8-way block but not a slot on the paper board: Plan.from_dict refuses it.
+        rig = Rig(self.tmp.name, {"T7": "red wire"})
+        lr, _, result = self.run_learn(rig, "")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("T7" in e for e in result.errors), result.errors)
+        self.assertEqual(lr.lines, result.errors)
+        self.assertFalse(rig.path.exists())
+
+    def test_hand_in_view_makes_no_call(self):
+        rig = Rig(self.tmp.name, {"T2": "red wire"})
+        lr, started, _ = self.run_learn(rig, "Red into 2.", view=HAND)
+        self.assertFalse(started)
+        self.assertEqual(rig.sam_calls, 0)
+        self.assertEqual(rig.said, ["Can't look yet: hand in view. Press L again."])
+
+    def test_one_learn_is_at_most_three_sam_calls_and_one_compile_call(self):
+        rig = Rig(self.tmp.name, {"T2": "red wire", "T5": "yellow wire"},
+                  compiled={"steps": [placed("T2", "red wire")]})
+        self.run_learn(rig, "Red into 2.")
+        self.assertEqual((rig.sam_calls, rig.compile_calls), (3, 1))
+        self.assertLessEqual(rig.ledger.used, 4)
+
+    def test_empty_narration_makes_no_compile_call(self):
+        rig = Rig(self.tmp.name, {"T2": "red wire"})
+        _, _, result = self.run_learn(rig, "  ")
+        self.assertEqual(rig.compile_calls, 0)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.plan["steps"][0]["place"], [{"slot": "T2", "part": "red wire"}])
 
 
 if __name__ == "__main__":
