@@ -2,7 +2,8 @@
 import json
 import math
 from dataclasses import dataclass
-from pathlib import Path
+
+from . import hardware
 
 VERIFICATIONS = {"visual", "human"}
 # Wire colours a plan may name (CLAUDE.md workpiece). Any other colour word in a part name is refused.
@@ -11,17 +12,11 @@ COLOUR_WORDS = ALLOWED_COLOURS + ("white", "orange", "brown", "grey", "gray", "p
 ANGLES = ("orientation_deg", "polarity_deg")
 
 
-def _terminals():
-    """T1..Tn from config/terminal_block.json's hole count."""
-    with open(Path(__file__).resolve().parent.parent / "config" / "terminal_block.json") as f:
-        return tuple(f"T{i}" for i in range(1, int(json.load(f)["holes"]) + 1))
-
-
 def validate_plan(plan, terminals=None):
     """Every reason plan (a plan dict, as loaded or as a model returned it) can't drive a build: a list of
     strings, empty if none. Never raises: anything malformed is an error in the list, not an exception.
-    terminals: allowed slot ids (default T1..Tn from config/terminal_block.json)."""
-    terminals = set(terminals if terminals is not None else _terminals())
+    terminals: allowed slot ids (default hardware.TERMINALS)."""
+    terminals = set(terminals if terminals is not None else hardware.TERMINALS)
     errors = []
     if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list) or not plan["steps"]:
         return ["plan needs a non-empty 'steps' list"]

@@ -1,0 +1,26 @@
+{
+  "_note": "Test fixture (P2-6): config/terminal_block.json with 5 holes instead of 8.",
+  "pitch_mm": 5.08,
+  "hole1_mm": 3.26,
+  "holes": 5,
+  "hsv_lo": [
+    35,
+    80,
+    50
+  ],
+  "hsv_hi": [
+    90,
+    255,
+    255
+  ],
+  "close_mm": 1.2,
+  "area_mm2": [
+    500,
+    1500
+  ],
+  "body_length_mm": 43.0,
+  "latch_mm": 5.0,
+  "latch_tol_mm": 1.5,
+  "end_tol_mm": 2.0,
+  "full_depth_frac": 0.8
+}

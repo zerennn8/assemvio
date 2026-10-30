@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import cv2
 import numpy as np
+from assemvio import hardware
 from assemvio.geometry import board_to_image
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,12 +26,12 @@ def draw_block(out, view, block, scale):
     L, D = pose.length_mm, pose.depth_mm
     body = [pose.p0, pose.p0 + L * pose.u, pose.p0 + L * pose.u - D * pose.n, pose.p0 - D * pose.n]
     cv2.polylines(out, [px(body)], True, color, 1, cv2.LINE_AA)
-    for i in range(1, block.holes + 1):
+    for i, name in enumerate(hardware.TERMINALS, 1):
         c = pose.hole_center(i, block)
         (a, b), (lx, ly) = px([c, c + 2 * pose.n]), px([c + 4 * pose.n])[0]
         cv2.line(out, tuple(a), tuple(b), color, 1, cv2.LINE_AA)
-        (tw, th), _ = cv2.getTextSize(f"T{i}", cv2.FONT_HERSHEY_SIMPLEX, 0.35, 1)
-        cv2.putText(out, f"T{i}", (lx - tw // 2, ly + th // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.35, color, 1, cv2.LINE_AA)
+        (tw, th), _ = cv2.getTextSize(name, cv2.FONT_HERSHEY_SIMPLEX, 0.35, 1)
+        cv2.putText(out, name, (lx - tw // 2, ly + th // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.35, color, 1, cv2.LINE_AA)
     if not pose.ok:
         x, y = px([pose.p0 - (D + 3) * pose.n])[0]
         cv2.putText(out, "holes not sure", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)

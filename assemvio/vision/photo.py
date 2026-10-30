@@ -4,6 +4,7 @@ Moved verbatim from scripts/ in the Assemvio rename; bodies unchanged."""
 from pathlib import Path
 import cv2
 import numpy as np
+from assemvio import hardware
 from assemvio.block import Block, BlockUnsure, assign, find_block
 from assemvio.normalize import normalize_paper, warp_board
 from assemvio.observe import (Observation, Seen, axis_projection, classify_color, is_wire,
@@ -102,7 +103,7 @@ def _draw_block(image, pose, block, px_per_mm, reach_mm=REACH_MM, bands=False):
     half = block.pitch_mm / 2
     if bands:
         band = out.copy()
-        for i in range(1, block.holes + 1):
+        for i, _ in enumerate(hardware.TERMINALS, 1):
             c = pose.hole_center(i, block)
             lane = [c - half * pose.u, c + half * pose.u, c + half * pose.u + reach_mm * pose.n,
                     c - half * pose.u + reach_mm * pose.n]
@@ -111,10 +112,10 @@ def _draw_block(image, pose, block, px_per_mm, reach_mm=REACH_MM, bands=False):
     end = pose.p0 + pose.length_mm * pose.u
     cv2.line(out, p(pose.p0), p(end), (0, 0, 0), 1)                                          # front edge
     cv2.line(out, p(pose.p0 + reach_mm * pose.n), p(end + reach_mm * pose.n), (0, 0, 200), 1)  # reach limit
-    for i in range(1, block.holes + 1):
+    for i, name in enumerate(hardware.TERMINALS, 1):
         c = pose.hole_center(i, block)
         cv2.line(out, p(c), p(c + 2 * pose.n), (0, 100, 0), 1)
-        cv2.putText(out, f"T{i}", p(c + (reach_mm + 3.5) * pose.n - 1.5 * pose.u), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+        cv2.putText(out, name, p(c + (reach_mm + 3.5) * pose.n - 1.5 * pose.u), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
                     (0, 100, 0), 1, cv2.LINE_AA)
     return out
 
