@@ -2,7 +2,10 @@
 
     say_instruction(step, verdict) -> words     the only place words are made (Muse Spark replaces it)
     ViewGate.assess(frame) -> View               may we spend a SAM call on this frame?
-    Mentor.key("n" | "?"), Mentor.frame(frame, view)
+    Mentor.key("n" | "r" | "c"), Mentor.frame(frame, view)
+
+Steps with verification "human" advance only on key c ("I confirmed it"); n never checks them with the camera,
+and no auto-advance (ahead-of-plan included) passes an unconfirmed one.
 
 Spending rules (builder's calls, Oct 28): SAM runs only after the worker says the step is done (key n), and
 only on a frame that has been still for STILL_S, shows all four markers, and has no hand on the board. Each
@@ -17,7 +20,7 @@ cost another call to say the same thing.
 """
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -250,6 +253,13 @@ class ViewGate:
 
 # ---------------------------------------------------------------- the step loop
 
+def _without(look, parts):
+    """look with every slot whose seen part is parts[slot] dropped from both witnesses."""
+    def drop(o):
+        return replace(o, occupied={s: v for s, v in o.occupied.items() if parts.get(s) != v.part})
+    return replace(look, sam=drop(look.sam), colour=drop(look.colour))
+
+
 class Mentor:
     """perceive(frame) -> crosscheck.Look: SAM's Observation (one paid call unless cached) and the colour
     witness's on the same frame; speak(text) blocks;
@@ -284,8 +294,12 @@ class Mentor:
         steps = self.plan.steps
         # Never jump over a step only the worker can confirm (verification "human"): stop just before it.
         stop = next((i for i in range(self.k + 1, len(steps)) if steps[i].verification == "human"), len(steps))
+        # Parts already placed for steps past that stop are not errors in E_j; leave them out of the jump check,
+        # or one built-ahead part beyond the confirm step would block the jump up to it.
+        beyond = {s: p.part for st in steps[stop:] for s, p in st.place.items()}
+        near = _without(look, beyond)
         for j in range(stop - 1, self.k, -1):
-            if self.make_verifier(self.plan, j).update(look).state == "PASS":
+            if self.make_verifier(self.plan, j).update(near).state == "PASS":
                 first, last = steps[self.k].id, steps[j].id
                 self._out(f"Steps {first} and {last} done." if j == self.k + 1 else f"Steps {first} to {last} done.")
                 if j + 1 < len(steps):
@@ -311,16 +325,33 @@ class Mentor:
         self._out(f"{done} done early. Now {now[:1].lower()}{now[1:]}")
         return True
 
+    def _confirm(self):
+        """Key c: the worker says they did a step the camera can't check. Advances exactly one step."""
+        if self.step.verification != "human":
+            self._out("This step is checked by the camera.")
+            return
+        self._out(f"Step {self.step.id} confirmed.")
+        if self.k + 1 < len(self.plan.steps):
+            self._begin(self.k + 1)
+        else:
+            self.done, self.status = True, "all steps done"
+            self._out("All steps done.")
+
     def _begin(self, k):
         self.k, self.verifier = k, self.make_verifier(self.plan, k)
         self.rechecks, self.wanted, self.last = 0, False, None
-        self.status = f"step {self.step.id}/{len(self.plan.steps)}: press n when done"
+        key = "c" if self.step.verification == "human" else "n"
+        self.status = f"step {self.step.id}/{len(self.plan.steps)}: press {key} when done"
         self._out(self.say(self.step))
 
     def key(self, ch):
         if self.done:
             return
-        if ch == "n":
+        if ch == "c":
+            self._confirm()
+        elif ch == "n" and self.step.verification == "human":
+            self._out("Press c when you have done it.")   # only the worker can confirm it; no camera call
+        elif ch == "n":
             self.wanted, self.rechecks = True, 0
             self.status = f"step {self.step.id}: waiting for a clear view"
         elif ch == "r":
@@ -339,7 +370,7 @@ class Mentor:
 
     def frame(self, frame, view):
         """Run a check if one is wanted and the view allows it. Returns the Verdict, or None."""
-        if self.done or not self.wanted or not view.ready:
+        if self.done or not self.wanted or not view.ready or self.step.verification == "human":
             return None
         self.wanted = False
         self.cue()   # returns at once; the tick plays while SAM runs
