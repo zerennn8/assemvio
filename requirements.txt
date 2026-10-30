@@ -9,5 +9,7 @@ meta-sam-parser==0.1.0
 sounddevice==0.5.6
 pynput==1.8.2
 pyttsx3==2.99
+# assemvio/voice/listener.py: Muse Voice Transcribe realtime endpoint (sync client; HTTPS_PROXY honoured since 15.0)
+websockets==15.0.1
 # assemvio/tts_piper.py: local neural TTS (GPL-3.0). Voice models go in voices/ (gitignored), each with its own license
 piper-tts==1.8.0
