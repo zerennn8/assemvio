@@ -102,6 +102,7 @@ def draw_message(out, text):
 
 
 ENTER, ESC, BACKSPACE = (10, 13), 27, 8
+NO_KEY = (-1, 255)   # cv2.waitKey(1) & 0xFF is 255 with no key; fakes return -1
 
 
 def _step_id(mentor):
@@ -112,7 +113,26 @@ def _step_id(mentor):
         return None
 
 
-def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None):
+# Spoken commands press the same keys (voice/intents.py). There is no QUIT in the grammar yet; if one is
+# added, it presses q like the rest.
+VOICE_KEYS = {"CHECK": "n", "REPEAT": "r", "CONFIRM": "c", "QUIT": "q"}
+
+
+def heard_keys(intent, transcript, typing):
+    """The keys one heard utterance presses, given what is being typed now. While a question, narration or
+    answer is being typed, the transcript is text, like typed letters: a spoken "check" is not a command
+    then. A key is an int; ("text", s) appends s to what is being typed, and is dropped if nothing is."""
+    kind = getattr(intent.kind, "value", intent.kind)
+    if kind in VOICE_KEYS:
+        return [ord(VOICE_KEYS[kind])]
+    if kind == "LEARN":   # L, then the words after "learn" start the narration; Enter still ends it
+        return [ord("L"), ("text", intent.text)]
+    if kind == "QUESTION":
+        return [ord("?"), ("text", intent.text), ENTER[0]]
+    return []
+
+
+def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, voice=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
@@ -122,7 +142,10 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     Returns 0 on q / Esc (Esc while a job runs cancels it instead), 1 if the camera stops.
 
     jobs (assemvio/jobs.Worker, the mentor's too): learn's look and compile run on it, and each frame polls it
-    first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job."""
+    first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job.
+
+    voice (voice/bridge.VoiceBridge, optional): on a frame with no key pressed, the next heard utterance
+    presses its keys (heard_keys), one per frame; a pressed key always goes first."""
     commands = {ord("n"): "n", ord("r"): "r", ord("c"): "c"}
     typing = None   # the question or narration so far, or None when not typing
     learning = False   # what is being typed: the narration (True) or a question (False)
@@ -130,6 +153,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     answering = False   # typing the answer to a learn question about an UNSURE terminal
     learn_no = []   # a learn look the worker didn't trust: this loop ends the narration it started on L
     learn_pending = []   # a finish that stopped for an answer: this loop starts asking
+    voiced = []   # keys the last heard utterance still has to press
 
     def looked(job):
         if job.error is not None or not job.result:
@@ -179,6 +203,17 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                         plan_lines=learner.showing if learner else None,
                         question=getattr(learner, "question", None) if answering else None))
         k = key()
+        if k in NO_KEY and voice is not None:
+            if not voiced:
+                heard = voice.take()
+                if heard is not None:
+                    voiced.extend(heard_keys(*heard, typing))
+            if voiced:
+                k = voiced.pop(0)
+        if isinstance(k, tuple):   # heard text: into whatever is being typed, else nowhere
+            if typing is not None and k[1]:
+                typing = f"{typing} {k[1]}" if typing.strip() else k[1]
+            continue
         if typing is not None:
             if k in ENTER:
                 if answering:
