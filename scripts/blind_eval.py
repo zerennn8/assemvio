@@ -10,6 +10,9 @@ Assemvio said (PASS, FAIL, UNKNOWN, UNSURE, VERIFYING, INCOMPLETE). time_s: seco
 A real mistake is placed != truth. Only FAIL counts as caught (on a mistake) or a false alarm (on a correct
 placement); UNKNOWN is counted on its own, never folded into either rate (builder's call to change).
     r_J = caught / real mistakes        a_J = false alarms / correct placements
+With --events logs/events.jsonl, each row's verdict comes from the event log instead (joined on step +
+timestamp within 1 s; rows with no logged verdict are listed and left out), and the log's own numbers per
+session (PASS / FAIL / UNSURE, time per step, mistakes caught) are printed first.
 These are the judge's measured rates for verifier.py's r_judge / a_judge placeholders. Small N: preliminary.
 Rows hold steps and parts only, never who built.
 """
@@ -18,7 +21,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # so `python scripts/blind_eval.py` finds the package
-from assemvio.blind_eval import EvalLog, read_log, report, summarize  # noqa: E402
+from assemvio.blind_eval import EvalLog, join_events, read_log, report, summarize  # noqa: E402
+from assemvio.events import read_events  # noqa: E402
+from assemvio.shift_report import event_stats, format_event_stats  # noqa: E402
 
 
 def main(argv=None):
@@ -33,9 +38,17 @@ def main(argv=None):
     lg.add_argument("--time", type=float, required=True, help="seconds the placement took")
     sm = sub.add_parser("summary", help="print counts and rates")
     sm.add_argument("path")
+    sm.add_argument("--events", help="event log (JSONL) to take verdicts from")
     args = ap.parse_args(argv)
     if args.cmd == "log":
         EvalLog(args.path).log(args.step, args.placed, args.truth, args.verdict, args.time)
+    elif args.events:
+        events = read_events(args.events)
+        print(format_event_stats(event_stats(events)))
+        rows, unmatched = join_events(read_log(args.path), events)
+        for r in unmatched:
+            print(f"no logged verdict: step {r['step']} at {r['timestamp']}")
+        print(report(summarize(rows)))
     else:
         print(report(summarize(read_log(args.path))))
     return 0

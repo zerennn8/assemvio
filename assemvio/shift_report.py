@@ -149,3 +149,73 @@ def shift_report(events, ask=None):
     if words:
         lines += ["", words]
     return "\n".join(lines[:MAX_LINES])
+
+
+# ---------------------------------------------------------------- the events.py log (EV-3)
+
+VERDICT_COUNTS = ("PASS", "FAIL", "UNSURE")
+
+
+def _session_stats(evs):
+    """Numbers for one session's events: code only, no Spark. UNKNOWN counts as UNSURE (neither is a pass);
+    VERIFYING and INCOMPLETE are in-progress states, not counted. Time per step: first event on the step id to
+    its last verdict, in t_monotonic seconds. A FAIL repeating the step's previous verdict's errors is one
+    mistake, as in _mistakes."""
+    counts = dict.fromkeys(VERDICT_COUNTS, 0)
+    first, last_verdict, prev, caught = {}, {}, {}, 0
+    for e in evs:
+        step = e["step_id"]
+        if step is None:
+            continue
+        first.setdefault(step, e["t_monotonic"])
+        if e["kind"] != "verdict":
+            continue
+        last_verdict[step] = e["t_monotonic"]
+        state = str(e["payload"].get("state", "")).upper()
+        state = "UNSURE" if state == "UNKNOWN" else state
+        if state in counts:
+            counts[state] += 1
+        key = json.dumps(e["payload"].get("errors", []), sort_keys=True) if state == "FAIL" else None
+        if key is not None and key != prev.get(step):
+            caught += 1
+        prev[step] = key
+    return {"verdicts": counts,
+            "time_per_step_s": {k: round(last_verdict[k] - first[k], 1) for k in sorted(last_verdict, key=str)},
+            "mistakes_caught": caught}
+
+
+def event_stats(events, session_id=None):
+    """{session_id: numbers} for events from events.read_events, one session never mixed into another; or,
+    with session_id, that session's numbers (zeros if it has no events)."""
+    if session_id is not None:
+        return _session_stats([e for e in events if e["session_id"] == session_id])
+    sessions = {}
+    for e in events:
+        sessions.setdefault(e["session_id"], []).append(e)
+    return {sid: _session_stats(evs) for sid, evs in sessions.items()}
+
+
+def format_event_stats(per_session):
+    lines = []
+    for sid, s in per_session.items():
+        v = s["verdicts"]
+        lines.append(f"session {sid}: PASS {v['PASS']}, FAIL {v['FAIL']}, UNSURE {v['UNSURE']}, "
+                     f"mistakes caught {s['mistakes_caught']}")
+        lines += [f"  step {k}: {t:g} s" for k, t in s["time_per_step_s"].items()]
+    return "\n".join(lines) or "no events"
+
+
+def main(argv=None):
+    """python -m assemvio.shift_report logs/events.jsonl: the numbers per session, no Spark call."""
+    import sys
+    from .events import read_events
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 1:
+        print("usage: python -m assemvio.shift_report EVENTS.jsonl")
+        return 2
+    print(format_event_stats(event_stats(read_events(args[0]))))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

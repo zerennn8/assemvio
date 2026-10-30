@@ -117,3 +117,40 @@ def format_score_table(frames):
     lines += [f"{k:<10}{c[k]:>6}" for k in OUTCOMES]
     lines.append(f"N = {len(frames)} frames: preliminary, not a measured rate.")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- join to the events.py log (EV-3)
+
+JOIN_TOL_S = 1.0
+
+
+def _when(stamp):
+    return datetime.fromisoformat(str(stamp))
+
+
+def join_events(rows, events, tol_s=JOIN_TOL_S):
+    """Join CSV rows (read_log) to verdict events (events.read_events) on step id + wall time: a row takes the
+    nearest verdict on its step within tol_s seconds of its timestamp, each verdict used once. The row's
+    verdict becomes the logged one; the human labels (placed, truth) stay. Returns (joined rows, unmatched)."""
+    verdicts = [e for e in events if e["kind"] == "verdict"]
+    used, joined, unmatched = set(), [], []
+    for r in rows:
+        t = _when(r["timestamp"])
+        best = None
+        for i, e in enumerate(verdicts):
+            if i in used or str(e["step_id"]) != str(r["step"]):
+                continue
+            try:
+                gap = abs((_when(e["t_wall"]) - t).total_seconds())
+            except ValueError:
+                continue
+            if gap <= tol_s and (best is None or gap < best[0]):
+                best = (gap, i)
+        if best is None:
+            unmatched.append(r)
+            continue
+        used.add(best[1])
+        e = verdicts[best[1]]
+        state = str(e["payload"].get("state", "")).upper()
+        joined.append(dict(r, verdict=state, t_wall=e["t_wall"], session_id=e["session_id"]))
+    return joined, unmatched
