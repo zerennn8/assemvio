@@ -295,12 +295,16 @@ class Mentor:
     def _out(self, text, instruction=False):
         """Say text. With a speech lane (P4b-3), lines still queued are never dropped: they and this one
         become one utterance, in order, each said once. The only line replaced is a queued instruction for
-        an older step: that step is over, so its instruction is stale. A line already being said finishes."""
+        an older step: that step is over, so its instruction is stale. A line already being said finishes, and a
+        line identical to one being said right now is dropped (LX-4)."""
         if self.speech is None:
             self.message = text
             self.speak(text)
             return
         step_id = self.step.id
+        now = self.speech.running("speak")
+        if now is not None and text in (line for line, _, _ in now.data or ()):
+            return   # already being said: saying it again right after would only repeat it
         lines = []
         for job in self.speech.take_queued("speak"):
             for line, was_instruction, sid in job.data:

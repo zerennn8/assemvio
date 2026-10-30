@@ -8,6 +8,7 @@ camera wins and says so. Any terminal the look is unsure of stops the learn: not
 """
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +22,7 @@ log = logging.getLogger("assemvio.learn")
 ROOT = Path(__file__).resolve().parent.parent
 LEARNED_PLAN = ROOT / "config" / "plan_learned.json"
 DEMO_PLAN = ROOT / "config" / "plan_demo.json"   # the rehearsed plan: learn mode never writes it
+MAX_WORDS = 8   # a spoken line is short; anything longer goes on screen only
 SHOW_S = 5.0   # the learned plan (or why it wasn't saved) stays on screen this long
 LEARN_PROMPTS = tuple(f"{c} wire" for c in ALLOWED_COLOURS)[:3]   # one paid SAM call each
 
@@ -90,9 +92,9 @@ def merge(observed, compiled):
                 warnings.append(f"You said {slot}, I saw {alt}. Using {alt}.")
             elif slot in observed and slot not in used:
                 alt = slot
-                warnings.append(f"You said {part} in {slot}, I saw {observed[slot]}. Using {observed[slot]}.")
+                warnings.append(f"{slot} has {observed[slot]}, not {part}.")
             else:
-                warnings.append(f"You said {part} in {slot}, I didn't see it. Leaving it out.")
+                warnings.append(f"No {part} in {slot}. Left it out.")
                 continue
             used.add(alt)
             slots.append(alt)
@@ -104,7 +106,7 @@ def merge(observed, compiled):
         if t not in used:
             steps.append({"instruction": _instruction(t, observed[t]), "place": [{"slot": t, "part": observed[t]}],
                           "verification": "visual", "why": ""})
-            warnings.append(f"You didn't mention the {observed[t]} in {t}. Added it as step {len(steps)}.")
+            warnings.append(f"Added {observed[t]} in {t} as step {len(steps)}.")
     return {"steps": [{"id": i, **s} for i, s in enumerate(steps, 1)]}, warnings
 
 
@@ -137,19 +139,32 @@ class Learner:
         """The lines to draw big on screen now: the learned plan, or the errors, for SHOW_S after a learn."""
         return self.lines if self.clock() < self.until else []
 
+    def _say(self, text):
+        """Speak text, whole sentences only and at most MAX_WORDS words in all: a long line is cut after the last
+        sentence that fits (the full text belongs on screen, via _show)."""
+        out, count = [], 0
+        for sentence in re.findall(r"[^.!?]+[.!?]?", text):
+            n = len(sentence.split())
+            if count + n > MAX_WORDS:
+                break
+            out.append(sentence.strip())
+            count += n
+        self.speak(" ".join(out) if out else " ".join(text.split()[:MAX_WORDS]))
+
     def _show(self, lines):
         self.lines, self.until = list(lines), self.clock() + SHOW_S
 
     def start(self, frame, view):
         self.observed, self.lines, self.unsure = None, [], []
         if not view.ready:
-            self.speak(f"Can't look yet: {view.reason}. Press L again.")
+            self._say("Can't look yet. Press L again.")
+            self._show([f"Can't look yet: {view.reason}."])   # the reason is long: on screen, not spoken
             return False
         try:
             look = self.look(frame, LEARN_PROMPTS)
         except Exception as e:   # budget, block ends not sure, a bad frame: the demo carries on
             log.info("learn look failed: %s: %s", type(e).__name__, e)
-            self.speak("I couldn't look. Press L again.")
+            self._say("I couldn't look. Press L again.")
             return False
         observed, unsure = observed_map(look)
         log.info("learn look: observed %s, unsure %s", observed, unsure)
@@ -198,7 +213,7 @@ class Learner:
         if camera_only:
             warnings = []   # merge's "you didn't mention" lines would blame a narration we never read
         for w in warnings:
-            self.speak(w)
+            self._say(w)
         errors = validate_plan(plan)
         if not errors:
             try:
@@ -213,16 +228,15 @@ class Learner:
         tmp.replace(self.path)   # a crash mid-write never leaves half a plan behind
         log.info("learned plan saved to %s", self.path)
         n = len(plan["steps"])
-        said = f"Learned {n} step{'s' if n != 1 else ''}" + (" from the camera." if camera_only else ".")
-        if camera_only:
-            said = f"Couldn't use narration. {said}"
-        self.speak(said)
-        self._show(([said] if camera_only else []) + [
+        steps = f"{n} step{'s' if n != 1 else ''}"
+        # Spoken: just the count. The plan itself, and why the narration wasn't used, are on screen only.
+        self._say(f"Camera only. Learned {steps}." if camera_only else f"Learned {steps}.")
+        self._show(([f"Couldn't use narration. Learned {steps} from the camera."] if camera_only else []) + [
             f"{s['id']}. {s['instruction']}" + (f"  Why: {s['why']}" if s.get("why") else "") for s in plan["steps"]])   # after speaking, so the 5 s start once the voice is done
         return Learned(True, plan, warnings)
 
     def _refuse(self, errors, warnings=()):
         log.info("learn refused: %s", errors)
-        self.speak(f"Plan not saved: {errors[0]}")
+        self._say("Plan not saved.")
         self._show(errors)
         return Learned(False, None, list(warnings), list(errors))
