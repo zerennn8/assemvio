@@ -20,6 +20,8 @@ from .plan import ALLOWED_COLOURS, Plan, PlanError, validate_plan
 log = logging.getLogger("assemvio.learn")
 ROOT = Path(__file__).resolve().parent.parent
 LEARNED_PLAN = ROOT / "config" / "plan_learned.json"
+DEMO_PLAN = ROOT / "config" / "plan_demo.json"   # the rehearsed plan: learn mode never writes it
+SHOW_S = 5.0   # the learned plan (or why it wasn't saved) stays on screen this long
 LEARN_PROMPTS = tuple(f"{c} wire" for c in ALLOWED_COLOURS)[:3]   # one paid SAM call each
 
 
@@ -116,7 +118,17 @@ class Learner:
     def __init__(self, board, look, speak, ask=None, path=LEARNED_PLAN, clock=time.monotonic):
         self.board, self.look, self.speak, self.ask, self.clock = board, look, speak, ask, clock
         self.path = Path(path)
-        self.observed, self.lines = None, []
+        if self.path.resolve() == DEMO_PLAN.resolve():
+            raise ValueError(f"learn mode never overwrites {DEMO_PLAN.name}")
+        self.observed, self.lines, self.until = None, [], 0.0
+
+    @property
+    def showing(self):
+        """The lines to draw big on screen now: the learned plan, or the errors, for SHOW_S after a learn."""
+        return self.lines if self.clock() < self.until else []
+
+    def _show(self, lines):
+        self.lines, self.until = list(lines), self.clock() + SHOW_S
 
     def start(self, frame, view):
         self.observed, self.lines = None, []
@@ -163,10 +175,14 @@ class Learner:
         tmp.write_text(json.dumps(plan, indent=1) + "\n")
         tmp.replace(self.path)   # a crash mid-write never leaves half a plan behind
         log.info("learned plan saved to %s", self.path)
+        n = len(plan["steps"])
+        self.speak(f"Learned {n} step{'s' if n != 1 else ''}.")
+        self._show(f"{s['id']}. {s['instruction']}" + (f"  Why: {s['why']}" if s.get("why") else "")
+                   for s in plan["steps"])   # after speaking, so the 5 s start once the voice is done
         return Learned(True, plan, warnings)
 
     def _refuse(self, errors, warnings=()):
         log.info("learn refused: %s", errors)
-        self.lines = list(errors)
         self.speak(f"Plan not saved: {errors[0]}")
+        self._show(errors)
         return Learned(False, None, list(warnings), list(errors))
