@@ -30,7 +30,7 @@ from pathlib import Path
 
 import cv2
 
-from .budget import DailyBudget, check_enabled
+from .budget import DailyBudget, check_enabled, effective_cap
 
 log = logging.getLogger("assemvio.spark")
 
@@ -117,7 +117,7 @@ class SparkClient:
             load_dotenv(ROOT / ".env")
             env = os.environ
         self._env, self._post, self.cache_dir, self.clock = env, post, Path(cache_dir), clock
-        self.budget = DailyBudget(max_calls, self.cache_dir / "calls.json", **({"today": today} if today else {}))
+        self.budget = DailyBudget(effective_cap("spark", max_calls, env), self.cache_dir / "calls.json", **({"today": today} if today else {}))
 
     def __repr__(self):
         return f"SparkClient(model={MODEL!r}, calls today={self.budget.used}/{self.budget.max_calls})"

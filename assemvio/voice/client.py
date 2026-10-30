@@ -32,7 +32,7 @@ from typing import Callable
 
 import requests
 
-from ..budget import BudgetExceeded, DailyBudget, check_enabled
+from ..budget import BudgetExceeded, DailyBudget, check_enabled, effective_cap
 from .audio import audio_hash
 from .config import API_MAX_BODY_BYTES, VoiceConfig
 
@@ -57,7 +57,7 @@ class TranscribeClient:
         self._lock = threading.Lock()
         # Today's calls live in the ledger every paid client shares, so SAM and voice draw from one
         # MAX_API_CALLS pool and a restart doesn't reset it. _calls only counts this process's calls.
-        self.budget = DailyBudget(config.max_api_calls, config.ledger)
+        self.budget = DailyBudget(effective_cap("voice", config.max_api_calls), config.ledger)
         self._calls = 0
 
     # ---- budget -------------------------------------------------------------
@@ -68,7 +68,7 @@ class TranscribeClient:
 
     @property
     def calls_remaining(self) -> int:
-        return max(self.config.max_api_calls - self.budget.used, 0)
+        return max(self.budget.max_calls - self.budget.used, 0)
 
     def _reserve_call(self) -> bool:
         """Claim one slot of the budget before sending. Released again on 429/no response."""
@@ -151,7 +151,7 @@ class TranscribeClient:
                 log.error(
                     "MAX_API_CALLS=%d reached for today; no more API calls. "
                     "If you didn't expect this, tell Zeren (possible usage spike).",
-                    self.config.max_api_calls,
+                    self.budget.max_calls,
                 )
                 return None
 
@@ -178,10 +178,9 @@ class TranscribeClient:
                 return None
 
             log.info("transcribe API call %.2f s (HTTP %d, %s, call %d/%d today)",
-                     elapsed, resp.status_code, mode, self.budget.used, self.config.max_api_calls)
-            if self.calls_remaining <= max(self.config.max_api_calls // 5, 1):
-                log.warning("Only %d API calls left (MAX_API_CALLS=%d)",
-                            self.calls_remaining, self.config.max_api_calls)
+                     elapsed, resp.status_code, mode, self.budget.used, self.budget.max_calls)
+            if self.calls_remaining <= max(self.budget.max_calls // 5, 1):
+                log.warning("Only %d API calls left (cap %d)", self.calls_remaining, self.budget.max_calls)
 
             if not resp.ok:
                 log.error("Transcribe failed: HTTP %d %s", resp.status_code, (resp.text or "")[:300])

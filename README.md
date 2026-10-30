@@ -60,6 +60,10 @@ Every test is synthetic or replays cached responses: no camera, no microphone, n
 | `ASSEMVIO_GLIMMER_MODEL` | Ollama tag for Glimmer | `muse-glimmer:30b-q4_K_M` |
 | `ASSEMVIO_GLIMMER_GPU_LAYERS` | Layers Ollama puts on the GPU (`num_gpu`) | Ollama's choice |
 | `ASSEMVIO_PIPER_MODEL` | Piper `.onnx` voice for offline TTS | `voices/en_US-lessac-medium.onnx` |
+| `ASSEMVIO_API_MAX_CALLS` | Global kill switch and ceiling on every provider's daily calls. `0`: SAM, Spark, Glimmer and voice make no request (`ApiDisabled`) | `50` |
+| `ASSEMVIO_SAM_MAX` | Daily SAM 3.1 calls; effective cap = min(this, global, `MAX_API_CALLS`) | global cap |
+| `ASSEMVIO_SPARK_MAX` | Daily Muse Spark calls; effective cap = min(this, global, 50) | global cap |
+| `ASSEMVIO_VOICE_MAX` | Daily Voice Transcribe calls; effective cap = min(this, global, `MAX_API_CALLS`) | global cap |
 
 The pre-rename names (old prefix, same suffix) still work for now and log a one-line deprecation warning
 (`assemvio/config_env.py`). Keys and budgets (`META_API_KEY`, `MAX_API_CALLS`, `VOICE_*`) are read from `.env`.

@@ -28,7 +28,7 @@ import numpy as np
 from meta_sam_parser import (ResponsesStreamError, decode_mask_to_raster, image_segmentation_format,
                              parse_responses_stream)
 
-from .budget import BUDGET_ENV, BudgetExceeded, DailyBudget, check_enabled  # noqa: F401  (BudgetExceeded re-exported)
+from .budget import BUDGET_ENV, BudgetExceeded, DailyBudget, check_enabled, effective_cap  # noqa: F401  (BudgetExceeded re-exported)
 from .observe import Detection
 
 URL = "https://api.meta.ai/v1/responses"
@@ -103,7 +103,8 @@ class SamClient:
             load_dotenv(ROOT / ".env")
             env = os.environ
         self._env, self._post, self.cache_dir, self.clock = env, post, Path(cache_dir), clock
-        self.budget = DailyBudget(int(env.get(BUDGET_ENV, 0) or 0), self.cache_dir / "calls.json",
+        self.budget = DailyBudget(effective_cap("sam", int(env.get(BUDGET_ENV, 0) or 0), env),
+                                  self.cache_dir / "calls.json",
                                   **({"today": today} if today else {}))
         self.latencies = []    # seconds, one per real request this process
 

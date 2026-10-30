@@ -19,6 +19,8 @@ LEDGER = ROOT / "cache" / "sam" / "calls.json"     # gitignored
 # 0 means no request at all, raised as ApiDisabled before any HTTP.
 GLOBAL_ENV = "ASSEMVIO_API_MAX_CALLS"
 DEFAULT_GLOBAL_CAP = 50
+# Per-provider daily caps. Unset: only the global cap (and the provider's older limit, if any) applies.
+PROVIDER_ENV = {"sam": "ASSEMVIO_SAM_MAX", "spark": "ASSEMVIO_SPARK_MAX", "voice": "ASSEMVIO_VOICE_MAX"}
 
 
 class BudgetExceeded(Exception):
@@ -30,6 +32,7 @@ class ApiDisabled(BudgetExceeded):
 
 
 def _int_env(name, default, environ):
+    """A non-negative int from an ASSEMVIO_* variable; unset or blank gives default."""
     raw = config_env.get(name, None, environ)
     if raw is None or not str(raw).strip():
         return default
@@ -41,6 +44,14 @@ def _int_env(name, default, environ):
 
 def global_cap(environ=None):
     return _int_env(GLOBAL_ENV, DEFAULT_GLOBAL_CAP, environ)
+
+
+def effective_cap(provider, older=None, environ=None):
+    """min(provider cap, global cap), and the provider's older limit (MAX_API_CALLS, Spark's 50) when given."""
+    if provider not in PROVIDER_ENV:
+        raise ValueError(f"unknown provider {provider!r}: one of {sorted(PROVIDER_ENV)}")
+    caps = [global_cap(environ), _int_env(PROVIDER_ENV[provider], None, environ), older]
+    return min(c for c in caps if c is not None)
 
 
 def check_enabled(what="API call", environ=None):
