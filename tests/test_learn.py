@@ -420,3 +420,16 @@ class SpeechTests(unittest.TestCase):
         lr._say("One two three. Four five six seven. Eight nine ten.")
         lr._say("a b c d e f g h i j")
         self.assertEqual(rig.said, ["One two three. Four five six seven.", "a b c d e f g h"])
+
+
+class ZoomedOutTests(unittest.TestCase):
+    def test_l_is_refused_with_no_sam_call_and_the_zoom_is_named(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        rig = Rig(tmp.name, {"T2": "red wire"})
+        lr = rig.learner()
+        started = lr.start(object(), View(False, "Camera zoomed out: fix zoom", zoomed_out=True))
+        self.assertFalse(started)
+        self.assertEqual((rig.sam_calls, rig.ledger.used), (0, 0))
+        self.assertEqual(rig.said, ["Camera zoomed out: fix zoom"])
+        self.assertEqual(lr.showing, ["Camera zoomed out: fix zoom"])
