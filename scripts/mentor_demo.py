@@ -89,8 +89,9 @@ def main(argv=None):
     except RigError as e:
         print(f"FAIL: {e}")
         return 1
-    jobs = Worker()   # SAM, Spark, speech and learn run here; the window never waits on them (P4)
-    mentor = Mentor(plan, perceive=check, speak=speak, cue=tick, jobs=jobs)
+    jobs = Worker()   # SAM, Spark and learn run here; the window never waits on them (P4)
+    speech = Worker(name="assemvio-speech")   # words never wait behind a SAM call (P4b-2)
+    mentor = Mentor(plan, perceive=check, speak=speak, cue=tick, jobs=jobs, speech=speech)
     # learn mode's words go on screen big and into the speech queue, as the mentor's do
     learner = Learner(board, look=learn_look, speak=mentor._out)
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
@@ -100,6 +101,7 @@ def main(argv=None):
                    key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs)
     finally:
         jobs.stop()
+        speech.stop()
         log.info("timings (ms):\n%s", TIMINGS.table())
         cap.release()
         cv2.destroyAllWindows()

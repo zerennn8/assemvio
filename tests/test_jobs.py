@@ -489,3 +489,84 @@ class LearnTypingTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("cancel", calls)
         self.assertNotIn(("finish", "x"), calls)
+
+
+class SpeechLaneTests(unittest.TestCase):
+    """P4b-2: speech has its own worker thread + queue; SAM, Spark and learn stay on the perception lane."""
+
+    def setUp(self):
+        self.perception, self.speech = Worker(), Worker(name="assemvio-speech")
+        self.addCleanup(self.perception.stop)
+        self.addCleanup(self.speech.stop)
+
+    def test_speech_starts_within_100_ms_while_a_3_s_sam_job_runs(self):
+        sam_started, hold, spoke = threading.Event(), threading.Event(), {}
+        self.addCleanup(hold.set)
+
+        def sam(frame):
+            sam_started.set()
+            hold.wait(3.0)
+            return look(T2="red wire")
+        m = Mentor(PLAN, perceive=sam, speak=lambda t: spoke.setdefault(t, (time.perf_counter(),
+                                                                         threading.current_thread().name)),
+                   jobs=self.perception, speech=self.speech)
+        m.start()
+        self.speech.drain(2.0)
+        spoke.clear()
+        m.key("n")
+        m.frame(FRAME, READY)
+        self.assertTrue(sam_started.wait(1.0))
+        t0 = time.perf_counter()
+        m.key("r")   # repeat the instruction while SAM is busy
+        deadline = time.perf_counter() + 1.0
+        while len(spoke) < 1 and time.perf_counter() < deadline:
+            time.sleep(0.005)
+        when, thread = spoke["Red wire into terminal 2."]
+        self.assertEqual(thread, "assemvio-speech")
+        self.assertFalse(hold.is_set())   # SAM still running
+        self.assertLess(max(0.0, when - t0) * 1000, 100)
+
+    def test_sam_spark_and_learn_stay_on_the_perception_lane(self):
+        names = []
+        rec = lambda: names.append(threading.current_thread().name)
+        m = Mentor(PLAN, perceive=lambda f: (rec(), look())[1], speak=lambda t: None,
+                   answer=lambda q, c, crop=None: (rec(), "ok")[1], jobs=self.perception, speech=self.speech)
+        m.start()
+        m.key("n")
+        m.frame(FRAME, READY)
+        m.ask("why?")
+        self.perception.drain(2.0)
+        self.assertEqual(names, ["assemvio-worker", "assemvio-worker"])
+
+    def test_the_mic_is_zeroed_while_the_speech_lane_speaks(self):
+        import tempfile
+        from assemvio.tts_piper import PiperSpeak
+        from assemvio.voice import mic_state
+        model = Path(tempfile.mkdtemp()) / "voice.onnx"
+        model.write_bytes(b"")
+        muted = []
+
+        class Voice:
+            def synthesize(self, text):
+                return [text]
+        speak = PiperSpeak(model, load=lambda p: Voice(),
+                           play=lambda chunks, first: (first(), muted.append(mic_state.mic_muted())))
+        m = Mentor(PLAN, perceive=lambda f: look(), speak=speak, jobs=self.perception, speech=self.speech)
+        m.start()
+        self.speech.drain(2.0)
+        self.assertEqual(muted, [True])
+
+    def test_each_job_records_how_long_it_waited_to_start(self):
+        from assemvio.perf import Timings
+        tm = Timings()
+        w = Worker(timings=tm, name="assemvio-speech")
+        self.addCleanup(w.stop)
+        w.submit("speak", lambda: None)
+        w.drain(2.0)
+        self.assertEqual(tm.report()["speak_wait"][0], 1)
+
+    def test_jobs_without_on_done_do_not_pile_up_for_poll(self):
+        for _ in range(5):
+            self.speech.submit("speak", lambda: None)
+        self.speech.drain(2.0)
+        self.assertEqual(self.speech.poll(), [])

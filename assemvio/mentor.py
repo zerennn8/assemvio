@@ -275,12 +275,15 @@ class Mentor:
     say(step, verdict) -> text; cue() starts a short sound without blocking, right before each SAM call. The plan's steps run in order; done is True after the last one passes.
 
     jobs (assemvio/jobs.Worker, optional): SAM, Spark and speech run on its thread and frame() / ask() return
-    at once; results are applied when the camera loop calls jobs.poll(). Without it, every call blocks."""
+    at once; results are applied when the camera loop calls jobs.poll(). Without it, every call blocks.
+    speech (another Worker, optional; P4b-2): speech gets its own lane, so words never wait behind a SAM call.
+    Without it, speech shares jobs' lane."""
 
     def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
-                 make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic, jobs=None):
+                 make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic, jobs=None, speech=None):
         self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
         self.jobs, self.pending = jobs, None   # pending: the SAM job in flight, if any
+        self.speech = speech if speech is not None else jobs
         self.clock = clock
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
         if answer is None:
@@ -291,11 +294,11 @@ class Mentor:
 
     def _out(self, text):
         self.message = text   # on screen at once, even while the voice is still queued
-        if self.jobs is None:
+        if self.speech is None:
             self.speak(text)
         else:
             # speak() mutes the mic itself (voice/mic_state), on whichever thread says it
-            self.jobs.submit("speak", lambda: self.speak(text), replace_queued=True)
+            self.speech.submit("speak", lambda: self.speak(text), replace_queued=True)
 
     @property
     def step(self):

@@ -165,6 +165,8 @@ class Worker:
             if not job.started:   # cancelled before it started: never run
                 self._finish(job)
                 continue
+            # how long it queued: for speech, the start latency the worker hears (P4b-4)
+            self.timings.add(f"{job.kind}_wait", (self.clock() - job.t_monotonic) * 1000)
             try:
                 with self.timings.timed(job.kind):
                     job.result = job.fn()
@@ -177,5 +179,8 @@ class Worker:
         with self._lock:
             if job in self._live:
                 self._live.remove(job)
-        self._done.put(job)
+        if job.on_done is None:
+            job.polled = True   # nothing to apply (speech): don't keep it for a poll that may never come
+        else:
+            self._done.put(job)
         job.finished.set()
