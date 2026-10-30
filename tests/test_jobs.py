@@ -345,3 +345,65 @@ class CancelTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(frames), 8)   # the first Esc cancelled; the second quit
         self.assertEqual(m.k, 0)   # the cancelled check never counted
+
+
+class SpeakQueueTests(unittest.TestCase):
+    """P4-4: speak() runs on the worker; a new message cancels one that is queued but not started."""
+
+    def setUp(self):
+        self.w = Worker()
+        self.addCleanup(self.w.stop)
+
+    def test_a_new_message_cancels_a_queued_one_but_not_the_one_being_said(self):
+        said, started, hold = [], threading.Event(), threading.Event()
+
+        def speak(text):
+            started.set()
+            hold.wait(2.0)
+            said.append(text)
+        a = self.w.submit("speak", lambda: speak("one"), replace_queued=True)
+        started.wait(1.0)
+        b = self.w.submit("speak", lambda: speak("two"), replace_queued=True)
+        c = self.w.submit("speak", lambda: speak("three"), replace_queued=True)
+        hold.set()
+        self.assertTrue(self.w.drain(2.0))
+        self.assertEqual(said, ["one", "three"])
+        self.assertEqual((a.cancelled, b.cancelled, c.cancelled), (False, True, False))
+
+    def test_replacing_speech_leaves_other_kinds_queued(self):
+        hold, ran = threading.Event(), []
+        self.w.submit("sam", hold.wait)
+        self.w.submit("spark", lambda: ran.append("spark"))
+        self.w.submit("speak", lambda: ran.append("speak"), replace_queued=True)
+        hold.set()
+        self.w.drain(2.0)
+        self.assertEqual(ran, ["spark", "speak"])
+
+    def test_the_mentor_says_only_its_latest_words_when_the_worker_is_busy(self):
+        hold, said = threading.Event(), []
+        self.w.submit("sam", hold.wait)   # the worker is busy: the start message waits in the queue
+        m = Mentor(PLAN, perceive=lambda f: look(), speak=said.append, jobs=self.w)
+        m.start()
+        m.key("r")   # repeat: the same instruction again, replacing the queued one
+        m._out("Terminal 2 is empty: add red wire.")
+        hold.set()
+        self.w.drain(2.0)
+        self.assertEqual(said, ["Terminal 2 is empty: add red wire."])
+        self.assertEqual(m.message, "Terminal 2 is empty: add red wire.")
+
+    def test_the_mic_is_zeroed_while_the_worker_speaks(self):
+        import tempfile
+        from assemvio.tts_piper import PiperSpeak
+        from assemvio.voice import mic_state
+        model = Path(tempfile.mkdtemp()) / "voice.onnx"
+        model.write_bytes(b"")
+        muted = []
+
+        class Voice:
+            def synthesize(self, text):
+                return [text]
+        speak = PiperSpeak(model, load=lambda p: Voice(),
+                           play=lambda chunks, first: (first(), muted.append(mic_state.mic_muted())))
+        self.w.submit("speak", lambda: speak("Red wire into terminal 2."), replace_queued=True)
+        self.w.drain(2.0)
+        self.assertEqual(muted, [True])

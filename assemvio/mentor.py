@@ -294,7 +294,8 @@ class Mentor:
         if self.jobs is None:
             self.speak(text)
         else:
-            self.jobs.submit("speak", lambda: self.speak(text))
+            # speak() mutes the mic itself (voice/mic_state), on whichever thread says it
+            self.jobs.submit("speak", lambda: self.speak(text), replace_queued=True)
 
     @property
     def step(self):
