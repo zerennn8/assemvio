@@ -4,7 +4,8 @@ The verifier decides; Spark only explains (CLAUDE.md: code decides, models judge
 the warped board crop, the plan step, what should be on the board after it (expected map), what both
 witnesses saw, and the verdict. Its reply goes through guard() (builder, Oct 29): every terminal the block
 has (config/terminal_block.json) may be named, but a sentence that pairs a part with a terminal must match
-the JSON, and a sentence with an unknown terminal or part is dropped whole. Two sentences at most; nothing
+the JSON, and a sentence with an unknown terminal or part is dropped whole. A sentence saying a step is
+done/passed/correct/complete/good to go is dropped unless that step's verdict is PASS. Two sentences at most; nothing
 left means "not sure". Any failure (no budget, HTTP error) answers "not sure".
 """
 import json
@@ -27,6 +28,11 @@ SYSTEM = (
 PART_WORDS = r"(?:(?:red|blue|black|green|yellow|white|orange|brown|grey|gray) wire|diode|resistor|LED|capacitor|battery holder)"
 TERMINAL_RE = re.compile(r"\b(?:terminal|slot|hole)s?\s+(\d+)\b|\bT(\d+)\b", re.IGNORECASE)
 PART_RE = re.compile(rf"\b{PART_WORDS}s?\b", re.IGNORECASE)
+# A claim that a step is finished. Only the verdict may say that: such a sentence survives only when the step it
+# is about passed (P2-2). A "not"/"n't"/"never"/"no" before the word makes it the opposite claim, which stays.
+DONE_RE = re.compile(r"\b(?:done|pass(?:ed|es)?|correct|complete[ds]?|finished|good to go)\b", re.IGNORECASE)
+NEGATION_RE = re.compile(r"\b(?:not|never|no)\b|n't\b", re.IGNORECASE)
+STEP_RE = re.compile(r"\bsteps?\s+(\d+)\b", re.IGNORECASE)
 
 
 def build_context(step, expected, look, verdict):
@@ -67,6 +73,24 @@ def _keep(sentence, nameable, pairs, parts):
     return True
 
 
+def _claims_done_wrongly(sentence, context):
+    """True if the sentence says a step is done while the verdict doesn't back it: the current step (named or
+    not) needs a PASS; an earlier step already passed; a later step was never checked. A context with no step
+    id (shift_report's whole-shift counts) has no step verdict to check against, so this never fires there."""
+    current = context["step"].get("id")
+    if current is None:
+        return False
+    for m in DONE_RE.finditer(sentence):
+        if NEGATION_RE.search(sentence[:m.start()]):
+            continue
+        ids = {int(i) for i in STEP_RE.findall(sentence)}
+        if any(i > current for i in ids):
+            return True
+        if (not ids or current in ids) and (context["verdict"] or {}).get("state") != "PASS":
+            return True
+    return False
+
+
 def guard(text, context, nameable=None):
     """At most 2 of text's sentences that hold up against the context; "not sure" if none do.
     nameable: terminals that may always be named (default T1..Tn from config/terminal_block.json)."""
@@ -75,7 +99,7 @@ def guard(text, context, nameable=None):
     nameable = (nameable or _block_terminals()) | {s for s, _ in pairs} | {
         s.upper() for s in (context["verdict"] or {}).get("missing", [])}
     sentences = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
-    kept = [s for s in sentences if _keep(s, nameable, pairs, parts)]
+    kept = [s for s in sentences if _keep(s, nameable, pairs, parts) and not _claims_done_wrongly(s, context)]
     return " ".join(kept[:2]) or NOT_SURE
 
 
