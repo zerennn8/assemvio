@@ -12,11 +12,11 @@ Check its license (MODEL_CARD) and fill the voice license field in assemvio/voic
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from pathlib import Path
 
+from . import config_env
 from .voice import mic_state
 
 log = logging.getLogger("assemvio.voice")
@@ -27,7 +27,8 @@ DEFAULT_MODEL = ROOT / "voices" / "en_US-lessac-medium.onnx"   # voices/ is giti
 
 
 def model_path():
-    return Path(os.environ[MODEL_ENV]) if os.environ.get(MODEL_ENV) else DEFAULT_MODEL
+    value = config_env.get(MODEL_ENV)
+    return Path(value) if value else DEFAULT_MODEL
 
 
 def load_voice(path):
