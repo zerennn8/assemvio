@@ -15,6 +15,9 @@ Rows hold steps and parts only, never who built.
 """
 import argparse
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # so `python scripts/blind_eval.py` finds the package
 from assemvio.blind_eval import EvalLog, read_log, report, summarize  # noqa: E402
 
 

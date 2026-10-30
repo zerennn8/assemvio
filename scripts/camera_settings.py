@@ -16,10 +16,10 @@ import argparse
 import sys
 from pathlib import Path
 
-from assemvio.camera import CAMERA_CONFIG, DEFAULT_SIZE, measure_baseline_w, save  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/camera_settings.py` finds the package
+from assemvio.camera import CAMERA_CONFIG, DEFAULT_SIZE, measure_baseline_w, save  # noqa: E402
 
 
 def main(argv):
