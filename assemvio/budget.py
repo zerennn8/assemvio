@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -26,6 +27,21 @@ _locks_guard = threading.Lock()
 def _lock_for(path):
     with _locks_guard:
         return _locks.setdefault(path.resolve(), threading.Lock())
+
+
+REPLACE_TRIES, REPLACE_WAIT_S = 5, 0.02
+
+
+def _replace(src, dst):
+    """os.replace, retried on PermissionError: on Windows another process holding the ledger open (a second
+    client mid-read, antivirus) makes it fail briefly. After REPLACE_TRIES the error is raised."""
+    for attempt in range(1, REPLACE_TRIES + 1):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if attempt == REPLACE_TRIES:
+                raise
+            time.sleep(REPLACE_WAIT_S)
 
 
 class BudgetExceeded(Exception):
@@ -73,7 +89,7 @@ class DailyBudget:
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(json.dumps(data, indent=1) + "\n")
-            os.replace(tmp, self.ledger)
+            _replace(tmp, self.ledger)
         except BaseException:
             os.unlink(tmp)
             raise
