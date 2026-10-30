@@ -16,6 +16,7 @@ from pathlib import Path
 from . import hardware
 from .compile_text import compile_plan
 from .crosscheck import _colour_of, disagreements
+from .events import log_event
 from .plan import ALLOWED_COLOURS, Plan, PlanError, validate_plan
 
 log = logging.getLogger("assemvio.learn")
@@ -264,6 +265,7 @@ class Learner:
         tmp.replace(self.path)   # a crash mid-write never leaves half a plan behind
         log.info("learned plan saved to %s", self.path)
         n = len(plan["steps"])
+        log_event("learn", None, steps=n)
         steps = f"{n} step{'s' if n != 1 else ''}"
         # Spoken: just the count. The plan itself, and why the narration wasn't used, are on screen only.
         self._say(f"Camera only. Learned {steps}." if camera_only else f"Learned {steps}.")

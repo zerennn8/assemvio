@@ -95,6 +95,12 @@ def configure(path, session_id=None):
         return _current
 
 
+def start_session(logs_dir, session_id=None):
+    """configure() on logs_dir/<session_id>.jsonl, one file per run (a fresh 12-hex id if none is given)."""
+    session_id = session_id or uuid.uuid4().hex[:12]
+    return configure(Path(logs_dir) / f"{session_id}.jsonl", session_id)
+
+
 def log_event(kind, step_id, **payload):
     """One-line call site for the mentor: log_event("verdict", step.id, state=v.state). A no-op until
     configure() is called, so tests and tools that never configure write nothing."""

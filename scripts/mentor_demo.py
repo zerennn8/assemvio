@@ -26,7 +26,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from assemvio import config_env  # noqa: E402
+from assemvio import config_env, events  # noqa: E402
 from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
@@ -96,6 +96,7 @@ def main(argv=None):
     mentor = Mentor(plan, perceive=check, speak=speak, cue=tick, jobs=jobs, speech=speech)
     # learn mode's words go on screen big and into the speech queue, as the mentor's do
     learner = Learner(board, look=learn_look, speak=mentor._out)
+    log.info("event log: %s", events.start_session(ROOT / "logs").path)   # logs/<session>.jsonl, gitignored
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
     try:
