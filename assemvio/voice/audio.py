@@ -80,6 +80,9 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
 
 def _lowpass(x: np.ndarray, cutoff: float, taps: int = 101) -> np.ndarray:
     """Windowed-sinc FIR low-pass; ``cutoff`` in cycles/sample (0 < cutoff < 0.5)."""
+    # np.convolve "same" returns max(len(x), taps) samples, so a clip shorter than the filter would grow.
+    # An odd filter no longer than the clip keeps the length (and stays centred).
+    taps = max(1, min(taps, len(x) if len(x) % 2 else len(x) - 1))
     n = np.arange(taps) - (taps - 1) / 2
     h = 2 * cutoff * np.sinc(2 * cutoff * n) * np.hamming(taps)
     h /= h.sum()

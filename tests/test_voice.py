@@ -683,3 +683,16 @@ class RecorderTests(VoiceTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResampleShortClipTests(unittest.TestCase):
+    """Clips shorter than the 101-tap anti-alias filter still come back round(n * new / old) samples long."""
+
+    def test_lengths(self):
+        for n in (0, 1, 10, 1000):
+            for old, new in ((48_000, 16_000), (44_100, 16_000), (8_000, 16_000)):
+                with self.subTest(n=n, old=old, new=new):
+                    x = np.random.default_rng(n).standard_normal(n).astype(np.float32)
+                    out = audio.resample(x, old, new)
+                    self.assertEqual(len(out), round(n * new / old))
+                    self.assertEqual(out.dtype, np.float32)
