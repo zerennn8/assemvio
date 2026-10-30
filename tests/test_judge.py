@@ -3,12 +3,12 @@ import unittest
 
 import numpy as np
 
-from knowforge.gate import ChangeGate
-from knowforge.judge import Judge
-from knowforge.loop import CheckLoop
-from knowforge.observe import Observation, Seen
-from knowforge.plan import Plan
-from knowforge.verifier import StepVerifier
+from assemvio.gate import ChangeGate
+from assemvio.judge import Judge
+from assemvio.loop import CheckLoop
+from assemvio.observe import Observation, Seen
+from assemvio.plan import Plan
+from assemvio.verifier import StepVerifier
 from tests.synth import H_MM, IDENTITY, W, board, vertical_in
 
 

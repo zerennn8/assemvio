@@ -1,17 +1,17 @@
-"""knowforge/answer.py: Spark explains what the verifier decided; a guard keeps it to what was seen or planned."""
+"""assemvio/answer.py: Spark explains what the verifier decided; a guard keeps it to what was seen or planned."""
 import json
 import unittest
 from types import SimpleNamespace
 
 import numpy as np
 
-from knowforge.answer import NOT_SURE, SYSTEM, answer, build_context, guard
-from knowforge.budget import BudgetExceeded
-from knowforge.crosscheck import Look
-from knowforge.observe import Observation, Seen
-from knowforge.plan import Placement, Step
-from knowforge.spark import SparkError
-from knowforge.verifier import Verdict
+from assemvio.answer import NOT_SURE, SYSTEM, answer, build_context, guard
+from assemvio.budget import BudgetExceeded
+from assemvio.crosscheck import Look
+from assemvio.observe import Observation, Seen
+from assemvio.plan import Placement, Step
+from assemvio.spark import SparkError
+from assemvio.verifier import Verdict
 
 STEP = Step(2, "Blue wire into terminal 4.", {"T4": Placement("blue wire")}, "visual")
 EXPECTED = {"T2": "red wire", "T4": "blue wire"}

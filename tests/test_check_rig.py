@@ -4,7 +4,7 @@ import unittest
 import cv2
 import numpy as np
 
-from knowforge.board import Board
+from assemvio.board import Board
 from scripts.check_rig import RigError, rig_rho
 from scripts.make_markers import DPI
 from scripts.make_paper_board import BOARD_ORIGIN_MM, board_dict, build_page

@@ -1,6 +1,6 @@
 import unittest
 
-from knowforge.observe import observe
+from assemvio.observe import observe
 from tests.synth import IDENTITY, board, det, vertical_in
 
 

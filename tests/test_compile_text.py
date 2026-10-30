@@ -1,12 +1,12 @@
-"""knowforge/compile_text.py: expert narration -> plan JSON (plan_example.json format), schema-checked."""
+"""assemvio/compile_text.py: expert narration -> plan JSON (plan_example.json format), schema-checked."""
 import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from knowforge.board import Board
-from knowforge.compile_text import PLAN_SCHEMA, SYSTEM, CompileError, check_schema, compile_plan
-from knowforge.plan import PlanError
+from assemvio.board import Board
+from assemvio.compile_text import PLAN_SCHEMA, SYSTEM, CompileError, check_schema, compile_plan
+from assemvio.plan import PlanError
 
 ROOT = Path(__file__).resolve().parent.parent
 BOARD = Board.load(ROOT / "config" / "board_paper.json")

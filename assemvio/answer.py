@@ -11,7 +11,7 @@ import json
 import logging
 import re
 
-log = logging.getLogger("knowforge.answer")
+log = logging.getLogger("assemvio.answer")
 
 NOT_SURE = "not sure"
 # Builder, Oct 29: the JSON (what the code saw and decided) wins for terminals and the verdict; the image is

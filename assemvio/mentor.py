@@ -29,7 +29,7 @@ from .budget import BudgetExceeded
 from .normalize import normalize_paper, warp_board
 from .crosscheck import DISAGREE, CrossCheckVerifier
 
-log = logging.getLogger("knowforge.mentor")
+log = logging.getLogger("assemvio.mentor")
 
 MAX_RECHECKS = 1      # per n press (builder, Oct 29): one more look when SAM and colour disagree.
 STILL_S = 1.0         # the frame must have been still this long before SAM sees it

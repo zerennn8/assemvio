@@ -17,7 +17,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/make_paper_board.py` finds the packages
-from knowforge.board import ARUCO_DICT  # noqa: E402
+from assemvio.board import ARUCO_DICT  # noqa: E402
 from scripts.make_markers import (BLACK, DPI, PAPERS_MM, WHITE, _ruler, _text, mm,  # noqa: E402
                                   write_pdf)
 
@@ -94,7 +94,7 @@ def build_page():
         img[y0:y0 + side, x0:x0 + side] = cv2.aruco.generateImageMarker(dictionary, k, side)
 
     # Title above the board, outside the markers' white margin.
-    _text(img, "Knowforge paper board", *_px(0, -22), scale=1.4)
+    _text(img, "Assemvio paper board", *_px(0, -22), scale=1.4)
     _text(img, f"DICT_4X4_50 ids 0-3, {MARKER_MM} mm markers. Print at 100% / Actual size", *_px(0, -14), scale=0.8)
 
     _rect(img, *STRIP_BODY)

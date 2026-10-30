@@ -19,7 +19,7 @@ from collections import Counter, defaultdict
 
 from .answer import NOT_SURE, guard
 
-log = logging.getLogger("knowforge.shift_report")
+log = logging.getLogger("assemvio.shift_report")
 
 MAX_LINES = 30
 SYSTEM = ("You write a short end-of-shift note for a supervisor of new workers wiring terminal blocks. "

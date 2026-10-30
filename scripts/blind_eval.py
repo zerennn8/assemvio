@@ -5,7 +5,7 @@
     python scripts/blind_eval.py summary eval/nov2.csv
 
 placed: what the novice actually put in (observer writes it). truth: what the plan wanted there. verdict: what
-Knowforge said (PASS, FAIL, UNKNOWN, VERIFYING, INCOMPLETE). time_s: seconds the placement took.
+Assemvio said (PASS, FAIL, UNKNOWN, VERIFYING, INCOMPLETE). time_s: seconds the placement took.
 
 A real mistake is placed != truth. Only FAIL counts as caught (on a mistake) or a false alarm (on a correct
 placement); UNKNOWN is counted on its own, never folded into either rate (builder's call to change).

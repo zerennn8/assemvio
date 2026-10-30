@@ -32,7 +32,7 @@ import cv2
 
 from .budget import DailyBudget
 
-log = logging.getLogger("knowforge.spark")
+log = logging.getLogger("assemvio.spark")
 
 URL = "https://api.meta.ai/v1/chat/completions"
 MODEL = "muse-spark-1.3"

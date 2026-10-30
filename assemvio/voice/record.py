@@ -23,7 +23,7 @@ import numpy as np
 from . import mic_state
 from .config import RECORD_SAMPLE_RATE
 
-log = logging.getLogger("knowforge.voice")
+log = logging.getLogger("assemvio.voice")
 
 BLOCK_SECONDS = 0.03
 PRE_ROLL_S = 0.3

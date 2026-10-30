@@ -4,7 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.board import Board, estimate_homography, render_markers
+from assemvio.board import Board, estimate_homography, render_markers
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "board.json"
 

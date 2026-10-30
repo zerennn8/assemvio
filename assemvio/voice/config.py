@@ -1,4 +1,4 @@
-"""Settings for knowforge.voice.
+"""Settings for assemvio.voice.
 
 Secrets come only from the repo's ``.env`` file (never from code). The API key
 is never logged and never shown in ``repr``.
@@ -22,7 +22,7 @@ from dotenv import dotenv_values
 
 from ..budget import LEDGER
 
-log = logging.getLogger("knowforge.voice")
+log = logging.getLogger("assemvio.voice")
 
 # From Meta's official docs (dev.meta.ai/docs/speech-to-text), checked 2026-10-28.
 API_URL = "https://api.meta.ai/v1/asr/transcribe"
@@ -35,7 +35,7 @@ RECORD_SAMPLE_RATE = 16_000  # contract: record mono 16-bit 16 kHz
 DEFAULT_MAX_API_CALLS = 0  # CLAUDE.md rule 1: no stated budget means zero calls
 DEFAULT_SILENCE_DBFS = -42.0
 
-# knowforge/voice/config.py -> repo root is two levels above the package dir.
+# assemvio/voice/config.py -> repo root is two levels above the package dir.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE_DIR = REPO_ROOT / "cache" / "voice"
 
@@ -83,7 +83,7 @@ class VoiceConfig:
     api_key: str | None = field(default=None, repr=False)
     max_api_calls: int = DEFAULT_MAX_API_CALLS
     cache_dir: Path = DEFAULT_CACHE_DIR
-    ledger: Path = LEDGER  # the daily call count shared with every other paid client (knowforge/budget.py)
+    ledger: Path = LEDGER  # the daily call count shared with every other paid client (assemvio/budget.py)
     silence_dbfs: float = DEFAULT_SILENCE_DBFS
     keywords: tuple[str, ...] = ()
     api_url: str = API_URL

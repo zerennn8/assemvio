@@ -9,14 +9,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.board import Board
-from knowforge.block import BlockUnsure
-from knowforge.budget import BudgetExceeded
-from knowforge.crosscheck import Look
-from knowforge.mentor import Mentor, Stillness, View, ViewGate, find_board, say_instruction
-from knowforge.observe import Observation, Seen
-from knowforge.plan import Plan
-from knowforge.verifier import Verdict
+from assemvio.board import Board
+from assemvio.block import BlockUnsure
+from assemvio.budget import BudgetExceeded
+from assemvio.crosscheck import Look
+from assemvio.mentor import Mentor, Stillness, View, ViewGate, find_board, say_instruction
+from assemvio.observe import Observation, Seen
+from assemvio.plan import Plan
+from assemvio.verifier import Verdict
 from scripts import make_paper_board as mpb
 
 ROOT = Path(__file__).resolve().parent.parent

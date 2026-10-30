@@ -1,4 +1,4 @@
-"""knowforge/tts_piper.py: Piper behind speak(text), with the old voice as fallback. Fake voice and player: no
+"""assemvio/tts_piper.py: Piper behind speak(text), with the old voice as fallback. Fake voice and player: no
 model file, no audio device."""
 import os
 import tempfile
@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from knowforge import tts_piper
-from knowforge.voice import mic_state
+from assemvio import tts_piper
+from assemvio.voice import mic_state
 
 
 class FakeVoice:

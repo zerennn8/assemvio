@@ -21,7 +21,7 @@ from .record import CANCELLED, OK, record_push_to_talk
 from .schema import Transcript, Utterance
 from .tts import speak  # noqa: F401  (re-exported)
 
-log = logging.getLogger("knowforge.voice")
+log = logging.getLogger("assemvio.voice")
 
 # Long narrations are split into chunks under the API's 10-minute limit,
 # cut at the quietest 30 ms within the last 10 s of each chunk.

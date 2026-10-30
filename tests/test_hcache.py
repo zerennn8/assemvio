@@ -5,8 +5,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.board import Board
-from knowforge.hcache import MAX_ZONE_SHIFT_MM, HomographyCache, zone_shift_mm
+from assemvio.board import Board
+from assemvio.hcache import MAX_ZONE_SHIFT_MM, HomographyCache, zone_shift_mm
 from scripts import check_rig
 from scripts.check_rig import render_overlay, rig_report, run_live
 from scripts.make_paper_board import board_dict

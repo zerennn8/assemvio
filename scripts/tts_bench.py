@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from knowforge import tts_piper   # noqa: E402
+from assemvio import tts_piper   # noqa: E402
 
 LINES = ("Step 2 done. Blue wire next.",
          "Move red wire from terminal 3 to 2. Then press n so I can check it again for us.")
@@ -39,7 +39,7 @@ def main(argv=None):
             ok = "OK" if len(line) > 30 or f < TARGET_S else "OVER TARGET"
             print(f"piper  {len(line):3d} chars  first audio {f:.2f} s  total {statistics.median(totals):.2f} s  {ok}")
     if args.old:
-        from knowforge.voice.tts import speak as old
+        from assemvio.voice.tts import speak as old
         for line in LINES:
             t = time.perf_counter()
             old(line)

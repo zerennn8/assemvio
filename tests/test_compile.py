@@ -1,10 +1,10 @@
 """Plan from geometry: what appeared on the board between two "next" marks is that step's placement."""
 import unittest
 
-from knowforge.compile import compile_plan
-from knowforge.observe import Observation, Seen, observe
-from knowforge.plan import Plan, PlanError
-from knowforge.verifier import StepVerifier
+from assemvio.compile import compile_plan
+from assemvio.observe import Observation, Seen, observe
+from assemvio.plan import Plan, PlanError
+from assemvio.verifier import StepVerifier
 from tests.synth import IDENTITY, board, det
 
 

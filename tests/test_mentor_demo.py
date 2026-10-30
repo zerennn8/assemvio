@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from knowforge.mentor import View
+from assemvio.mentor import View
 from scripts.mentor_demo import run
 
 
@@ -86,7 +86,7 @@ class OverlayTests(unittest.TestCase):
     """render() draws the detected block outline and T1-T8 at each hole on the live view."""
 
     def setUp(self):
-        from knowforge.block import Block, BlockPose
+        from assemvio.block import Block, BlockPose
         self.block = Block.load()
         self.H = np.diag([5.0, 5.0, 1.0])                  # board mm -> camera px: 5 px/mm, no offset
         self.pose = BlockPose(np.array([64.0, 92.0]), np.array([1.0, 0.0]), np.array([0.0, 1.0]),

@@ -1,8 +1,8 @@
 """Synthetic scenes for tests: a small board drawn at 1 px = 1 mm, so H is the identity."""
 import numpy as np
 
-from knowforge.board import Board
-from knowforge.observe import Detection
+from assemvio.board import Board
+from assemvio.observe import Detection
 
 W, H_MM = 100, 60
 IDENTITY = np.eye(3)

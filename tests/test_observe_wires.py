@@ -6,8 +6,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.board import Board
-from knowforge.observe import classify_color, observe
+from assemvio.board import Board
+from assemvio.observe import classify_color, observe
 from tests.synth import H_MM, IDENTITY, W, board, det
 
 # Small insertion zones near the top of each slot (slots are 20 x 20 mm; see tests/synth.py).

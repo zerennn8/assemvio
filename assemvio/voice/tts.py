@@ -19,7 +19,7 @@ import time
 
 from . import mic_state
 
-log = logging.getLogger("knowforge.voice")
+log = logging.getLogger("assemvio.voice")
 
 SPEECH_RATE_WPM = 175
 

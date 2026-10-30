@@ -18,8 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from knowforge import voice  # noqa: E402
-from knowforge.voice.api import get_client  # noqa: E402
+from assemvio import voice  # noqa: E402
+from assemvio.voice.api import get_client  # noqa: E402
 
 CANNED_REPLY = "Next, take the red wire and push it into slot three."
 

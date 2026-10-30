@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.board import Board
+from assemvio.board import Board
 from scripts import check_rig
 from scripts.check_rig import (RigError, list_cameras, main, open_camera, render_overlay, rig_report,
                                rig_rho, run_live)

@@ -8,7 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.board import ARUCO_DICT, Board
+from assemvio.board import ARUCO_DICT, Board
 from scripts.make_markers import DPI, build_page, write_pdf
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "board.json"
