@@ -359,6 +359,16 @@ class Mentor:
     def start(self):
         self._begin(0)
 
+    def load_plan(self, plan):
+        """Run this plan from step 1 now (a plan just learned): no restart. A SAM or Spark job still in flight
+        belonged to the old plan's step and is cancelled, so its answer can never land on a new step with the
+        same id. Camera loop thread only, like every other change of the mentor's state."""
+        if self.jobs is not None:
+            self.jobs.cancel_kinds(("sam", "spark"))
+        self.pending, self.plan, self.done, self.last_look = None, plan, False, None
+        self._out("Using the learned plan.")
+        self._begin(0)
+
     def _ahead(self, look, v):
         """The worker built ahead of the plan. Code decides, on this same look, with each later step's own
         verifier: if step j's cumulative E_j passes, steps k..j are all done ("Steps 1 and 2 done.") and the

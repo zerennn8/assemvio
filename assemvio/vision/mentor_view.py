@@ -135,15 +135,22 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             learn_no.append(job)
 
     def finished(job):
-        if job.error is None and getattr(job.result, "pending", False):
-            learn_pending.append(job)
+        """The learner's finish came back (camera thread): ask the next question, or run the saved plan."""
+        if job.error is None:
+            use(job.result)
+
+    def use(result):
+        if getattr(result, "pending", False):
+            learn_pending.append(result)
+        elif getattr(result, "loaded", None) is not None and hasattr(mentor, "load_plan"):
+            mentor.load_plan(result.loaded)
 
     def compile_now(text=None):
         """The learner's finish: on the worker's learn_compile lane if there is one, else here."""
         if jobs is not None:
             jobs.submit("learn_compile", lambda: learner.finish(text), step_id=_step_id(mentor), on_done=finished)
-        elif getattr(learner.finish(text), "pending", False):
-            learn_pending.append(None)
+        else:
+            use(learner.finish(text))
     while True:
         if t_frame is not None:   # "frame": all the loop did with the last frame, keys included; not the camera wait
             TIMINGS.add("frame", (TIMINGS.clock() - t_frame) * 1000)

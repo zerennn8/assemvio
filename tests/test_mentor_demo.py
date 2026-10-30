@@ -276,6 +276,61 @@ class RealLearnerTests(unittest.TestCase):
         self.assertEqual(plan["steps"][0]["place"], [{"slot": "T3", "part": "yellow wire"}])
         self.assertEqual(len(self.looks), 1)
 
+    def drive_with(self, mentor, learner, script, max_s=10.0):
+        import time
+        steps = iter(script)
+        cur = [next(steps, ord("q"))]
+        t0 = time.monotonic()
+
+        class Cap:
+            def read(self):
+                time.sleep(0.002)
+                return time.monotonic() - t0 < max_s, np.zeros((4, 4, 3), np.uint8)
+
+        def key():
+            k = cur[0]() if callable(cur[0]) else cur[0]
+            if k != -1:
+                cur[0] = next(steps, ord("q"))
+            return k
+        return run(Cap(), FakeGate(), mentor, show=lambda img: None, key=key, status=lambda: "",
+                   learner=learner, jobs=self.jobs)
+
+    def test_a_learned_plan_is_the_current_plan_at_step_1_without_a_restart(self):
+        # LX-8: L -> plan saved -> the mentor runs it now.
+        from pathlib import Path
+        from assemvio.mentor import Mentor
+        from assemvio.plan import Plan
+        root = Path(__file__).resolve().parent.parent
+        old = Plan.load(root / "config" / "plan_demo.json", self.board)
+        said = []
+        mentor = Mentor(old, perceive=lambda f: None, speak=said.append, jobs=self.jobs)
+        mentor.start()
+        mentor.k = 1                                   # mid-build on the old plan
+        learner = self.learner({"T4": "blue wire", "T1": "red wire"}, {"T4": "blue wire", "T1": "red wire"})
+        self.drive_with(mentor, learner, [ord("L"), 13, lambda: ord("q") if self.path.exists() and mentor.plan is not old else -1])
+        self.jobs.drain(2.0)
+        self.assertIsNot(mentor.plan, old)
+        self.assertEqual([(s.id, {k: p.part for k, p in s.place.items()}) for s in mentor.plan.steps],
+                         [(1, {"T1": "red wire"}), (2, {"T4": "blue wire"})])
+        self.assertEqual(Plan.load(self.path, self.board).steps, mentor.plan.steps)   # what is running is what was saved
+        self.assertEqual(mentor.k, 0)
+        self.assertFalse(mentor.done)
+        self.assertIn("Using the learned plan.", " ".join(said))
+        self.assertIn("Using the learned plan.", mentor.message)
+        self.assertEqual(mentor.status, "step 1/2: press n when done")
+
+    def test_a_refused_learn_leaves_the_current_plan_alone(self):
+        from assemvio.mentor import Mentor
+        from assemvio.plan import Plan
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent
+        old = Plan.load(root / "config" / "plan_demo.json", self.board)
+        mentor = Mentor(old, perceive=lambda f: None, speak=lambda t: None, jobs=self.jobs)
+        mentor.start()
+        learner = self.learner({}, {})                 # no wires: nothing to save
+        self.drive_with(mentor, learner, [ord("L"), 13, lambda: ord("q") if self.jobs.drain(0.01) else -1])
+        self.assertIs(mentor.plan, old)
+
     def test_the_question_is_drawn_on_screen(self):
         from assemvio.vision.mentor_view import render
         q = "T3: I see a wire, not sure of colour. Type red/blue/yellow."

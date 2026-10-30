@@ -147,6 +147,7 @@ class Learned:
     plan: dict = None
     warnings: list = field(default_factory=list)
     errors: list = field(default_factory=list)
+    loaded: object = None   # the saved plan as a Plan (validated against the board), for the mentor to run now
     pending: bool = False   # not saved yet: an UNSURE terminal waits for the expert's typed answer
 
 
@@ -249,10 +250,10 @@ class Learner:
             warnings = []   # merge's "you didn't mention" lines would blame a narration we never read
         for w in warnings:
             self._say(w)
-        errors = validate_plan(plan)
+        errors, loaded = validate_plan(plan), None
         if not errors:
             try:
-                Plan.from_dict(plan, self.board)   # slots on this board, no slot filled twice
+                loaded = Plan.from_dict(plan, self.board)   # slots on this board, no slot filled twice
             except PlanError as e:
                 errors = [str(e)]
         if errors:
@@ -268,7 +269,7 @@ class Learner:
         self._say(f"Camera only. Learned {steps}." if camera_only else f"Learned {steps}.")
         self._show(([f"Couldn't use narration. Learned {steps} from the camera."] if camera_only else []) + [
             f"{s['id']}. {s['instruction']}" + (f"  Why: {s['why']}" if s.get("why") else "") for s in plan["steps"]])   # after speaking, so the 5 s start once the voice is done
-        return Learned(True, plan, warnings)
+        return Learned(True, plan, warnings, loaded=loaded)
 
     def _refuse(self, errors, warnings=()):
         log.info("learn refused: %s", errors)
