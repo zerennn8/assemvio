@@ -59,7 +59,7 @@ Every test is synthetic or replays cached responses: no camera, no microphone, n
 | `ASSEMVIO_OLLAMA_URL` | Ollama server for the Glimmer compiler | `http://localhost:11434` |
 | `ASSEMVIO_GLIMMER_MODEL` | Ollama tag for Glimmer | `muse-glimmer:30b-q4_K_M` |
 | `ASSEMVIO_GLIMMER_GPU_LAYERS` | Layers Ollama puts on the GPU (`num_gpu`) | Ollama's choice |
-| `ASSEMVIO_PIPER_MODEL` | Piper `.onnx` voice for offline TTS | `voices/en_US-lessac-medium.onnx` |
+| `ASSEMVIO_PIPER_MODEL` | Piper `.onnx` voice for offline TTS | `voices/en_US-ljspeech-medium.onnx` (public domain) |
 
 The pre-rename names (old prefix, same suffix) still work for now and log a one-line deprecation warning
 (`assemvio/config_env.py`). Keys and budgets (`META_API_KEY`, `MAX_API_CALLS`, `VOICE_*`) are read from `.env`.
