@@ -8,7 +8,7 @@ import assemvio
 
 
 class TestLoggerNames(unittest.TestCase):
-    def test_no_knowforge_logger(self):
+    def test_no_logger_under_the_old_name(self):
         for mod in pkgutil.walk_packages(assemvio.__path__, "assemvio."):
             importlib.import_module(mod.name)
         old = "know" + "forge"   # split so the final name grep stays clean
