@@ -38,20 +38,24 @@ def draw_block(out, view, block, scale):
         cv2.putText(out, "holes not sure", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
 
 
-def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", plan_lines=None):
+def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", plan_lines=None, question=None):
     """The frame at SHOW_W wide with the block's hole labels, and lines on top: the step, the gate, the budget,
-    and the question (prompt "Q") or narration being typed. plan_lines: a just-learned plan, drawn big."""
+    and the question (prompt "Q") or narration being typed. plan_lines: a just-learned plan, drawn big.
+    question: what learn mode is asking the expert about an UNSURE terminal; they type the answer."""
     scale = SHOW_W / frame.shape[1]
     out = cv2.resize(frame, (SHOW_W, max(1, round(frame.shape[0] * scale))))
     if block is not None and view.pose is not None and view.H_board2img is not None:
         draw_block(out, view, block, scale)
     lines = [mentor.status, f"view: {view.reason}",
              f"{status()}   n = check   c = confirm   r = repeat   ? = ask   L = learn   q = quit"]
+    if question:
+        lines.append(question)
     if typing is not None:
-        lines.append(f"{prompt}: {typing}_   (Enter = {'ask' if prompt == 'Q' else 'learn'}, Esc = cancel)")
+        enter = {"Q": "ask", "Answer": "answer"}.get(prompt, "learn")
+        lines.append(f"{prompt}: {typing}_   (Enter = {enter}, Esc = cancel)")
     cv2.rectangle(out, (0, 0), (SHOW_W, 26 * len(lines) + 8), (0, 0, 0), -1)
     for i, text in enumerate(lines):
-        color = (0, 255, 0) if i == 1 and view.ready else (0, 255, 255) if i == 3 else (255, 255, 255)
+        color = (0, 255, 0) if i == 1 and view.ready else (0, 255, 255) if i == 3 or text == question else (255, 255, 255)
         cv2.putText(out, text, (10, 24 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 1, cv2.LINE_AA)
     draw_message(out, getattr(mentor, "message", ""))
     if plan_lines:
@@ -122,11 +126,24 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     typing = None   # the question or narration so far, or None when not typing
     learning = False   # what is being typed: the narration (True) or a question (False)
     t_frame = None
+    answering = False   # typing the answer to a learn question about an UNSURE terminal
     learn_no = []   # a learn look the worker didn't trust: this loop ends the narration it started on L
+    learn_pending = []   # a finish that stopped for an answer: this loop starts asking
 
     def looked(job):
         if job.error is not None or not job.result:
             learn_no.append(job)
+
+    def finished(job):
+        if job.error is None and getattr(job.result, "pending", False):
+            learn_pending.append(job)
+
+    def compile_now(text=None):
+        """The learner's finish: on the worker's learn_compile lane if there is one, else here."""
+        if jobs is not None:
+            jobs.submit("learn_compile", lambda: learner.finish(text), step_id=_step_id(mentor), on_done=finished)
+        elif getattr(learner.finish(text), "pending", False):
+            learn_pending.append(None)
     while True:
         if t_frame is not None:   # "frame": all the loop did with the last frame, keys included; not the camera wait
             TIMINGS.add("frame", (TIMINGS.clock() - t_frame) * 1000)
@@ -141,38 +158,51 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                 learn_no.clear()
                 if learning:   # the learner has said why; keys are commands again
                     typing, learning = None, False
+        if learn_pending:
+            learn_pending.clear()
+            typing, learning, answering = "", False, True
         view = gate.assess(frame)
         mentor.frame(frame, view)   # blocks while it speaks and SAM runs
         if typing is not None and on_typing:
             on_typing(typing)
         with TIMINGS.timed("render"):
             show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None),
-                        prompt="Narration" if learning else "Q", plan_lines=learner.showing if learner else None))
+                        prompt="Narration" if learning else "Answer" if answering else "Q",
+                        plan_lines=learner.showing if learner else None,
+                        question=getattr(learner, "question", None) if answering else None))
         k = key()
         if typing is not None:
             if k in ENTER:
-                if learning and jobs is not None:
+                if answering:
+                    learner.answer(typing)   # refused (not red/blue/yellow/none): the same question stays
+                    typing = ""
+                    if learner.question is None:
+                        answering = False
+                        compile_now()
+                        if learn_pending:   # no jobs: finish ran here and wants another answer
+                            continue
+                        typing = None
+                    continue
+                if learning:
                     text = typing
-                    jobs.submit("learn", lambda: learner.finish(text), step_id=_step_id(mentor))
-                elif learning:
-                    learner.finish(typing)   # blocks while the narration compiles and the result is spoken
+                    compile_now(text)   # blocks while the narration compiles, without jobs
                 elif typing.strip():
                     mentor.ask(typing.strip())   # blocks while Spark answers and the answer is spoken
                 typing, learning = None, False
             elif k == ESC:
                 if learning and jobs is not None:
-                    jobs.cancel_kinds(("learn",))   # the look, if still pending
-                if learning:
+                    jobs.cancel_kinds(("learn_look",))   # the look, if still pending
+                if learning or answering:
                     learner.cancel()
-                typing, learning = None, False
+                typing, learning, answering = None, False, False
             elif k == BACKSPACE:
                 typing = typing[:-1]
             elif 32 <= k <= 126:
                 typing += chr(k)
             continue
-        if k == ESC and jobs is not None and jobs.busy(("sam", "spark", "learn")):
+        if k == ESC and jobs is not None and jobs.busy(("sam", "spark", "learn_look", "learn_compile")):
             mentor.cancel()   # Esc during a job cancels it (P4-3); Esc with nothing running quits
-            if jobs.cancel_kinds(("learn",)) and learner is not None:
+            if jobs.cancel_kinds(("learn_look", "learn_compile")) and learner is not None:
                 learner.cancel()
             continue
         if k in (ord("q"), ESC):
@@ -180,9 +210,9 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
         if k in (ord("?"), ord("/")):   # / is ? without shift
             typing, learning = "", False
         elif learner is not None and k in (ord("l"), ord("L")) and jobs is not None:
-            if not jobs.busy(("learn",)):
+            if not jobs.busy(("learn_look", "learn_compile")) and not answering:
                 still = frame.copy()
-                jobs.submit("learn", lambda: learner.start(still, view), step_id=_step_id(mentor), on_done=looked)
+                jobs.submit("learn_look", lambda: learner.start(still, view), step_id=_step_id(mentor), on_done=looked)
                 typing, learning = "", True   # now, not when the look lands: no key in between is a command
         elif learner is not None and k in (ord("l"), ord("L")):
             if learner.start(frame, view):   # blocks while SAM looks; speaks why if it can't be trusted

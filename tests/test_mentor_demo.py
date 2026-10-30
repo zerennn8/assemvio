@@ -198,3 +198,88 @@ class MessageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RealLearnerTests(unittest.TestCase):
+    """The real Learner and a real Worker behind the real frame loop; only the look and the compiler are fake."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from assemvio.board import Board
+        from assemvio.jobs import Worker
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.jobs = Worker()
+        self.addCleanup(self.jobs.stop)
+        self.board = Board.load(Path(__file__).resolve().parent.parent / "config" / "board_paper.json")
+        self.path = Path(self.tmp.name) / "plan_learned.json"
+        self.looks, self.said = [], []
+
+    def learner(self, sam, colour):
+        from assemvio.crosscheck import Look
+        from assemvio.learn import Learner
+        from assemvio.observe import Observation, Seen
+
+        def look(frame, prompts):
+            self.looks.append(prompts)
+            mk = lambda parts: Observation({s: Seen(p, 0.0) for s, p in parts.items()}, set(), {})
+            return Look(mk(sam), mk(colour))
+        return Learner(self.board, look=look, speak=self.said.append, ask=lambda *a, **k: 1 / 0, path=self.path)
+
+    def drive(self, learner, script, max_s=10.0):
+        """script: keys, or callables returning a key (or -1) once their condition holds; ends on q."""
+        import time
+        steps = iter(script)
+        cur = [next(steps, ord("q"))]
+        t0 = time.monotonic()
+
+        class Cap:
+            def read(self):
+                time.sleep(0.002)
+                return time.monotonic() - t0 < max_s, np.zeros((4, 4, 3), np.uint8)
+
+        def key():
+            k = cur[0]() if callable(cur[0]) else cur[0]
+            if k != -1:
+                cur[0] = next(steps, ord("q"))
+            return k
+        mentor = FakeMentor()
+        code = run(Cap(), FakeGate(), mentor, show=lambda img: None, key=key, status=lambda: "",
+                   learner=learner, jobs=self.jobs)
+        return code
+
+    def test_one_l_press_is_exactly_one_look_of_at_most_three_prompts(self):
+        learner = self.learner({"T2": "red wire"}, {"T2": "red wire"})
+        saved = lambda: ord("q") if self.path.exists() else -1
+        self.drive(learner, [ord("L"), 13, saved])   # L, Enter on an empty narration, wait for the save
+        self.assertEqual(len(self.looks), 1)
+        self.assertLessEqual(len(self.looks[0]), 3)
+        self.assertTrue(self.path.exists())
+
+    def test_enter_before_the_look_lands_still_gets_the_one_look_and_the_save(self):
+        # Look and compile are different job kinds: the newest compile never makes poll() drop the look.
+        learner = self.learner({"T2": "red wire"}, {"T2": "red wire"})
+        slow = learner.look
+        learner.look = lambda f, p: (__import__("time").sleep(0.2), slow(f, p))[1]
+        self.drive(learner, [ord("L"), ord("r"), 13, lambda: ord("q") if self.path.exists() else -1])
+        self.assertEqual(len(self.looks), 1)
+        self.assertTrue(self.path.exists())
+
+    def test_an_unsure_terminal_is_asked_and_the_typed_answer_saves(self):
+        learner = self.learner({"T3": "yellow wire"}, {"T3": "red wire"})
+        asked = lambda: -1 if learner.question is None else ord("y")   # wait for the question, then type "yellow"
+        keys = [ord("L"), 13, asked] + [ord(c) for c in "ellow"] + [13, lambda: ord("q") if self.path.exists() else -1]
+        self.drive(learner, keys)
+        import json
+        plan = json.loads(self.path.read_text())
+        self.assertEqual(plan["steps"][0]["place"], [{"slot": "T3", "part": "yellow wire"}])
+        self.assertEqual(len(self.looks), 1)
+
+    def test_the_question_is_drawn_on_screen(self):
+        from assemvio.vision.mentor_view import render
+        q = "T3: I see a wire, not sure of colour. Type red/blue/yellow."
+        frame = np.zeros((600, 1000, 3), np.uint8)
+        plain = render(frame, View(True, "clear"), FakeMentor(), lambda: "")
+        asked = render(frame, View(True, "clear"), FakeMentor(), lambda: "", typing="", prompt="Answer", question=q)
+        self.assertGreater(int(np.abs(asked.astype(int) - plain.astype(int)).sum()), 0)
