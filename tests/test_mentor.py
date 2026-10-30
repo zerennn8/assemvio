@@ -178,6 +178,34 @@ class ViewGateTests(unittest.TestCase):
         self.assertIsNotNone(view.H_board2img)                       # ...but the markers and the block are already known
         self.assertTrue(view.pose.ok, view.pose.anchor)
 
+    def test_zoomed_out_blocks_with_its_own_reason(self):
+        # LX-6: the 4 markers measure px/mm per frame; below MIN_RHO_EFF (3.3) the view is not clear.
+        small = cv2.resize(page_frame(), None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)   # ~2.9 px/mm
+        _, view = self.assess_still(small)
+        self.assertFalse(view.ready)
+        self.assertEqual(view.reason, "Camera zoomed out: fix zoom")
+        self.assertTrue(view.zoomed_out)
+        self.assertAlmostEqual(view.px_per_mm, 2.94, delta=0.1)
+        ok = cv2.resize(page_frame(), None, fx=0.4, fy=0.4, interpolation=cv2.INTER_AREA)         # ~4.7 px/mm
+        _, view = self.assess_still(ok)
+        self.assertTrue(view.ready, view.reason)
+        self.assertFalse(view.zoomed_out)
+
+    def test_zoomed_out_shows_at_once_even_while_settling(self):
+        small = cv2.resize(page_frame(), None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+        first, _ = self.assess_still(small)
+        self.assertEqual(first.reason, "Camera zoomed out: fix zoom")
+
+    def test_a_baseline_edge_width_turns_marker_scale_into_effective_scale(self):
+        # rho_eff = rho * baseline_w / w (rig.rig_report): a digital zoom adds pixels without detail.
+        from assemvio.vision.rig import edge_width, _find_markers
+        frame = page_frame()
+        w, _ = edge_width(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), _find_markers(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)))
+        clock = Clock()
+        gate = ViewGate(BOARD, clock=clock, baseline_w=w * 0.2)    # 11.8 px/mm * 0.2 = 2.35 effective
+        self.assertTrue(gate.assess(frame).zoomed_out)
+        self.assertFalse(ViewGate(BOARD, clock=Clock(), baseline_w=w).assess(frame).zoomed_out)
+
     def test_dim_paper_is_reported_but_does_not_block(self):
         # LX-5: paper reading ~75 needs a gain of 2.5 (limit 2.2): colour will abstain; the status bar says so.
         dim = (page_frame() * 0.3).astype(np.uint8)
@@ -348,6 +376,21 @@ class MentorTests(unittest.TestCase):
         self.run_frames(m, view=NOT_READY)
         self.assertEqual(self.perceive.calls, 0)
         m.frame("frame", READY)
+        self.assertEqual(self.perceive.calls, 1)
+
+    def test_n_is_refused_while_the_camera_is_zoomed_out_and_makes_no_sam_call(self):
+        # LX-6: not queued to fire later either: the worker fixes the zoom, then presses n again.
+        m = self.make(look(T2="red wire"))
+        zoomed = View(False, "Camera zoomed out: fix zoom", zoomed_out=True, px_per_mm=2.9)
+        m.key("n")
+        self.run_frames(m, view=zoomed)
+        self.assertEqual((self.perceive.calls, self.events.count("TICK")), (0, 0))
+        self.assertEqual(self.said()[-1], "Camera zoomed out: fix zoom")
+        self.assertEqual(self.said().count("Camera zoomed out: fix zoom"), 1)   # said once, not every frame
+        self.run_frames(m)   # the zoom is fixed; no n pressed since
+        self.assertEqual(self.perceive.calls, 0)
+        m.key("n")
+        self.run_frames(m)
         self.assertEqual(self.perceive.calls, 1)
 
     def test_a_tick_starts_every_sam_call_and_nothing_is_said(self):

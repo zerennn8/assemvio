@@ -99,7 +99,7 @@ def main(argv=None):
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
     try:
-        return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
+        return run(cap, ViewGate(board, block, baseline_w=load_camera_json(CAMERA_CONFIG).get("edge_w_1x")), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
                    key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs)
     finally:
         jobs.stop()

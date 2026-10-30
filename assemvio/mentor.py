@@ -145,13 +145,18 @@ class View:
     H_board2img: object = None      # board mm -> camera px, when all markers were seen (for the live overlay)
     pose: object = None   # the block's BlockPose at gate resolution, when found (for the live overlay)
     dim: bool = False     # the paper needed a gain above normalize.MAX_GAIN: colour abstains ("Light too dim")
+    px_per_mm: float = None   # effective camera px per board mm, from the markers in this frame
+    zoomed_out: bool = False  # px_per_mm below MIN_PX_PER_MM: too coarse to trust any check
 
 
-def find_board(gray, board):
-    """(markers found, H_board2img) with H_board2img mapping board mm -> image px, or H_board2img None unless every board marker is seen."""
+def find_board(gray, board, found_out=None):
+    """(markers found, H_board2img) with H_board2img mapping board mm -> image px, or H_board2img None unless every board marker is seen.
+    found_out: a dict to fill with {marker id: its 4 corners in image px}."""
     corners, ids, _ = cv2.aruco.ArucoDetector(_dictionary()).detectMarkers(gray)
     found = {} if ids is None else {int(i): c.reshape(4, 2) for c, i in zip(corners, ids.ravel())
                                     if int(i) in board.markers}
+    if found_out is not None:
+        found_out.update(found)
     if len(found) < len(board.markers):
         return len(found), None
     ids = sorted(found)
@@ -220,12 +225,34 @@ def _edge_width(blob, e):
     return best
 
 
+# Effective px per board mm the camera must give (builder, Oct 28): rig.MIN_RHO_EFF, the same bar check_rig
+# holds the rig to. Copied, not imported: vision.rig pulls in the camera stack the tests don't need here.
+MIN_PX_PER_MM = 3.3
+ZOOMED_OUT = "Camera zoomed out: fix zoom"
+
+
+def marker_px_per_mm(gray, found, board, baseline_w=None):
+    """Camera px per board mm from the markers' own size: mean side in px over marker_size_mm. With
+    baseline_w (edge width at zoom 100, camera.json's edge_w_1x) it is scaled by baseline_w / w, the
+    rig_report rho_eff: a digital zoom adds pixels without detail, and w grows with it."""
+    sides = [np.linalg.norm(c[(i + 1) % 4] - c[i]) for c in found.values() for i in range(4)]
+    rho = float(np.mean(sides)) / board.marker_size_mm
+    if baseline_w:
+        from assemvio.vision.rig import edge_width   # local: vision.rig pulls in the camera stack
+        w, _ = edge_width(gray, found)
+        if w:
+            rho *= baseline_w / w
+    return rho
+
+
 class ViewGate:
     """Is this frame worth a SAM call? Still for still_s, all markers visible, paper patch readable, the
     terminal block found, no hand. The cheap test runs first: the rest only once the view has settled."""
 
-    def __init__(self, board, block=None, still_s=STILL_S, clock=time.monotonic):
+    def __init__(self, board, block=None, still_s=STILL_S, clock=time.monotonic, baseline_w=None,
+                 min_px_per_mm=MIN_PX_PER_MM):
         self.board, self.block, self.still_s = board, block or Block.load(), still_s
+        self.baseline_w, self.min_px_per_mm = baseline_w, min_px_per_mm
         self.stillness = Stillness(clock=clock)
 
     def assess(self, frame):
@@ -233,13 +260,18 @@ class ViewGate:
         draws the hole labels from them); the hand check only runs once the view has settled."""
         still = self.stillness.update(frame)
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        n, H_board2img = find_board(gray, self.board)
+        markers = {}
+        n, H_board2img = find_board(gray, self.board, markers)
+        px = marker_px_per_mm(gray, markers, self.board, self.baseline_w) if H_board2img is not None else None
+        zoomed_out = px is not None and px < self.min_px_per_mm
         norm = pose = why = gains = None
         if H_board2img is not None:
             norm, gains, why = normalize_paper(warp_board(frame, H_board2img, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
             if norm is not None:
                 pose = find_block(norm, GATE_PX_PER_MM, self.board, self.block)
-        view = lambda ready, reason: View(ready, reason, H_board2img, pose, too_dim(gains))
+        view = lambda ready, reason: View(ready, reason, H_board2img, pose, too_dim(gains), px, zoomed_out)
+        if zoomed_out:   # first: no wait will fix it, and every later check would be on too coarse a picture
+            return view(False, ZOOMED_OUT)
         if still < self.still_s:
             return view(False, f"settling ({still:.1f} s still)")
         if H_board2img is None:
@@ -421,6 +453,13 @@ class Mentor:
 
     def frame(self, frame, view):
         """Run a check if one is wanted and the view allows it. Returns the Verdict, or None."""
+        if not self.done and self.wanted and getattr(view, "zoomed_out", False):
+            # Refused, not postponed: no wait fixes the zoom, and a check queued now would fire on the first
+            # frame after it, unasked. The worker fixes it and presses n again.
+            self.wanted = False
+            self.status = f"step {self.step.id}: {view.reason}"
+            self._out(view.reason)
+            return None
         if self.done or not self.wanted or not view.ready or self.step.verification == "human":
             return None
         if self.pending is not None and self.pending.polled:

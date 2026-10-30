@@ -157,6 +157,10 @@ class Learner:
     def start(self, frame, view):
         self.observed, self.lines, self.unsure = None, [], []
         if not view.ready:
+            if getattr(view, "zoomed_out", False):   # short, and not fixed by waiting: say it as it is
+                self._say(view.reason)
+                self._show([view.reason])
+                return False
             self._say("Can't look yet. Press L again.")
             self._show([f"Can't look yet: {view.reason}."])   # the reason is long: on screen, not spoken
             return False
