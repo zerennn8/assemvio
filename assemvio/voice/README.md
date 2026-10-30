@@ -44,11 +44,68 @@ python scripts/tts_bench.py --old       # first audio for 28 and 80 chars; targe
 
 Or set `ASSEMVIO_PIPER_MODEL` to any `.onnx` voice (its `.onnx.json` beside it). `voices/` is gitignored.
 
-| Field | Value |
-|---|---|
-| Engine | piper-tts 1.8.0, GPL-3.0-or-later |
-| Voice | en_US-lessac-medium (not yet downloaded or tested) |
-| Voice license | **TODO: copy from the voice's MODEL_CARD before any public demo** |
+Engine: piper-tts 1.8.0, GPL-3.0-or-later (it phonemizes with espeak-ng, also GPL). Each voice has its own
+license, from its `MODEL_CARD`.
+
+### Voices checked (Oct 29, 2026)
+
+Only voices **trained from scratch on public-domain or CC BY data** are listed as usable. A voice fine-tuned
+from another inherits that voice's data, and most Piper English voices are fine-tuned from Lessac or Ryan:
+
+| Voice | Dataset license (MODEL_CARD) | Trained | First chunk, 28 chars | 80 chars | Usable |
+|---|---|---|---|---|---|
+| **en_US-ljspeech-medium** (US female) | public domain (LJ Speech) | from scratch | **0.09 s** (total 0.19 s) | 0.18 s (0.43 s) | yes |
+| **en_US-kristin-medium** (US female) | public domain (LibriVox) | from scratch | **0.09 s** (total 0.20 s) | 0.19 s (0.39 s) | yes |
+| **en_US-norman-medium** (US male) | public domain (LibriVox) | from scratch | **0.08 s** (total 0.17 s) | 0.18 s (0.36 s) | yes |
+| en_US-lessac-medium (`tts_piper.py`'s current default) | Blizzard 2013 license: "Research Purposes" only, excludes any commercial purpose, no redistribution | from scratch | not benched | | **no** |
+| en_US-ryan-* | CC BY-NC-SA 4.0 (non-commercial) | from scratch | not benched | | **no** |
+| amy/danny/kathleen-low, en_GB alan/southern_english_female-low | own data varies | fine-tuned from Ryan (NC) | not benched | | **no** |
+| libritts_r, vctk, arctic, alba, jenny_dioco, northern_english_male | own data CC BY / other | fine-tuned from Lessac | not benched | | **no** |
+| en_US-libritts-high, en_GB-cori-high, en_US-john-medium | CC BY 4.0 / public domain / public domain | scratch / scratch / from Kristin | not benched | | yes (spares) |
+
+Timing: `python scripts/tts_bench.py --model voices/<voice>.onnx --no-play --repeat 5` (median of 5, model
+loaded beforehand). `--no-play` means **synthesis until the first chunk exists, with no output device**: it
+ran in a 2-vCPU cloud container (Xeon 2.8 GHz) with no PortAudio. On the real laptop, first audio adds opening
+the output stream and filling its buffer, so rerun without `--no-play` there. Piper synthesizes per sentence,
+so the 28-char line's first chunk is "Step 2 done."
+
+Source of these files: the sherpa-onnx GitHub mirror of the Piper voices
+(`github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-<voice>.tar.bz2`), because Hugging Face
+was unreachable from the build container. sherpa-onnx adds ONNX metadata, so the hashes differ from Hugging
+Face's; the weights and `.onnx.json` are Piper's. On your machine the canonical download is
+`python -m piper.download_voices en_US-norman-medium --download-dir voices`. Keep each `MODEL_CARD` beside its
+voice; `voices/` is gitignored and voice files are never committed.
+
+Picking one is your call. To use it: `ASSEMVIO_PIPER_MODEL=voices/en_US-norman-medium.onnx` in `.env`. The
+Lessac default in `tts_piper.py` should change before any public demo, since its license is research-only.
+Public-domain voices need no attribution; libritts-high (CC BY 4.0) would need a credit line.
+
+## Always-on listening (listener.py + intents.py)
+
+```python
+from assemvio.voice.listener import Listener
+
+def on_intent(intent, transcript, t_monotonic):   # runs on the listener's thread
+    print(intent.kind.value, intent.text, transcript)
+
+with Listener(on_intent):                          # mic -> Muse Voice Transcribe realtime, ENDPOINTING
+    ...
+```
+
+- **No push-to-talk.** The server finds where each turn starts and ends, and each `speechComplete` becomes one
+  `intents.parse()` and one `on_intent` call. `t_monotonic` is the end of speech: the capture time of the last
+  voiced mic frame in that turn.
+- **Grammar** (`intents.py`, no LLM): CHECK (`check`, `done`, `check it`), REPEAT (`repeat`, `say that again`),
+  CONFIRM (`confirm`, `confirmed`), LEARN(text) (first word `learn`), QUESTION(text) (first word
+  what/why/how/where/which/is/does, or a final `?`), else NONE. It matches whole words, so `deck`,
+  `checkers` and `con firm` are NONE. The order is commands first, so `Done?` is CHECK.
+- **Mute.** While `speak()` talks (`mic_state`), the frames sent are zeros. The stream stays real-time and the
+  reply never reaches the server.
+- **Budget.** One realtime session is one call in the shared daily ledger (`ASSEMVIO_VOICE_MAX`, else
+  `MAX_API_CALLS`). At 0 no socket opens. Sessions roll over at 55 min, spending another call each time. Price is
+  $0.18 per hour of audio, and the silence streamed between turns counts as audio.
+- **Bench:** `python scripts/voice_bench.py --count 20 --max-calls 1` (real mic). It reports p50/p95 of end
+  of speech to intent; the target is p50 < 1.5 s.
 
 ## Try it
 
@@ -105,8 +162,11 @@ assemvio/voice/
   mic_state.py    mute-while-speaking flag
   config.py       .env settings
   schema.py       Utterance, Transcript
+  intents.py      parse(transcript) -> Intent, the fixed keyword grammar
+  listener.py     Listener(on_intent): realtime ENDPOINTING sessions, mute, ledger
 tests/test_voice.py, tests/fixtures/voice/   offline tests + fixtures (make_fixtures.py regenerates them)
-scripts/voice_demo.py
+tests/test_intents.py, tests/test_listener.py, tests/test_voice_bench.py, tests/test_tts_bench.py
+scripts/voice_demo.py, scripts/voice_bench.py, scripts/tts_bench.py
 ```
 
 Before every push: `git status`. No `.env` and no `cache/` should appear.
