@@ -112,7 +112,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
     this frame; if it is trusted, the narration is typed the same way and Enter hands it to learner.finish.
-    Returns 0 on q / Esc, 1 if the camera stops.
+    Returns 0 on q / Esc (Esc while a job runs cancels it instead), 1 if the camera stops.
 
     jobs (assemvio/jobs.Worker, the mentor's too): learn's look and compile run on it, and each frame polls it
     first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job."""
@@ -164,6 +164,12 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                 typing = typing[:-1]
             elif 32 <= k <= 126:
                 typing += chr(k)
+            continue
+        if k == ESC and jobs is not None and jobs.busy(("sam", "spark", "learn")):
+            mentor.cancel()   # Esc during a job cancels it (P4-3); Esc with nothing running quits
+            if jobs.cancel_kinds(("learn",)) and learner is not None:
+                learner.cancel()
+            learn_ok.clear()
             continue
         if k in (ord("q"), ESC):
             return 0

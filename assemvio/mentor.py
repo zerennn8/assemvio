@@ -399,6 +399,8 @@ class Mentor:
         """Run a check if one is wanted and the view allows it. Returns the Verdict, or None."""
         if self.done or not self.wanted or not view.ready or self.step.verification == "human":
             return None
+        if self.pending is not None and self.pending.polled:
+            self.pending = None   # the worker's poll dropped it (stale step); free to look again
         if self.pending is not None:
             return None   # one SAM job at a time; this frame is only shown
         self.wanted = False
@@ -415,6 +417,19 @@ class Mentor:
         except Exception as e:
             return self._check_failed(e)
         return self._stamped(look, stamp)
+
+    def cancel(self):
+        """Esc during a job: the SAM check and any Spark answer in flight are cancelled and their results
+        discarded. Press n to check again. True if anything was cancelled."""
+        if self.jobs is None:
+            return False
+        hit = self.jobs.cancel_kinds(("sam", "spark"))
+        self.pending = None
+        if hit:
+            self.wanted = False
+            self.status = f"step {self.step.id}: check cancelled, press n"
+            log.info("cancelled jobs %s", hit)
+        return bool(hit)
 
     def _looked(self, job, stamp):
         """on_done for a SAM job, on the camera loop's thread."""

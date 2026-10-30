@@ -9,6 +9,11 @@ same tags a crosscheck.Look carries. fn runs on the worker; on_done runs on whic
 (the camera loop), so only that thread touches the mentor's state. A job's exception is handed to on_done
 as job.error, never raised on the worker.
 
+What poll() applies (P4-3): never a cancelled job (cancel() before it starts means it never runs; while it
+runs, it finishes and its result is thrown away: a SAM or Spark call can't be interrupted), only the newest
+job of each kind (an older one that finishes later is stale), and only if its step_id is the current step
+(None on either side matches anything). Every finished job is marked polled, applied or not.
+
 Why one thread, not a pool: SAM, Spark and TTS are each one at a time anyway (one camera, one speaker, one
 budget ledger), and a single thread keeps pyttsx3 on one thread (its SAPI5 driver is tied to it on Windows).
 submit() never blocks (an unbounded queue), so it is safe from the voice Listener's callback thread too.
@@ -39,6 +44,7 @@ class Job:
     on_done: object = None
     cancelled: bool = False
     started: bool = False
+    polled: bool = False   # poll() has seen it finished, whether it was applied or dropped
     result: object = None
     error: BaseException = None
     finished: threading.Event = field(default_factory=threading.Event)
@@ -64,6 +70,7 @@ class Worker:
         self._done = queue.Queue()
         self._lock = threading.Lock()
         self._live = []   # submitted and not yet finished, oldest first
+        self._latest = {}   # kind -> job_id of the newest job of that kind
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
         self._thread.start()
 
@@ -73,8 +80,26 @@ class Worker:
         job = Job(next(self._ids), kind, fn, step_id, frame_id, self.clock(), on_done)
         with self._lock:
             self._live.append(job)
+            self._latest[kind] = job.job_id
         self._queue.put(job)
         return job
+
+    def cancel(self, job_id):
+        """Mark a queued or running job cancelled. True if it was live and not cancelled already."""
+        with self._lock:
+            for j in self._live:
+                if j.job_id == job_id and not j.cancelled:
+                    j.cancelled = True
+                    return True
+        return False
+
+    def cancel_kinds(self, kinds):
+        """Cancel every live job of these kinds; returns their job_ids, oldest first."""
+        with self._lock:
+            hit = [j for j in self._live if j.kind in kinds and not j.cancelled]
+            for j in hit:
+                j.cancelled = True
+        return [j.job_id for j in hit]
 
     def busy(self, kinds=None):
         """True while any job (of these kinds) is queued or running and not cancelled."""
@@ -108,6 +133,15 @@ class Worker:
                 job = self._done.get_nowait()
             except queue.Empty:
                 return applied
+            job.polled = True
+            why = ("cancelled" if job.cancelled else
+                   "a newer job of this kind" if job.job_id < self._latest.get(job.kind, 0) else
+                   "another step" if None not in (job.step_id, current_step) and job.step_id != current_step else
+                   None)
+            if why is not None:
+                log.info("job %d (%s) dropped: %s; step %s, frame %s, t %s (now step %s)", job.job_id, job.kind,
+                         why, job.step_id, job.frame_id, job.t_monotonic, current_step)
+                continue
             if job.on_done is not None:
                 job.on_done(job)
             applied.append(job)
@@ -120,6 +154,9 @@ class Worker:
             job = self._queue.get()
             if job is _STOP:
                 return
+            if job.cancelled:   # cancelled before it started: never run
+                self._finish(job)
+                continue
             job.started = True
             try:
                 with self.timings.timed(job.kind):
