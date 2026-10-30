@@ -11,8 +11,11 @@ import numpy as np
 
 from assemvio.board import Board
 from scripts import camera_settings, check_rig
-from scripts.check_rig import _find_markers, edge_width, main, rig_report, rho_ok, run_live
-from scripts.make_paper_board import board_dict
+from assemvio import camera
+from assemvio.vision import rig
+from assemvio.vision.rig import _find_markers, edge_width, rig_report, rho_ok, run_live
+from scripts.check_rig import main
+from assemvio.vision.paper_board import board_dict
 from tests.test_camera_settings import ZoomCap
 from tests.test_check_rig import warped_page
 from tests.test_check_rig_live import FakeCap, bgr, capture
@@ -69,11 +72,12 @@ class RhoEffTest(unittest.TestCase):
         self.page = warped_page()
         self.w1 = edge_width(self.page, _find_markers(self.page))[0]
         # main() falls back to edge_w_1x in config/camera.json; this machine's real file must not leak in
-        self._orig_config = check_rig.CAMERA_CONFIG
-        check_rig.CAMERA_CONFIG = Path("no-such-dir") / "camera.json"
+        # (open_camera reads camera.CAMERA_CONFIG; main() reads check_rig's own import of it)
+        self._orig_config = camera.CAMERA_CONFIG, check_rig.CAMERA_CONFIG
+        camera.CAMERA_CONFIG = check_rig.CAMERA_CONFIG = Path("no-such-dir") / "camera.json"
 
     def tearDown(self):
-        check_rig.CAMERA_CONFIG = self._orig_config
+        camera.CAMERA_CONFIG, check_rig.CAMERA_CONFIG = self._orig_config
 
     def test_rho_eff_is_rho_times_baseline_over_w(self):
         r = rig_report(self.page, self.board, baseline_w=2 * self.w1)
@@ -133,8 +137,8 @@ class RhoEffTest(unittest.TestCase):
 class SettleTest(unittest.TestCase):
     def test_no_readings_for_3_s_after_a_zoom_change(self):
         frame, calls = bgr(warped_page()), []
-        real = check_rig.rig_report
-        check_rig.rig_report = lambda img, board, **k: calls.append(1) or real(img, board, **k)
+        real = rig.rig_report
+        rig.rig_report = lambda img, board, **k: calls.append(1) or real(img, board, **k)
         ticks = iter([0.0, 0.5, 1.5, 2.9, 3.1, 3.2, 4.2])     # start, then one per frame
         keys = iter([0, 0, 0, 0, 0, ord("q")])
         try:
@@ -142,7 +146,7 @@ class SettleTest(unittest.TestCase):
                              key=lambda: next(keys), clock=lambda: next(ticks), out_dir=Path("."),
                              stamp=lambda: "x", settle_s=3.0)
         finally:
-            check_rig.rig_report = real
+            rig.rig_report = real
         self.assertEqual(len(calls), 2)                 # t=3.1 and t=4.2 (a second later); none before 3 s
         self.assertIn("settling", out)
 
@@ -194,7 +198,7 @@ class BaselineCommandTest(unittest.TestCase):
         self.assertAlmostEqual(w, want, places=3)
         self.assertAlmostEqual(data["edge_w_1x"], want, places=3)
         self.assertEqual(data["props"], {"exposure": -6.0})              # rest of the file kept
-        self.assertEqual(cap.values[camera_settings.PROPS["zoom"]], 300)   # put back
+        self.assertEqual(cap.values[camera.PROPS["zoom"]], 300)   # put back
         self.assertIn("edge_w_1x", out)
 
     def test_baseline_refuses_when_markers_are_not_seen(self):

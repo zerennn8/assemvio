@@ -9,8 +9,8 @@ from pathlib import Path
 import cv2
 
 from scripts import camera_settings
-from scripts.camera_settings import PROPS, apply_settings, read_settings, save, set_zoom
-from scripts.check_rig import open_camera
+from assemvio.camera import PROPS, apply_settings, read_settings, save, set_zoom
+from assemvio.camera import open_camera
 from tests.test_check_rig_live import FakeCap, capture, frame_of
 
 REAL = {"auto_exposure": 0.25, "exposure": -6.0, "auto_wb": 0.0, "wb_temperature": 4600.0, "brightness": 128.0,

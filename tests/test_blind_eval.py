@@ -7,7 +7,8 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from scripts.blind_eval import FIELDS, EvalLog, main, read_log, summarize
+from assemvio.blind_eval import FIELDS, EvalLog, read_log, summarize
+from scripts.blind_eval import main
 
 
 def write(path, rows):

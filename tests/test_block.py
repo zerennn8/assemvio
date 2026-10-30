@@ -166,7 +166,7 @@ class RealPhotoTests(unittest.TestCase):
 
     def pose(self, name):
         from assemvio.normalize import normalize_paper, warp_board
-        from scripts.check_rig import _fit, _gray
+        from assemvio.vision.rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
         _, H = _fit(_gray(img), BOARD)
         norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)

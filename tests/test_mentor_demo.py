@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 
 from assemvio.mentor import View
-from scripts.mentor_demo import run
+from assemvio.vision.mentor_view import run
 
 
 class FakeCap:
@@ -93,7 +93,7 @@ class OverlayTests(unittest.TestCase):
                               self.block.body_length_mm, 18.0, 0.0, None)
 
     def shown(self, view):
-        from scripts.mentor_demo import render
+        from assemvio.vision.mentor_view import render
         frame = np.zeros((1080, 1920, 3), np.uint8)
         return render(frame, view, FakeMentor(), lambda: "", block=self.block)
 
@@ -124,7 +124,7 @@ class MessageTests(unittest.TestCase):
     """The last words said are drawn big across the bottom, readable from arm's length."""
 
     def test_the_message_is_drawn_big_at_the_bottom(self):
-        from scripts.mentor_demo import render
+        from assemvio.vision.mentor_view import render
         mentor = FakeMentor()
         mentor.message = "Step 2 done early. Now red wire into terminal 2."
         img = render(np.zeros((1080, 1920, 3), np.uint8), View(True, "clear"), mentor, lambda: "")
@@ -136,7 +136,7 @@ class MessageTests(unittest.TestCase):
         self.assertLessEqual(cols.max(), img.shape[1] - 1)      # fits: wrapped, not cut off at the edge
 
     def test_no_message_draws_nothing_at_the_bottom(self):
-        from scripts.mentor_demo import render
+        from assemvio.vision.mentor_view import render
         img = render(np.zeros((1080, 1920, 3), np.uint8), View(True, "clear"), FakeMentor(), lambda: "")
         self.assertFalse(img[img.shape[0] // 2:].any())
 

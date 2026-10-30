@@ -5,9 +5,10 @@ import cv2
 import numpy as np
 
 from assemvio.board import Board
-from scripts.check_rig import RigError, rig_rho
-from scripts.make_markers import DPI
-from scripts.make_paper_board import BOARD_ORIGIN_MM, board_dict, build_page
+from assemvio.camera import RigError
+from assemvio.vision.rig import rig_rho
+from assemvio.vision.markers import DPI
+from assemvio.vision.paper_board import BOARD_ORIGIN_MM, board_dict, build_page
 
 PX_PER_MM = DPI / 25.4
 # A tilted, shrunk "camera view" of the page: ~0.5 scale, 3 degrees of roll, mild perspective.

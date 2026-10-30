@@ -11,8 +11,11 @@ from assemvio.block import Block, BlockPose
 from assemvio.board import Board
 from assemvio.observe import Detection
 from scripts import perceive_photo
-from scripts.perceive_photo import main, wire_color, wire_terminal
-from scripts.make_paper_board import board_dict
+from assemvio.vision import photo
+from assemvio.vision import rig
+from scripts.perceive_photo import main
+from assemvio.vision.photo import wire_color, wire_terminal
+from assemvio.vision.paper_board import board_dict
 from tests.test_check_rig import board_px, warped_page
 from tests.test_perceive import capture
 
@@ -49,7 +52,7 @@ class WireColorTest(unittest.TestCase):
 
     def test_color_reuses_observe_thresholds(self):
         from assemvio import observe
-        self.assertIs(perceive_photo.classify_color, observe.classify_color)
+        self.assertIs(photo.classify_color, observe.classify_color)
 
 
 def wire_mm(points, width_mm=1.5):
@@ -82,7 +85,7 @@ class TerminalTest(unittest.TestCase):
 
     def test_threshold_is_15_mm(self):
         # Builder, Oct 29: wire ends were seen up to 9.1 mm in front of the block; 12 left too little margin.
-        self.assertEqual(perceive_photo.REACH_MM, 15.0)
+        self.assertEqual(photo.REACH_MM, 15.0)
 
     def test_the_end_nearest_the_block_picks_the_hole(self):
         t = self.terminal([(77.5, 99), (77.5, 140), (40, 165)])
@@ -160,8 +163,8 @@ class MainTest(unittest.TestCase):
     WIRES = [(77.5, RED), (82.5, BLUE)]    # into T3 and T4
 
     def run_main(self, truth, wires=WIRES, block=True):
-        orig = perceive_photo.segment
-        perceive_photo.segment = fake_segment(wires)
+        orig = photo.segment
+        photo.segment = fake_segment(wires)
         try:
             with tempfile.TemporaryDirectory() as d:
                 d = Path(d)
@@ -173,7 +176,7 @@ class MainTest(unittest.TestCase):
                 overlay = cv2.imread(str(d / "overlay.png"))
                 self.debug = cv2.imread(str(d / "ends.png"))
         finally:
-            perceive_photo.segment = orig
+            photo.segment = orig
         return code, out, overlay
 
     def test_prints_each_zone_against_truth_and_passes(self):
@@ -189,7 +192,7 @@ class MainTest(unittest.TestCase):
     def test_debug_image_marks_the_chosen_ends(self):
         self.run_main({"T3": "red wire", "T4": "blue wire"})
         self.assertEqual(self.debug.shape[:2], (170 * PX, 170 * PX))
-        dot = perceive_photo.END_DOT
+        dot = photo.END_DOT
         x, y = round(77.5 * PX), round(99.5 * PX)
         self.assertTrue(np.all(self.debug[y - 2:y + 3, x - 2:x + 3] == dot, axis=-1).any())
 
@@ -226,8 +229,8 @@ class MainTest(unittest.TestCase):
         self.assertRegex(out, r"block p0 \(6\d\.\d, 9\d\.\d\) mm, angle -?\d\.\d deg, body 43\.0 mm, anchored on both ends")
 
     def test_a_photo_missing_from_truth_is_an_error(self):
-        orig = perceive_photo.segment
-        perceive_photo.segment = fake_segment(self.WIRES)
+        orig = photo.segment
+        photo.segment = fake_segment(self.WIRES)
         try:
             with tempfile.TemporaryDirectory() as d:
                 d = Path(d)
@@ -236,14 +239,14 @@ class MainTest(unittest.TestCase):
                 code, out = capture(main, ["perceive_photo.py", str(d / "other.png"), "--truth",
                                            str(d / "truth.json"), "--out", str(d / "o.png")])
         finally:
-            perceive_photo.segment = orig
+            photo.segment = orig
         self.assertEqual(code, 2)
         self.assertIn("not in", out)
 
     def test_answer_crop_is_the_block_and_its_reach_with_hole_labels(self):
         norm = np.full((170 * PX, 170 * PX, 3), 190, np.uint8)
         pose = pose_at()                                   # block 53 x 18 mm, front edge y = 92 from x 59
-        crop = perceive_photo.answer_crop(norm, pose, BLOCK, PX)
+        crop = photo.answer_crop(norm, pose, BLOCK, PX)
         # block (18 mm deep, behind the edge) + 15 mm reach + 10 mm margin each side; 53 mm + 2 x 10 mm wide
         self.assertAlmostEqual(crop.shape[1] / PX, 53 + 20, delta=1)
         self.assertAlmostEqual(crop.shape[0] / PX, 18 + 15 + 20, delta=1)
@@ -251,10 +254,9 @@ class MainTest(unittest.TestCase):
 
     def test_uses_the_existing_warp_and_normalization(self):
         from assemvio import normalize
-        from scripts import check_rig
-        self.assertIs(perceive_photo.warp_board, normalize.warp_board)
-        self.assertIs(perceive_photo.normalize_paper, normalize.normalize_paper)
-        self.assertIs(perceive_photo._fit, check_rig._fit)
+        self.assertIs(photo.warp_board, normalize.warp_board)
+        self.assertIs(photo.normalize_paper, normalize.normalize_paper)
+        self.assertIs(photo._fit, rig._fit)
 
 
 if __name__ == "__main__":

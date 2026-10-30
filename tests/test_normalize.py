@@ -7,8 +7,8 @@ import numpy as np
 from assemvio.board import Board
 from assemvio.normalize import (PAPER_PATCH_MM, PAPER_TARGET, PaperNormalizer, normalize_paper, paper_gains,
                                   warp_board)
-from scripts.check_rig import _fit, _gray, render_overlay, rig_report, run_live
-from scripts.make_paper_board import board_dict
+from assemvio.vision.rig import _fit, _gray, render_overlay, rig_report, run_live
+from assemvio.vision.paper_board import board_dict
 from tests.test_check_rig import warped_page
 from tests.test_check_rig_live import FakeCap, capture
 

@@ -8,8 +8,8 @@ import numpy as np
 
 from assemvio.board import Board, estimate_homography
 from assemvio.observe import Detection, observe
-from scripts.make_markers import DPI
-from scripts.make_paper_board import BOARD_ORIGIN_MM, CONFIG, ZONE_IDS, board_dict, build_page
+from assemvio.vision.markers import DPI
+from assemvio.vision.paper_board import BOARD_ORIGIN_MM, CONFIG, ZONE_IDS, board_dict, build_page
 from tests.test_make_markers import dark_runs, marker_sides
 
 ROOT = Path(__file__).resolve().parent.parent

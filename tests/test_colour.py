@@ -118,7 +118,7 @@ class ColourObservationTests(unittest.TestCase):
 class RealPhotoTests(unittest.TestCase):
     def colour_obs(self, name):
         from assemvio.normalize import normalize_paper, warp_board
-        from scripts.check_rig import _fit, _gray
+        from assemvio.vision.rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
         _, H = _fit(_gray(img), BOARD)
         norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
@@ -161,7 +161,7 @@ class RealPhotoTests(unittest.TestCase):
         from assemvio.crosscheck import disagreements
         from assemvio.normalize import normalize_paper, warp_board
         from assemvio.observe import Observation, Seen
-        from scripts.check_rig import _fit, _gray
+        from assemvio.vision.rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / "oct29_144847.png"), cv2.IMREAD_COLOR)
         _, H = _fit(_gray(img), BOARD)
         norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
@@ -199,7 +199,7 @@ class RealPhotoTests(unittest.TestCase):
         from assemvio.crosscheck import disagreements
         from assemvio.normalize import normalize_paper, warp_board
         from assemvio.observe import Observation, Seen
-        from scripts.check_rig import _fit, _gray
+        from assemvio.vision.rig import _fit, _gray
         for name in self.BLURRED:
             with self.subTest(name=name):
                 img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
