@@ -33,6 +33,23 @@ Set **earbuds as the default output device**: `speak()` plays through the defaul
 On Linux, `pyttsx3` also needs `espeak-ng`, and `sounddevice` needs PortAudio (`libportaudio2`).
 On macOS, allow the terminal under Accessibility, which `pynput` needs to read SPACE.
 
+## Piper voice (knowforge/tts_piper.py)
+
+`scripts/mentor_demo.py` speaks with Piper when a voice model is present, else with `pyttsx3`.
+
+```
+python -m piper.download_voices en_US-lessac-medium --download-dir voices
+python scripts/tts_bench.py --old       # first audio for 28 and 80 chars; target < 0.5 s on 28 (pyttsx3: 3.3 s)
+```
+
+Or set `KNOWFORGE_PIPER_MODEL` to any `.onnx` voice (its `.onnx.json` beside it). `voices/` is gitignored.
+
+| Field | Value |
+|---|---|
+| Engine | piper-tts 1.8.0, GPL-3.0-or-later |
+| Voice | en_US-lessac-medium (not yet downloaded or tested) |
+| Voice license | **TODO: copy from the voice's MODEL_CARD before any public demo** |
+
 ## Try it
 
 ```

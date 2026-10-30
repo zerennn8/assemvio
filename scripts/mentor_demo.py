@@ -156,7 +156,7 @@ def main(argv):
     board, block = Board.load(args.config), Block.load()
     plan = Plan.load(args.plan, board)
     cam = args.cam if args.cam is not None else load_camera_json(CAMERA_CONFIG).get("camera", 0)
-    from knowforge.voice import speak   # after the camera args are parsed: pyttsx3 loads slowly
+    from knowforge.tts_piper import speak   # Piper if voices/ has a model, else the pyttsx3 voice
     from knowforge.voice.cue import prewarm, tick
     prewarm()   # opens the audio device now, not on the first tick
 
