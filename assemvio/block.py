@@ -27,6 +27,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import hardware
+
 ROOT = Path(__file__).resolve().parent.parent
 BLOCK_CONFIG = ROOT / "config" / "terminal_block.json"
 
@@ -152,7 +154,7 @@ def assign(end_mm, pose, block, reach_mm):
     None if that hole is more than half a pitch away (past an end of the block) or front_mm > reach_mm."""
     d = np.asarray(end_mm, float) - pose.p0
     along, front = float(d @ pose.u), max(0.0, float(d @ pose.n))
-    i = int(np.clip(round((along - block.hole1_mm) / block.pitch_mm) + 1, 1, block.holes))
+    i = int(np.clip(round((along - block.hole1_mm) / block.pitch_mm) + 1, 1, len(hardware.TERMINALS)))
     off = abs(along - (block.hole1_mm + (i - 1) * block.pitch_mm))
-    slot = f"T{i}" if off <= block.pitch_mm / 2 and front <= reach_mm else None
+    slot = hardware.TERMINALS[i - 1] if off <= block.pitch_mm / 2 and front <= reach_mm else None
     return slot, along, front

@@ -68,8 +68,8 @@ def _pairs(context):
 
 
 def _block_terminals():
-    from .block import Block
-    return {f"T{i}" for i in range(1, Block.load().holes + 1)}
+    from . import hardware
+    return set(hardware.TERMINALS)
 
 
 def _keep(sentence, nameable, seen, planned, parts):
@@ -104,7 +104,7 @@ def _claims_done_wrongly(sentence, context):
 
 def guard(text, context, nameable=None):
     """At most 2 of text's sentences that hold up against the context; "not sure" if none do.
-    nameable: terminals that may always be named (default T1..Tn from config/terminal_block.json)."""
+    nameable: terminals that may always be named (default hardware.TERMINALS)."""
     seen, planned = _pairs(context)
     pairs = seen | planned
     parts = {p for _, p in pairs}
