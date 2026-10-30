@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from assemvio.redact import install as install_redaction, redact  # noqa: E402
 from assemvio import voice  # noqa: E402
 from assemvio.voice.api import get_client  # noqa: E402
 
@@ -43,6 +44,7 @@ def flush_typed_keys() -> None:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%H:%M:%S")
+    install_redaction()   # every handler masks keys
     client = get_client()
     if not client.config.api_key:
         print("META_API_KEY is missing from .env (repo root).")

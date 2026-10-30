@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from assemvio.redact import install as install_redaction, redact  # noqa: E402
 from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
@@ -43,6 +44,7 @@ def main(argv=None):
     ap.add_argument("--prompts", nargs="+", default=["wire"], help="SAM prompts, one paid call each per check")
     args = ap.parse_args(argv[1:])
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    install_redaction()   # every handler masks keys
 
     load_dotenv(ROOT / ".env")   # the same budget SamClient reads; shown in the window
     budget = DailyBudget(int(os.environ.get(BUDGET_ENV, 0) or 0))
@@ -76,7 +78,7 @@ def main(argv=None):
     try:
         cap = open_camera(cam)
     except RigError as e:
-        print(f"FAIL: {e}")
+        print(redact(f"FAIL: {e}"))
         return 1
     mentor = Mentor(plan, perceive=check, speak=speak, cue=tick)
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); q = quit.")

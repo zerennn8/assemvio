@@ -19,6 +19,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the package
+from assemvio.redact import redact  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.camera import CAMERA_CONFIG, DEFAULT_SIZE, MIN_ROWS, RigError, ZOOM_SETTLE_S, _size_arg, list_cameras, load_camera_json, open_camera, set_zoom  # noqa: E402
 from assemvio.vision.rig import DEFAULT_CONFIG, MIN_RHO_EFF, NO_BASELINE, rho_ok, rig_report, run_live  # noqa: E402
@@ -80,7 +81,7 @@ def main(argv):
               f"{'PASS' if ok else 'FAIL'} (need rho_eff >= {args.min_rho_eff:g})")
         return 0 if ok else 1
     except RigError as e:
-        print(f"FAIL: {e}")
+        print(redact(f"FAIL: {e}"))
         return 1
 
 

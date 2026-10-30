@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from assemvio.redact import install as install_redaction, redact  # noqa: E402
 from assemvio.vision.spark_check import (BLOCK_COLOUR, NARRATION, QUESTIONS, Q_PLAN, colour_ab,  # noqa: E402
                                          colour_absent, sam_off)
 
@@ -33,6 +34,7 @@ def main(argv):
     args = parse(argv[1:])
     sam_off()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    install_redaction()   # every handler masks keys
     import cv2
     from assemvio.answer import answer, build_context
     from assemvio.block import Block
@@ -65,7 +67,7 @@ def main(argv):
             print(json.dumps(plan, indent=1))
             print("equals config/plan_demo.json:", plan == json.loads((ROOT / "config" / "plan_demo.json").read_text()))
     except Exception as e:
-        print(f"compile failed: {type(e).__name__}: {e}")
+        print(redact(f"compile failed: {type(e).__name__}: {e}"))
 
     print("\n== questions on 01_baseline")
     img = cv2.imread(str(ROOT / "test_photos" / "01_baseline.png"))

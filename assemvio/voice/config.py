@@ -21,6 +21,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from ..budget import LEDGER
+from .. import redact
 
 log = logging.getLogger("assemvio.voice")
 
@@ -111,6 +112,7 @@ def load_config(env_file: Path | None = None) -> VoiceConfig:
             log.error("Could not read %s: %s", path, exc)
 
     api_key = env.get("META_API_KEY") or None
+    redact.add_secret(api_key)   # this dict never reaches os.environ, so tell redact() the value
     if not api_key:
         log.warning("META_API_KEY is not set in .env; API calls will be skipped")
 

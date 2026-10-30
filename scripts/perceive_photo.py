@@ -25,6 +25,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from assemvio.redact import redact  # noqa: E402
 from assemvio.block import Block, BlockUnsure  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.perceive import PROMPTS, PerceiveError, save_overlay  # noqa: E402
@@ -57,7 +58,7 @@ def main(argv):
     try:
         obs, rows, norm, dets, pose = perceive(image, board, args.prompts, block=block)
     except (RigError, PerceiveError, BudgetExceeded, BlockUnsure) as e:
-        print(f"FAIL: {e}")
+        print(redact(f"FAIL: {e}"))
         return 2
 
     for r in rows:
