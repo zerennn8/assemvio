@@ -4,6 +4,8 @@ CLAUDE.md rule 1: no budget stated in the session means zero calls. The cap is M
 per calendar day in one JSON ledger, so restarts don't reset it and every client draws from the same pool.
 """
 import json
+import os
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -60,37 +62,84 @@ def check_enabled(what="API call", environ=None):
         raise ApiDisabled(f"{what} refused: {GLOBAL_ENV}=0 disables every API request")
 
 
+class _OsLock:
+    """Exclusive lock on a lock file, for a checkout without filelock installed (requirements.txt pins it).
+    One open file per acquire, so threads of one process exclude each other as well as other processes."""
+
+    def __init__(self, path):
+        self.path = str(path)
+
+    def __enter__(self):
+        self._f = open(self.path, "a+b")
+        if os.name == "nt":
+            import msvcrt
+            while True:
+                try:
+                    msvcrt.locking(self._f.fileno(), msvcrt.LK_LOCK, 1)   # retries ~10 s, then raises
+                    break
+                except OSError:
+                    continue
+        else:
+            import fcntl
+            fcntl.flock(self._f.fileno(), fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        if os.name == "nt":
+            import msvcrt
+            self._f.seek(0)
+            msvcrt.locking(self._f.fileno(), msvcrt.LK_UNLCK, 1)
+        self._f.close()    # closing releases flock
+
+
+def _lock(path):
+    try:
+        from filelock import FileLock
+    except ImportError:
+        return _OsLock(path)
+    return FileLock(str(path))
+
+
 class DailyBudget:
     """Paid-call cap per calendar day, kept in a JSON ledger {date: calls} so restarts don't reset it.
-    spend() runs before the request: a request the server rejects may still be billed."""
+
+    reserve() runs before the request and counts it under a file lock, so processes and threads sharing
+    the ledger can't overspend. There is no refund: a request that failed may still have been billed.
+    Every write is a temp file + os.replace, so a reader never sees a half-written (empty) ledger."""
 
     def __init__(self, max_calls, ledger=LEDGER, today=lambda: date.today().isoformat()):
         self.max_calls, self.ledger, self.today = max_calls, Path(ledger), today
+        self._lock_path = self.ledger.with_name(self.ledger.name + ".lock")
+
+    def _locked(self):
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        return _lock(self._lock_path)
 
     def _read(self):
         return json.loads(self.ledger.read_text()) if self.ledger.is_file() else {}
 
     @property
     def used(self):
-        return self._read().get(self.today(), 0)
+        with self._locked():
+            return self._read().get(self.today(), 0)
 
-    def spend(self, what="API call"):
-        data = self._read()
-        used = data.get(self.today(), 0)
-        if used >= self.max_calls:
-            raise BudgetExceeded(f"{what} refused: {used} of {self.max_calls} calls already used today "
-                                 f"({BUDGET_ENV} in .env)")
-        data[self.today()] = used + 1
-        self._write(data)
-
-    def refund(self):
-        """Give back one call spent today, for a request the API documents as unbilled (e.g. 429)."""
-        data = self._read()
-        used = data.get(self.today(), 0)
-        if used > 0:
-            data[self.today()] = used - 1
+    def reserve(self, what="API call"):
+        with self._locked():
+            data = self._read()
+            used = data.get(self.today(), 0)
+            if used >= self.max_calls:
+                raise BudgetExceeded(f"{what} refused: {used} of {self.max_calls} calls already used today")
+            data[self.today()] = used + 1
             self._write(data)
 
+    spend = reserve     # the older name; same thing
+
     def _write(self, data):
-        self.ledger.parent.mkdir(parents=True, exist_ok=True)
-        self.ledger.write_text(json.dumps(data, indent=1) + "\n")
+        fd, tmp = tempfile.mkstemp(dir=self.ledger.parent, prefix=self.ledger.name, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(data, indent=1) + "\n")
+            os.replace(tmp, self.ledger)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise

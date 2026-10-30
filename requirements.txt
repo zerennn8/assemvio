@@ -3,6 +3,8 @@ numpy==2.5.4
 opencv-contrib-python==5.0.0.93
 python-dotenv==1.2.4
 requests==2.34.2
+# assemvio/budget.py: one lock on the paid-call ledger across processes and threads
+filelock==4.0.5
 # Meta's parser for SAM 3.1 Responses output (record markup, base85 masks): assemvio/perceive.py
 meta-sam-parser==0.1.0
 # assemvio/voice: mic capture (PortAudio), hold-SPACE key listener, offline TTS (SAPI5 on Windows)

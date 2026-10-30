@@ -62,8 +62,8 @@ python -m unittest tests.test_voice -v  # offline: no API calls, no mic, no spea
 | Rule | Where |
 |---|---|
 | Key only from `.env` (python-dotenv), never logged | `config.py` (`repr` hides it); `client.py` puts it only in the Authorization header |
-| Count every API call that gets a response, except 429 | `client.py`: a budget slot is reserved before sending and released on a 429 or when no response arrives |
-| Stop at `MAX_API_CALLS` | `client.py` + `assemvio/budget.py`: counted per day in the ledger shared with SAM (`cache/sam/calls.json`), thread-safe |
+| Count every API call sent, 429 and failures included | `client.py` + `assemvio/budget.py`: a budget slot is reserved under a file lock before sending and never given back |
+| Stop at `MAX_API_CALLS` | `client.py` + `assemvio/budget.py`: counted per day in the ledger shared with SAM (`cache/sam/calls.json`), locked across processes and threads |
 | 429: wait 1 s, 2 s, 4 s, at most 3 retries | `client.py` `RETRY_DELAYS_429` |
 | Cache by audio hash | `cache/voice/<sha256(settings + wav)>.json`; cache hits cost no budget and survive restarts |
 | Never crash | `listen`/`speak`/`transcribe_file` log and return `None` |

@@ -342,19 +342,19 @@ class ClientBudgetCacheTests(VoiceTest):
 # ---------------------------------------------------------------- client: retries + errors
 
 class ClientErrorTests(VoiceTest):
-    def test_429_retries_with_backoff_and_is_not_counted(self):
+    def test_429_retries_with_backoff_and_every_attempt_counts(self):
         client, session, sleeps = make_client(self.tmp, FakeResponse(429), FakeResponse(429), ok())
         self.assertIsNotNone(client.transcribe_wav(wav_bytes("tone_16k.wav")))
         self.assertEqual(sleeps, [1.0, 2.0])
-        self.assertEqual((len(session.requests), client.calls_made), (3, 1))
-        self.assertEqual(DailyBudget(30, self.tmp / "calls.json").used, 1)  # the ledger got the refunds too
+        self.assertEqual((len(session.requests), client.calls_made), (3, 3))
+        self.assertEqual(DailyBudget(30, self.tmp / "calls.json").used, 3)  # reserved before sending, never refunded
 
     def test_429_gives_up_after_three_retries(self):
         client, session, sleeps = make_client(self.tmp, *[FakeResponse(429)] * 4)
         self.assertIsNone(client.transcribe_wav(wav_bytes("tone_16k.wav")))
         self.assertEqual(sleeps, list(RETRY_DELAYS_429))
         self.assertEqual(sleeps, [1.0, 2.0, 4.0])
-        self.assertEqual((len(session.requests), client.calls_made), (4, 0))
+        self.assertEqual((len(session.requests), client.calls_made), (4, 4))
 
     def test_http_errors_return_none_and_count(self):
         for status in [400, 406, 413, 500]:
@@ -366,10 +366,10 @@ class ClientErrorTests(VoiceTest):
                 self.assertEqual(sleeps, [])
                 self.assertFalse(list((tmp / "cache").glob("*.json")))  # errors are never cached
 
-    def test_network_error_returns_none_and_is_not_counted(self):
+    def test_network_error_returns_none_and_still_counts(self):
         client, _, _ = make_client(self.tmp, requests.ConnectionError("offline"))
         self.assertIsNone(client.transcribe_wav(wav_bytes("tone_16k.wav")))
-        self.assertEqual(client.calls_made, 0)
+        self.assertEqual(client.calls_made, 1)
 
     def test_bad_body_returns_none(self):
         for resp in [FakeResponse(200, None, text="<html>"), FakeResponse(200, ["not", "a", "dict"])]:

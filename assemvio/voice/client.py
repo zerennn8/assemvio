@@ -1,7 +1,7 @@
 """HTTP client for Muse Voice Transcribe's file endpoint.
 
 Rules this enforces (docs/VOICE_SPEC.md + onboarding):
-  * Every request that gets a response counts against MAX_API_CALLS, except 429.
+  * Every request sent counts against the cap, whatever came back (no refunds, 429 included).
   * Calls are counted per day in the ledger shared with every paid client (assemvio/budget.py);
     once today's MAX_API_CALLS is reached, no more requests are sent.
   * On 429: wait 1 s, 2 s, 4 s and retry -- at most 3 retries, never unbounded.
@@ -71,7 +71,7 @@ class TranscribeClient:
         return max(self.budget.max_calls - self.budget.used, 0)
 
     def _reserve_call(self) -> bool:
-        """Claim one slot of the budget before sending. Released again on 429/no response."""
+        """Claim one slot of the budget before sending. Never given back: a failed request may be billed."""
         with self._lock:
             try:
                 self.budget.spend("voice transcribe")
@@ -79,11 +79,6 @@ class TranscribeClient:
                 return False
             self._calls += 1
             return True
-
-    def _release_call(self) -> None:
-        with self._lock:
-            self.budget.refund()
-            self._calls = max(self._calls - 1, 0)
 
     # ---- cache --------------------------------------------------------------
 
@@ -161,13 +156,11 @@ class TranscribeClient:
                     self.config.api_url, headers=headers, files=files, timeout=self.config.timeout_s
                 )
             except requests.RequestException as exc:
-                self._release_call()  # no response -> not counted
                 log.error("Transcribe request failed (%s): %s", type(exc).__name__, exc)
                 return None
             elapsed = time.perf_counter() - started
 
             if resp.status_code == 429:
-                self._release_call()  # 429 is not counted (and not billed)
                 if attempt < len(RETRY_DELAYS_429):
                     delay = RETRY_DELAYS_429[attempt]
                     log.warning("API rate limited (429); retry %d/%d in %.0f s",
