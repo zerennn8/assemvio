@@ -92,7 +92,8 @@ def perceive(image, board, prompts, px_per_mm=SEG_PX_PER_MM, block=None):
         rows.append(dict(t, score=d.score, zone=zone, part=part, hsv=hsv))
         if zone and (zone not in claims or d.score > claims[zone][0]):    # two wires in one zone: higher score
             claims[zone] = (d.score, Seen(part, orientation_deg(d.mask)))
-    return Observation({z: s for z, (_, s) in claims.items()}, set()), rows, norm, dets, pose
+    return (Observation({z: s for z, (_, s) in claims.items()}, set(), {z: sc for z, (sc, _) in claims.items()}),
+            rows, norm, dets, pose)
 
 
 def _draw_block(image, pose, block, px_per_mm, reach_mm=REACH_MM, bands=False):

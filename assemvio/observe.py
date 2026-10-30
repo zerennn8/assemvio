@@ -1,5 +1,5 @@
 """Segmentation masks -> what is in each slot (the observed set O), in board coordinates."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import numpy as np
 import cv2
 
@@ -27,6 +27,7 @@ class Seen:
 class Observation:
     occupied: dict        # slot -> Seen
     occluded: set         # slots we cannot judge (hand over it, or a low-confidence mask)
+    scores: dict = field(default_factory=dict)   # slot -> SAM score of the mask that filled it (SAM looks only)
 
 
 def orientation_deg(mask):

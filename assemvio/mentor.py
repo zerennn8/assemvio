@@ -31,7 +31,7 @@ from .block import Block, BlockUnsure, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import normalize_paper, warp_board
-from .crosscheck import DISAGREE, CrossCheckVerifier
+from .crosscheck import DISAGREE, UNSURE_PREFIX, CrossCheckVerifier
 
 log = logging.getLogger("assemvio.mentor")
 
@@ -63,7 +63,7 @@ EDGE_WIDTH_MM = 15.0
 EDGE_MM = 1.0     # within this of the board border counts as crossing the edge
 HAND_MIN_MM2 = 400
 
-PROBLEMS = {"FAIL", "INCOMPLETE", "UNKNOWN"}
+PROBLEMS = {"FAIL", "INCOMPLETE", "UNKNOWN", "UNSURE"}
 
 
 # ---------------------------------------------------------------- words
@@ -121,6 +121,9 @@ def say_instruction(step, verdict=None):
         s = verdict.missing[0]
         part = verdict.expected.get(s) or (step.place[s].part if s in step.place else None)
         return f"{_cap(_terminal(s))} is empty: add {part}." if part else f"{_cap(_terminal(s))} is empty."
+    if verdict.state == "UNSURE":   # never a pass: name the terminal and let the worker look (P2-8)
+        first = verdict.reason[len(UNSURE_PREFIX):].split("(")[0].split(",")[0].strip()
+        return f"Not sure about {_terminal(first)}. Check it."
     if verdict.state == "UNKNOWN" and verdict.reason.startswith("can't see:"):
         first = verdict.reason.split(":", 1)[1].split(",")[0].strip()
         return f"Not sure: clear {_terminal(first)}, press n."
@@ -410,7 +413,8 @@ class Mentor:
                      look.step_id, look.frame_id, look.t_monotonic, self.step.id)
             return None
         self.last_look = look
-        v = self.last = self.verifier.update(look)
+        v = self.last = (self.verifier.update(look, recheck=True) if self.rechecks
+                         else self.verifier.update(look))
         sam = {s: o.part for s, o in look.sam.occupied.items()}
         colour = {s: o.part for s, o in look.colour.occupied.items()}
         log.info("step %d check: %s (%s) SAM %s colour %s", self.step.id, v.state, v.reason, sam, colour)

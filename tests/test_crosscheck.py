@@ -93,5 +93,40 @@ class CrossCheckTests(unittest.TestCase):
         self.assertEqual(cc.update(same(T1="red wire", T2="blue wire")).state, "PASS")
 
 
+
+class UnsureTests(unittest.TestCase):
+    """P2-8: a SAM score under sam_min_score, or a disagreement still there on the recheck -> UNSURE naming
+    the terminal."""
+
+    def scored(self, score, **slots):
+        o = obs(**slots)
+        return Look(Observation(o.occupied, set(), {s: score for s in slots}), obs(**slots))
+
+    def test_sam_min_score_is_in_the_config(self):
+        import json
+        from pathlib import Path
+        from assemvio import hardware
+        cfg = json.loads((Path(__file__).resolve().parent.parent / "config" / "terminal_block.json").read_text())
+        self.assertEqual(cfg["sam_min_score"], 0.5)
+        self.assertEqual(hardware.SAM_MIN_SCORE, 0.5)
+
+    def test_a_low_sam_score_is_unsure_naming_the_terminal(self):
+        v = CrossCheckVerifier(PLAN, 0).update(self.scored(0.3, T1="red wire"))
+        self.assertEqual(v.state, "UNSURE")
+        self.assertIn("T1", v.reason)
+        self.assertNotEqual(v.state, "PASS")
+
+    def test_a_score_at_the_limit_passes(self):
+        self.assertEqual(CrossCheckVerifier(PLAN, 0).update(self.scored(0.5, T1="red wire")).state, "PASS")
+
+    def test_a_disagreement_is_verifying_first_then_unsure_on_the_recheck(self):
+        look = Look(obs(T1="red wire"), obs(T1="blue wire"))
+        v = CrossCheckVerifier(PLAN, 0)
+        self.assertEqual(v.update(look).state, "VERIFYING")
+        u = v.update(look, recheck=True)
+        self.assertEqual(u.state, "UNSURE")
+        self.assertIn("T1", u.reason)
+
+
 if __name__ == "__main__":
     unittest.main()

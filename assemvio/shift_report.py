@@ -50,19 +50,36 @@ def _mistakes(events):
     return out
 
 
+def _counted_done(events):
+    """step_done events that count: not one whose step's last check was UNSURE (UNSURE is never a pass)."""
+    last, out = {}, []
+    for e in events:
+        if e["event"] == "step_start":
+            last.pop(e["step"], None)
+        elif e["event"] == "check":
+            last[e["step"]] = e["state"]
+        elif e["event"] == "step_done" and last.get(e["step"]) != "UNSURE":
+            out.append(e)
+    return out
+
+
 def stats(events):
     fails = _mistakes(events)
+    done = _counted_done(events)
     started, times = {}, defaultdict(list)
     for e in events:
         if e["event"] == "step_start":
             started[e["step"]] = e["t"]
-        elif e["event"] == "step_done" and e["step"] in started:
+        elif e["event"] == "step_done" and e in done and e["step"] in started:
             times[e["step"]].append(e["t"] - started.pop(e["step"]))
     slots = Counter(err["slot"] for f in fails for err in f.get("errors", []))
     top = min(slots.items(), key=lambda kv: (-kv[1], len(kv[0]), kv[0])) if slots else (None, 0)
     ts = [e["t"] for e in events]
-    return {"steps_done": sum(e["event"] == "step_done" for e in events),
+    checks = [e["state"] for e in events if e["event"] == "check"]
+    return {"steps_done": len(done),
             "mistakes_caught": len(fails),
+            "passed_checks": checks.count("PASS"),     # UNSURE is counted apart, never as a pass
+            "unsure_checks": checks.count("UNSURE"),
             "time_per_step_s": {k: round(sum(v) / len(v), 1) for k, v in sorted(times.items())},
             "most_missed_slot": top[0], "most_missed_count": top[1],
             "total_time_s": round(max(ts) - min(ts), 1) if ts else 0.0,
@@ -72,6 +89,8 @@ def stats(events):
 def _numbers_lines(s):
     lines = [f"Steps done: {s['steps_done']}", f"Mistakes caught: {s['mistakes_caught']}",
              f"Total time: {s['total_time_s']:g} s"]
+    if s["unsure_checks"]:
+        lines.append(f"Unsure checks: {s['unsure_checks']}")
     if s["most_missed_slot"]:
         lines.append(f"Most-missed slot: {s['most_missed_slot']} ({s['most_missed_count']} mistakes)")
     per = [f"  step {k}: {v:g} s" for k, v in s["time_per_step_s"].items()]
@@ -82,7 +101,7 @@ def _numbers_lines(s):
 
 
 def _allowed_numbers(s):
-    nums = {s["steps_done"], s["mistakes_caught"], s["total_time_s"], s["most_missed_count"]}
+    nums = {s["steps_done"], s["mistakes_caught"], s["total_time_s"], s["most_missed_count"], s["unsure_checks"]}
     nums |= set(s["time_per_step_s"]) | set(s["time_per_step_s"].values())
     nums |= {int(e["slot"][1:]) for e in s["_errors"] if e["slot"][1:].isdigit()}
     return {float(n) for n in nums}

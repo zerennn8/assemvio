@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 FIELDS = ("timestamp", "step", "placed", "truth", "verdict", "time_s")
-VERDICTS = ("PASS", "FAIL", "UNKNOWN", "VERIFYING", "INCOMPLETE")
+VERDICTS = ("PASS", "FAIL", "UNKNOWN", "UNSURE", "VERIFYING", "INCOMPLETE")
 
 
 class EvalLog:
@@ -54,6 +54,10 @@ def summarize(rows):
             "caught": caught, "missed": sum(r["verdict"] == "PASS" for r in mistakes), "false_alarms": false_alarms,
             "unknown_on_mistake": sum(r["verdict"] == "UNKNOWN" for r in mistakes),
             "unknown_on_correct": sum(r["verdict"] == "UNKNOWN" for r in correct),
+            # UNSURE is never a pass: not "missed" on a mistake, not "passed" on a correct placement (P2-8)
+            "unsure_on_mistake": sum(r["verdict"] == "UNSURE" for r in mistakes),
+            "unsure_on_correct": sum(r["verdict"] == "UNSURE" for r in correct),
+            "passed": sum(r["verdict"] == "PASS" for r in rows),
             "r_J": r_j, "a_J": a_j, "ratio": ratio, "total_time_s": sum(r["time_s"] for r in rows)}
 
 
@@ -66,6 +70,7 @@ def report(s):
         f"placements {s['placements']}: real mistakes {s['real_mistakes']}, correct {s['correct']}",
         f"caught {s['caught']}, missed (PASS on a mistake) {s['missed']}, false alarms {s['false_alarms']}",
         f"UNKNOWN on a mistake {s['unknown_on_mistake']}, on a correct placement {s['unknown_on_correct']}",
+        f"UNSURE on a mistake {s['unsure_on_mistake']}, on a correct placement {s['unsure_on_correct']}",
         f"r_J = {frac(s['caught'], s['real_mistakes'], s['r_J'])}",
         f"a_J = {frac(s['false_alarms'], s['correct'], s['a_J'])}",
         f"r_J/a_J = {ratio}",

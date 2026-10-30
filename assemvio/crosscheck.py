@@ -12,6 +12,7 @@ StepVerifier does (wrong part, orientation, polarity, unexpected, missing).
 """
 from dataclasses import dataclass
 
+from . import hardware
 from .colour import WIRE_COLOURS
 from .observe import Observation, Seen
 from .verifier import StepVerifier, Verdict
@@ -19,6 +20,8 @@ from .verifier import StepVerifier, Verdict
 
 
 DISAGREE = "SAM and colour disagree:"   # Verdict.reason prefix; the slots follow, first one first
+# UNSURE (P2-8): Verdict.reason is UNSURE_PREFIX, the terminals (first one first), then why in brackets.
+UNSURE_PREFIX = "not sure about:"
 
 
 @dataclass
@@ -84,13 +87,23 @@ class CrossCheckVerifier:
     def confirm(self):
         self.confirmed = True
 
-    def update(self, look):
+    def update(self, look, recheck=False):
+        """recheck: this look is the automatic second look after a VERIFYING one (mentor.MAX_RECHECKS)."""
         expected = {s: e.part for s, e in self.expected.items()}
         obs = merged(look.sam, look.colour)
         if obs.occluded:
             slots = ", ".join(sorted(obs.occluded))
             return Verdict("UNKNOWN", reason=f"can't see: {slots}", expected=expected)
+        order = lambda s: (len(s), s)
+        low = sorted((s for s in obs.occupied if look.sam.scores.get(s, 1.0) < hardware.SAM_MIN_SCORE), key=order)
+        if low:   # a mask SAM itself doubts: another look at the same still view won't settle it
+            why = ", ".join(f"{s} {look.sam.scores[s]:.2f}" for s in low)
+            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(low)} (SAM score {why} < "
+                                            f"{hardware.SAM_MIN_SCORE:g})", expected=expected)
         split = disagreements(obs, look.colour)
+        if split and recheck:   # still split on the second look: say which terminal, never pass it
+            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(split)} (SAM and colour still disagree "
+                                            f"after the recheck)", expected=expected)
         if split:
             return Verdict("VERIFYING", reason=f"{DISAGREE} {', '.join(split)}", expected=expected)
         errors, missing, unknown = [], [], []

@@ -16,4 +16,10 @@ def load_terminals(path=TERMINAL_BLOCK_JSON):
     return tuple(f"T{i}" for i in range(1, holes + 1))
 
 
+def load_sam_min_score(path=TERMINAL_BLOCK_JSON):
+    """SAM masks scoring under this make their terminal UNSURE (crosscheck). 0.5 if the config has none."""
+    return float(json.loads(Path(path).read_text()).get("sam_min_score", 0.5))
+
+
 TERMINALS = load_terminals()
+SAM_MIN_SCORE = load_sam_min_score()
