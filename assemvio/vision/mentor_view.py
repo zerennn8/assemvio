@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 from assemvio import hardware
 from assemvio.geometry import board_to_image
+from assemvio.perf import TIMINGS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -107,17 +108,22 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None):
     commands = {ord("n"): "n", ord("r"): "r", ord("c"): "c"}
     typing = None   # the question or narration so far, or None when not typing
     learning = False   # what is being typed: the narration (True) or a question (False)
+    t_frame = None
     while True:
+        if t_frame is not None:   # "frame": all the loop did with the last frame, keys included; not the camera wait
+            TIMINGS.add("frame", (TIMINGS.clock() - t_frame) * 1000)
         ok, frame = cap.read()
         if not ok or frame is None:
             log.info("camera stopped delivering frames")
             return 1
+        t_frame = TIMINGS.clock()
         view = gate.assess(frame)
         mentor.frame(frame, view)   # blocks while it speaks and SAM runs
         if typing is not None and on_typing:
             on_typing(typing)
-        show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None),
-                    prompt="Narration" if learning else "Q", plan_lines=learner.showing if learner else None))
+        with TIMINGS.timed("render"):
+            show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None),
+                        prompt="Narration" if learning else "Q", plan_lines=learner.showing if learner else None))
         k = key()
         if typing is not None:
             if k in ENTER:
