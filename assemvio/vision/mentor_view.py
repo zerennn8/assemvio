@@ -6,6 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from assemvio import hardware
+from assemvio.events import log_event
 from assemvio.geometry import board_to_image
 from assemvio.perf import TIMINGS
 
@@ -197,6 +198,8 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                     mentor.ask(typing.strip())   # blocks while Spark answers and the answer is spoken
                 typing, learning = None, False
             elif k == ESC:
+                if not (learning or answering):   # ANSWER mode: the typed question is dropped
+                    log_event("cancel", _step_id(mentor), what="ask")
                 if learning and jobs is not None:
                     jobs.cancel_kinds(("learn_look",))   # the look, if still pending
                 if learning or answering:
