@@ -133,5 +133,41 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(answer("q", CTX, ask=FakeAsk(error=BudgetExceeded("30 of 30"))), NOT_SURE)
 
 
+STEP1 = Step(1, "Red wire into terminal 2.", {"T2": Placement("red wire")}, "visual")
+FAIL1 = Verdict("FAIL", errors=[{"slot": "T2", "kind": "wrong_part", "expected": "red wire", "observed": "blue wire"}],
+                reason="mistake seen by both", expected={"T2": "red wire"})
+LOOK1 = Look(obs(T2="blue wire"), obs(T2="blue wire"))
+
+
+class CompletionClaimTests(unittest.TestCase):
+    """A sentence saying a step is done/passed/correct/complete/good to go survives only on a PASS verdict."""
+
+    def ctx(self, verdict):
+        return build_context(STEP1, {"T2": "red wire"}, LOOK1, verdict)
+
+    def test_step_1_is_done_with_a_fail_verdict_is_not_sure(self):
+        self.assertEqual(answer("q", self.ctx(FAIL1), ask=FakeAsk("Step 1 is done.")), NOT_SURE)
+
+    def test_every_completion_word_is_dropped_unless_pass(self):
+        for text in ("Step 1 is done.", "Step 1 passed.", "That step is correct.", "The step is complete.",
+                     "You're good to go.", "It's finished.", "Step 1 is completed."):
+            for v in (FAIL1, Verdict("UNKNOWN"), Verdict("VERIFYING"), Verdict("INCOMPLETE", missing=["T2"]), None):
+                self.assertEqual(guard(text, self.ctx(v)), NOT_SURE, (text, v and v.state))
+
+    def test_only_the_claim_is_dropped(self):
+        self.assertEqual(guard("Step 1 is done. Terminal 2 has the blue wire.", self.ctx(FAIL1)),
+                         "Terminal 2 has the blue wire.")
+
+    def test_a_pass_verdict_keeps_the_claim(self):
+        self.assertEqual(guard("Step 1 is done.", self.ctx(Verdict("PASS"))), "Step 1 is done.")
+
+    def test_a_later_step_is_never_claimed_done(self):
+        self.assertEqual(guard("Step 2 is done.", self.ctx(Verdict("PASS"))), NOT_SURE)
+
+    def test_saying_it_is_not_done_stays(self):
+        self.assertEqual(guard("Step 1 is not done yet.", self.ctx(FAIL1)), "Step 1 is not done yet.")
+        self.assertEqual(guard("It isn't complete.", self.ctx(FAIL1)), "It isn't complete.")
+
+
 if __name__ == "__main__":
     unittest.main()
