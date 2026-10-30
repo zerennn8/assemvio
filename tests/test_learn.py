@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from assemvio.board import Board
 from assemvio.budget import DailyBudget
 from assemvio.crosscheck import Look
-from assemvio.learn import LEARN_PROMPTS, Learner, merge, observed_map, question_for
+from assemvio.learn import LEARN_PROMPTS, Learner, merge, observed_map, plain, question_for
 from assemvio.mentor import View
 from assemvio.observe import Observation, Seen
 from assemvio.plan import Plan
@@ -278,7 +278,7 @@ class LearnerTests(unittest.TestCase):
         lr, _, result = self.run_learn(rig, "")
         self.assertFalse(result.ok)
         self.assertTrue(any("T9" in e for e in result.errors), result.errors)
-        self.assertEqual(lr.lines, result.errors)
+        self.assertEqual(lr.lines, ["Terminal 9 isn't on this block."])
         self.assertFalse(rig.path.exists())
 
     def test_hand_in_view_makes_no_call(self):
@@ -433,3 +433,41 @@ class ZoomedOutTests(unittest.TestCase):
         self.assertEqual((rig.sam_calls, rig.ledger.used), (0, 0))
         self.assertEqual(rig.said, ["Camera zoomed out: fix zoom"])
         self.assertEqual(lr.showing, ["Camera zoomed out: fix zoom"])
+
+
+class PlainWordsTests(unittest.TestCase):
+    """LX-7: what is shown after a refused learn is plain words, never validate_plan's raw text."""
+
+    def test_an_empty_plan_says_there_are_no_wires(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        rig = Rig(tmp.name, {})
+        lr = rig.learner()
+        lr.start(object(), CLEAR)
+        result = lr.finish("")
+        self.assertFalse(result.ok)
+        self.assertEqual(lr.showing, ["I don't see any wires yet. Build it first, then press L."])
+        self.assertEqual(rig.said, ["Plan not saved."])
+
+    def test_each_known_error_has_plain_words(self):
+        for raw, plain_text in [
+            ("plan needs a non-empty 'steps' list", "I don't see any wires yet. Build it first, then press L."),
+            ("step 1 placement 1: terminal 'T9' is not one of ['T1', 'T2']", "Terminal 9 isn't on this block."),
+            ("step 2 placement 1: colour 'orange' is not one of ['red', 'blue', 'yellow']",
+             "I can only check red, blue and yellow wires."),
+            ("step 1 placement 1: a wire needs a colour from ['red', 'blue', 'yellow']",
+             "I can only check red, blue and yellow wires."),
+            ("step 1 placement 1: Colour black can't be verified on this rig.", "I can't check black wires."),
+            ("step 1 placement 1: Colour green can't be verified on this rig.", "I can't check green wires."),
+            ("step 3: slot 'T4' is already filled by an earlier step", "Terminal 4 is used twice."),
+            ("step 1: 'id' must be an integer, got 'a'", "I couldn't make a plan from that. Build it again, then press L."),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(plain([raw]), [plain_text])
+
+    def test_repeats_are_said_once_and_nothing_raw_leaks(self):
+        raw = ["step 1 placement 1: colour 'orange' is not one of ['red']", "step 2 placement 1: colour 'pink' is not one of ['red']"]
+        self.assertEqual(plain(raw), ["I can only check red, blue and yellow wires."])
+        for line in plain(["step 9: something odd: {'x': 1}"]):
+            self.assertNotIn("step", line)
+            self.assertNotIn("{", line)
