@@ -111,6 +111,7 @@ class Rig:
         self.compiled = compiled if compiled is not None else {"steps": []}
         self.said, self.sam_calls, self.compile_calls = [], 0, 0
         self.path = Path(tmp) / "plan_learned.json"
+        self.t = 100.0
 
     def look(self, frame, prompts):
         for _ in prompts:   # one paid SAM call per prompt
@@ -125,7 +126,7 @@ class Rig:
 
     def learner(self):
         return Learner(BOARD, look=self.look, speak=self.said.append, ask=self.ask, path=self.path,
-                       clock=lambda: 100.0)
+                       clock=lambda: self.t)
 
 
 def placed(slot, part, why=""):
@@ -161,6 +162,21 @@ class LearnerTests(unittest.TestCase):
         self.assertEqual(result.warnings, [])
         self.assertEqual(json.loads(rig.path.read_text()), result.plan)   # saved, and it loads as a Plan
         Plan.load(rig.path, BOARD)
+
+    def test_success_says_learned_n_steps_and_shows_one_line_per_step_for_5_s(self):
+        compiled = {"steps": [placed("T2", "red wire", "Red is +.")]}
+        rig = Rig(self.tmp.name, {"T2": "red wire", "T3": "blue wire"}, compiled=compiled)
+        lr, _, result = self.run_learn(rig, "Red into 2, it's plus.")
+        self.assertEqual(rig.said[-1], "Learned 2 steps.")
+        self.assertEqual(lr.lines, ["1. Red wire into terminal 2.  Why: Red is +.", "2. Blue wire into terminal 3."])
+        rig.t = 104.9
+        self.assertEqual(lr.showing, lr.lines)
+        rig.t = 105.1
+        self.assertEqual(lr.showing, [])
+
+    def test_plan_demo_json_is_never_the_target(self):
+        with self.assertRaises(ValueError):
+            Learner(BOARD, look=None, speak=None, path=ROOT / "config" / "plan_demo.json")
 
     def test_contradiction_keeps_observed_and_warns(self):
         rig = Rig(self.tmp.name, {"T3": "red wire"}, compiled={"steps": [placed("T4", "red wire")]})
