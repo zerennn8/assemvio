@@ -14,10 +14,11 @@ import logging
 import re
 import sys
 from pathlib import Path
-from assemvio.vision.spark_check import BLOCK_COLOUR, NARRATION, QUESTIONS, Q_PLAN, colour_ab, colour_absent, sam_off  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from assemvio.vision.spark_check import (BLOCK_COLOUR, NARRATION, QUESTIONS, Q_PLAN, colour_ab,  # noqa: E402
+                                         colour_absent, sam_off)
 
 
 def parse(argv):
