@@ -67,7 +67,7 @@ def render_markers(board, px_per_mm):
 
 
 def estimate_homography(image, board, min_markers=2):
-    """3x3 H mapping image pixels -> board mm, or None if too few known markers are visible."""
+    """3x3 H_img2board mapping image pixels -> board mm, or None if too few known markers are visible."""
     gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     corners, ids, _ = cv2.aruco.ArucoDetector(_dictionary()).detectMarkers(gray)
     if ids is None:
@@ -79,5 +79,5 @@ def estimate_homography(image, board, min_markers=2):
             board_pts.append(board.marker_corners(int(i)))
     if len(img_pts) < min_markers:
         return None
-    H, _ = cv2.findHomography(np.concatenate(img_pts), np.concatenate(board_pts), cv2.RANSAC, 3.0)
-    return H
+    H_img2board, _ = cv2.findHomography(np.concatenate(img_pts), np.concatenate(board_pts), cv2.RANSAC, 3.0)
+    return H_img2board

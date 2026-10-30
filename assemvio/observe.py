@@ -127,7 +127,7 @@ def _part(d, hsv):
     return f"{color} wire" if color else d.label
 
 
-def observe(detections, H, board, occupy_frac=0.3, occlude_frac=0.05, min_score=0.5, hand_label="hand",
+def observe(detections, H_img2board, board, occupy_frac=0.3, occlude_frac=0.05, min_score=0.5, hand_label="hand",
             frame=None, tip_mm=2.0):
     """Warp each mask onto the board (1 px = 1 mm) and decide which slots it occupies.
 
@@ -140,7 +140,7 @@ def observe(detections, H, board, occupy_frac=0.3, occlude_frac=0.05, min_score=
     """
     size = (board.width_mm, board.height_mm)
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV) if frame is not None else None
-    warped = [(d, cv2.warpPerspective(d.mask.astype(np.uint8), H, size, flags=cv2.INTER_NEAREST) > 0)
+    warped = [(d, cv2.warpPerspective(d.mask.astype(np.uint8), H_img2board, size, flags=cv2.INTER_NEAREST) > 0)
               for d in detections]
     # Polarity marks are pulled out first: they only orient their body, never occupy or occlude a slot.
     # A low-confidence mark is dropped, so its part has no direction (the verifier then says UNKNOWN).

@@ -9,8 +9,8 @@ from assemvio.board import Board, estimate_homography, render_markers
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "board.json"
 
 
-def apply(H, pt):
-    x, y, w = H @ np.array([pt[0], pt[1], 1.0])
+def apply(H_img2board, pt):
+    x, y, w = H_img2board @ np.array([pt[0], pt[1], 1.0])
     return np.array([x / w, y / w])
 
 
@@ -27,11 +27,11 @@ class BoardTest(unittest.TestCase):
         dst = np.float32([[60, 40], [w - 30, 10], [w + 20, h - 20], [20, h + 30]])
         P = cv2.getPerspectiveTransform(src, dst)
         view = cv2.warpPerspective(flat, P, (w + 80, h + 80), borderValue=255)
-        H = estimate_homography(view, self.board)
-        self.assertIsNotNone(H)
+        H_img2board = estimate_homography(view, self.board)
+        self.assertIsNotNone(H_img2board)
         for mm in [(80, 100), (150, 50), (240, 160)]:
             img_pt = apply(P, np.array(mm, float) * px)   # where that board point lands in the image
-            got = apply(H, img_pt)
+            got = apply(H_img2board, img_pt)
             self.assertLess(np.linalg.norm(got - mm), 1.0, f"{mm} -> {got}")
 
     def test_no_markers_returns_none(self):

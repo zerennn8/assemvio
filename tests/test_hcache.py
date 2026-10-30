@@ -17,9 +17,9 @@ PX_PER_MM = 5.0
 H1 = np.diag([PX_PER_MM, PX_PER_MM, 1.0])     # board mm -> image px, no rotation
 
 
-def shifted(H, dx_px, dy_px=0.0):
+def shifted(H_board2img, dx_px, dy_px=0.0):
     """The same board seen dx_px, dy_px further along in the image (the camera or board was bumped)."""
-    return np.array([[1, 0, dx_px], [0, 1, dy_px], [0, 0, 1]], float) @ H
+    return np.array([[1, 0, dx_px], [0, 1, dy_px], [0, 0, 1]], float) @ H_board2img
 
 
 def covered(img):
@@ -64,19 +64,19 @@ class CacheTest(unittest.TestCase):
 
     def test_nothing_solved_yet_means_no_h_and_not_cached(self):
         s = self.cache.update(None)
-        self.assertIsNone(s.H)
+        self.assertIsNone(s.H_board2img)
         self.assertFalse(s.cached)
 
     def test_a_solve_is_used_as_is(self):
         s = self.cache.update(H1)
-        self.assertIs(s.H, H1)
+        self.assertIs(s.H_board2img, H1)
         self.assertFalse(s.cached)
         self.assertIsNone(s.warning)
 
     def test_markers_out_keeps_the_last_h(self):
         self.cache.update(H1)
         s = self.cache.update(None)
-        self.assertIs(s.H, H1)
+        self.assertIs(s.H_board2img, H1)
         self.assertTrue(s.cached)
 
     def test_resolve_within_1_mm_is_quiet(self):
@@ -93,7 +93,7 @@ class CacheTest(unittest.TestCase):
         s = self.cache.update(shifted(H1, 10))    # 2.0 mm
         self.assertRegex(s.warning, r"2\.0 mm")
         self.assertRegex(s.warning, r"T\d")
-        self.assertIsNotNone(s.H)
+        self.assertIsNotNone(s.H_board2img)
 
     def test_after_a_warning_the_new_h_is_the_reference(self):
         self.cache.update(H1)
@@ -109,7 +109,7 @@ class RigReportCacheTest(unittest.TestCase):
 
     def test_without_a_cache_nothing_changes(self):
         r = rig_report(covered(self.page), self.board)
-        self.assertIsNone(r["H"])
+        self.assertIsNone(r["H_board2img"])
         self.assertFalse(r["h_cached"])
 
     def test_dropped_marker_reuses_the_last_h(self):
@@ -117,7 +117,7 @@ class RigReportCacheTest(unittest.TestCase):
         r = rig_report(covered(self.page), self.board, hcache=self.cache)
         self.assertFalse(good["h_cached"])
         self.assertTrue(r["h_cached"])
-        self.assertTrue(np.array_equal(r["H"], good["H"]))
+        self.assertTrue(np.array_equal(r["H_board2img"], good["H_board2img"]))
         self.assertIn("marker", r["error"])     # still not a measurement: no rho, no pass
         self.assertIsNone(r["rho"])
 

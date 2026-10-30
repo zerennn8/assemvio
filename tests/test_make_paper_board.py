@@ -25,8 +25,8 @@ def page_px(x_mm, y_mm):
     return (OX + x_mm) * PX_PER_MM, (OY + y_mm) * PX_PER_MM
 
 
-def to_board_mm(H, x, y):
-    p = H @ np.array([x, y, 1.0])
+def to_board_mm(H_img2board, x, y):
+    p = H_img2board @ np.array([x, y, 1.0])
     return p[:2] / p[2]
 
 
@@ -68,11 +68,11 @@ class PaperBoardTest(unittest.TestCase):
 
     def test_homography_from_the_page_lands_on_the_zones(self):
         # Treat the rendered page as a perfect camera frame: zone centres must map back to config mm.
-        H = estimate_homography(self.img, self.board)
-        self.assertIsNotNone(H)
+        H_img2board = estimate_homography(self.img, self.board)
+        self.assertIsNotNone(H_img2board)
         for t, (x0, y0, x1, y1) in self.board.zones.items():
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-            got = to_board_mm(H, *page_px(cx, cy))
+            got = to_board_mm(H_img2board, *page_px(cx, cy))
             self.assertLess(np.hypot(*(got - (cx, cy))), 0.5, t)
 
     def test_zone_outlines_are_printed_where_the_config_says(self):
@@ -86,14 +86,14 @@ class PaperBoardTest(unittest.TestCase):
 
     def test_wire_drawn_into_t4_is_observed_in_t4(self):
         # End to end on the page: a wire inserted at T4's zone, routed down off the zone row.
-        H = estimate_homography(self.img, self.board)
+        H_img2board = estimate_homography(self.img, self.board)
         zx0, zy0, zx1, zy1 = self.board.zones["T4"]
         mask = np.zeros(self.img.shape, bool)
         cx = (zx0 + zx1) / 2
         xa, ya = page_px(cx - 1.5, zy0 + 2)
         xb, yb = page_px(cx + 1.5, zy0 + 60)
         mask[round(ya):round(yb), round(xa):round(xb)] = True
-        obs = observe([Detection("red wire", mask, 0.9)], H, self.board)
+        obs = observe([Detection("red wire", mask, 0.9)], H_img2board, self.board)
         self.assertEqual(set(obs.occupied), {"T4"})
 
     def test_ruler_is_100_true_millimetres_at_the_configured_spot(self):

@@ -68,8 +68,8 @@ def perceive(image, board, prompts, px_per_mm=SEG_PX_PER_MM, block=None):
     """(Observation, rows, normalized board, detections, block pose). rows: one dict per wire mask.
     The block is found by color before SAM is called, so a frame without it costs nothing."""
     block = block or Block.load()
-    _, H = _fit(_gray(image), board)
-    norm, gains, why = normalize_paper(warp_board(image, H, board, px_per_mm), px_per_mm)
+    _, H_board2img = _fit(_gray(image), board)
+    norm, gains, why = normalize_paper(warp_board(image, H_board2img, board, px_per_mm), px_per_mm)
     if norm is None:
         raise RigError(f"paper normalization skipped this photo: {why}")
     print("paper gains (BGR) " + " ".join(f"{g:.3f}" for g in gains))

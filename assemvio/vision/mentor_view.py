@@ -19,8 +19,8 @@ def draw_block(out, view, block, scale):
     """The detected block body (outline) and T1..Tn at each hole, projected into the shown frame: green when
     the block's ends held up, red with "holes not sure" when they didn't. So a shifted numbering is visible
     before n is pressed (builder, Oct 29). The pose is the gate's (2 px/mm): it may sit ~1 mm off the check's."""
-    pose, H = view.pose, view.H
-    px = lambda pts: np.round(board_to_image(np.asarray(pts, np.float64), H).reshape(-1, 2) * scale).astype(np.int32)
+    pose, H_board2img = view.pose, view.H_board2img
+    px = lambda pts: np.round(board_to_image(np.asarray(pts, np.float64), H_board2img).reshape(-1, 2) * scale).astype(np.int32)
     color = (0, 220, 0) if pose.ok else (0, 0, 255)
     L, D = pose.length_mm, pose.depth_mm
     body = [pose.p0, pose.p0 + L * pose.u, pose.p0 + L * pose.u - D * pose.n, pose.p0 - D * pose.n]
@@ -41,7 +41,7 @@ def render(frame, view, mentor, status, typing=None, block=None):
     and the question being typed."""
     scale = SHOW_W / frame.shape[1]
     out = cv2.resize(frame, (SHOW_W, max(1, round(frame.shape[0] * scale))))
-    if block is not None and view.pose is not None and view.H is not None:
+    if block is not None and view.pose is not None and view.H_board2img is not None:
         draw_block(out, view, block, scale)
     lines = [mentor.status, f"view: {view.reason}",
              f"{status()}   n = check   r = repeat   ? = ask   q = quit"]

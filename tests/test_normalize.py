@@ -135,17 +135,17 @@ class RealGeometryTest(unittest.TestCase):
     def setUp(self):
         self.board = Board.from_dict(board_dict())
         self.frame = cv2.cvtColor(warped_page(), cv2.COLOR_GRAY2BGR)
-        _, self.H = _fit(_gray(self.frame), self.board)
+        _, self.H_board2img = _fit(_gray(self.frame), self.board)
 
     def test_the_patch_is_blank_paper_on_the_printed_board(self):
-        warped = warp_board(self.frame, self.H, self.board, PX)
+        warped = warp_board(self.frame, self.H_board2img, self.board, PX)
         self.assertEqual(warped.shape[:2], (170 * PX, 170 * PX))
         p = patch(warped, inset=1).reshape(-1, 3)
         self.assertGreater(p.mean(), 230)
         self.assertLess(p.std(0).max(), 6)
 
     def test_page_white_normalizes_to_190(self):
-        out, gains, _ = normalize_paper(warp_board(self.frame, self.H, self.board, PX), PX)
+        out, gains, _ = normalize_paper(warp_board(self.frame, self.H_board2img, self.board, PX), PX)
         np.testing.assert_allclose(patch(out, inset=1).reshape(-1, 3).mean(0), [190] * 3, atol=2)
 
     def test_overlay_adds_a_normalized_panel_beside_the_raw_one(self):
@@ -162,7 +162,7 @@ class RealGeometryTest(unittest.TestCase):
     def test_overlay_survives_an_occluded_patch_and_says_so(self):
         frame = self.frame.copy()
         cv2.rectangle(frame, (0, 0), (frame.shape[1], frame.shape[0]), (255, 255, 255), 0)
-        warped_pt = cv2.perspectiveTransform(np.array([[[125.0, 45.0]]], np.float32), self.H)[0, 0]
+        warped_pt = cv2.perspectiveTransform(np.array([[[125.0, 45.0]]], np.float32), self.H_board2img)[0, 0]
         cv2.circle(frame, (round(warped_pt[0]), round(warped_pt[1])), 25, (20, 20, 20), -1)
         report = rig_report(frame, self.board)
         out = render_overlay(frame, self.board, report)
@@ -172,7 +172,7 @@ class RealGeometryTest(unittest.TestCase):
 
     def occluded_frame(self):
         frame = self.frame.copy()
-        pt = cv2.perspectiveTransform(np.array([[[125.0, 45.0]]], np.float32), self.H)[0, 0]
+        pt = cv2.perspectiveTransform(np.array([[[125.0, 45.0]]], np.float32), self.H_board2img)[0, 0]
         cv2.circle(frame, (round(pt[0]), round(pt[1])), 25, (20, 20, 20), -1)
         return frame
 

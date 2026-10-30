@@ -88,7 +88,7 @@ class OverlayTests(unittest.TestCase):
     def setUp(self):
         from assemvio.block import Block, BlockPose
         self.block = Block.load()
-        self.H = np.diag([5.0, 5.0, 1.0])                  # board mm -> camera px: 5 px/mm, no offset
+        self.H_board2img = np.diag([5.0, 5.0, 1.0])                  # board mm -> camera px: 5 px/mm, no offset
         self.pose = BlockPose(np.array([64.0, 92.0]), np.array([1.0, 0.0]), np.array([0.0, 1.0]),
                               self.block.body_length_mm, 18.0, 0.0, None)
 
@@ -102,7 +102,7 @@ class OverlayTests(unittest.TestCase):
         return img[y - r:y + r, x - r:x + r]
 
     def test_labels_sit_at_each_hole_and_the_outline_at_the_block(self):
-        img = self.shown(View(True, "clear", self.H, self.pose))
+        img = self.shown(View(True, "clear", self.H_board2img, self.pose))
         for i in range(1, self.block.holes + 1):
             c = self.pose.hole_center(i, self.block) + 4 * self.pose.n      # labels just in front of the holes
             self.assertTrue(self.near(img, *c).any(), f"T{i}")
@@ -115,7 +115,7 @@ class OverlayTests(unittest.TestCase):
 
     def test_not_sure_is_drawn_in_red(self):
         from dataclasses import replace
-        img = self.shown(View(False, "block ends not sure", self.H, replace(self.pose, ok=False, anchor="not sure")))
+        img = self.shown(View(False, "block ends not sure", self.H_board2img, replace(self.pose, ok=False, anchor="not sure")))
         patch = self.near(img, 64 + 20, 92 - 18, 3)
         self.assertGreater(int(patch[..., 2].max()), int(patch[..., 1].max()))   # red outline, not green
 

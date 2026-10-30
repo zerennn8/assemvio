@@ -1,4 +1,4 @@
-"""Synthetic scenes for tests: a small board drawn at 1 px = 1 mm, so H is the identity."""
+"""Synthetic scenes for tests: a small board drawn at 1 px = 1 mm, so H_img2board is the identity."""
 import numpy as np
 
 from assemvio.board import Board
