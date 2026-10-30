@@ -6,7 +6,7 @@ Real: ViewGate (markers, block, hand check) and render() on a 1920x1080 photo, M
 camera-only fallback, since the fake compiler always fails). Fake: the camera (the photo at 30 fps), SAM
 (sleeps --sam-s, then sees exactly what the step expects), Spark (sleeps --spark-s), speak (sleeps 50 ms per
 character, mic muted meanwhile), the window (no imshow: headless). No API call, no .env.
-Keys are scripted on the clock: n every 5 s, a typed "?why" every 20 s, L + narration at 30 s.
+Keys are scripted on the clock: n every 5 s, a typed "?why" every 20 s, L at 35 s and its narration at 40 s.
 Prints p50/p95 per item (assemvio/perf.py) as a markdown table for docs/PERF.md.
 """
 import argparse
@@ -77,8 +77,8 @@ def schedule_for(seconds):
     keys = [(t, ord("n")) for t in range(2, int(seconds), 5)]
     for t in range(10, int(seconds), 20):
         keys += [(t + i * 0.01, ord(c)) for i, c in enumerate("?why")] + [(t + 0.05, 13)]
-    if seconds > 31:
-        keys += [(30.0, ord("L"))] + [(30.5 + i * 0.01, ord(c)) for i, c in enumerate("red in 2")] + [(30.6, 13)]
+    if seconds > 41:   # after the 30 s question; the narration is typed once the look has landed
+        keys += [(35.0, ord("L"))] + [(40.0 + i * 0.01, ord(c)) for i, c in enumerate("red in 2")] + [(40.1, 13)]
     return keys
 
 
@@ -134,8 +134,9 @@ def main(argv=None):
     scripted = script(cap.t0, schedule_for(args.seconds))
 
     def key():
-        if mentor.done:
-            mentor.start()   # the plan has 2 steps: start over, so every n has a step to check
+        if mentor.done:   # the plan has 2 steps: start over, so every n has a step to check
+            mentor.done = False
+            mentor.start()
         return scripted()
 
     mentor.start()
