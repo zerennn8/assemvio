@@ -1,7 +1,13 @@
 """Mentor demo: the voice says each step, n = "done, check it", r = "say that again", ? = type a question
-(Muse Spark answers from the last look; Enter asks, Esc cancels), q / Esc quits.
+(Muse Spark answers from the last look; Enter asks, Esc cancels), L = learn, q / Esc quits.
 
     python scripts/mentor_demo.py [--plan config/plan_demo.json] [--cam N] [--prompts wire]
+    python scripts/mentor_demo.py --plan config/plan_learned.json     (run what L learned, as any plan)
+
+L (assemvio/learn.py): the expert has built the job; one look (one SAM prompt per allowed wire colour, so at
+most 3 paid calls, plus the colour witness), then type what you did and press Enter (one compile call). The
+camera decides terminals and colours, the narration the order and a "why" per step. Writes
+config/plan_learned.json only if the result validates; never touches plan_demo.json.
 
 Camera index, size, exposure and zoom come from config/camera.json (as check_rig.py --live). On n, the next
 frame that is still for 1 s, shows all four markers and has no hand goes to SAM 3.1 (assemvio/mentor.py's
@@ -24,6 +30,7 @@ from assemvio import config_env  # noqa: E402
 from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
+from assemvio.learn import Learner  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.budget import BUDGET_ENV, DailyBudget  # noqa: E402
 from assemvio.mentor import Mentor, ViewGate  # noqa: E402
@@ -54,11 +61,10 @@ def main(argv=None):
     from assemvio.voice.cue import prewarm, tick
     prewarm()   # opens the audio device now, not on the first tick
 
-    def check(frame):
-        stem = f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}"
+    def look_at(frame, prompts, stem):
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(PHOTO_DIR / f"{stem}.png"), frame)
-        obs, rows, norm, _, pose = perceive(frame, board, args.prompts, block=block)
+        obs, rows, norm, _, pose = perceive(frame, board, prompts, block=block)
         log.info("  %s", pose)
         DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(DEBUG_DIR / f"{stem}_ends.png"),
@@ -73,17 +79,25 @@ def main(argv=None):
         log.info("  saved frames/%s.png and debug/%s_ends.png; %s", stem, stem, status())
         return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM))
 
+    check = lambda frame: look_at(frame, args.prompts, f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}")
+    learn_look = lambda frame, prompts: look_at(frame, prompts, f"learn_{time.strftime('%Y%m%d-%H%M%S')}")
+
     try:
         cap = open_camera(cam)
     except RigError as e:
         print(f"FAIL: {e}")
         return 1
     mentor = Mentor(plan, perceive=check, speak=speak, cue=tick)
-    print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); q = quit.")
+
+    def say(text):   # learn mode's words go on screen big, as the mentor's do
+        mentor.message = text
+        speak(text)
+    learner = Learner(board, look=learn_look, speak=say)
+    print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
     try:
         return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
-                   key=lambda: cv2.waitKey(1) & 0xFF, status=status)
+                   key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner)
     finally:
         cap.release()
         cv2.destroyAllWindows()

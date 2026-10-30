@@ -82,6 +82,61 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class FakeLearner:
+    def __init__(self, ok=True):
+        self.ok, self.narrations, self.starts, self.cancelled, self.showing = ok, [], 0, 0, []
+
+    def start(self, frame, view):
+        self.starts += 1
+        return self.ok
+
+    def finish(self, narration):
+        self.narrations.append(narration)
+
+    def cancel(self):
+        self.cancelled += 1
+
+
+class LearnKeyTests(unittest.TestCase):
+    def drive(self, keys, learner):
+        mentor, script = FakeMentor(), iter(keys)
+        code = run(FakeCap(), FakeGate(), mentor, show=lambda img: None, key=lambda: next(script, -1),
+                   status=lambda: "", learner=learner)
+        return code, mentor
+
+    def test_l_looks_then_the_typed_narration_goes_to_the_learner(self):
+        learner = FakeLearner()
+        keys = [ord("L")] + [ord(c) for c in "red in 2, then blue"] + [13, ord("q")]
+        code, mentor = self.drive(keys, learner)
+        self.assertEqual(code, 0)
+        self.assertEqual(learner.narrations, ["red in 2, then blue"])
+        self.assertEqual((mentor.keys, mentor.asked), ([], []))   # narration letters are not commands
+
+    def test_lower_case_l_works_and_enter_on_nothing_still_finishes(self):
+        learner = FakeLearner()
+        self.drive([ord("l"), 13, ord("q")], learner)
+        self.assertEqual(learner.narrations, [""])
+
+    def test_an_unsure_look_does_not_start_typing(self):
+        learner = FakeLearner(ok=False)
+        code, mentor = self.drive([ord("L"), ord("n"), ord("q")], learner)
+        self.assertEqual((learner.starts, learner.narrations, mentor.keys), (1, [], ["n"]))
+
+    def test_esc_cancels_the_narration(self):
+        learner = FakeLearner()
+        code, mentor = self.drive([ord("L"), ord("x"), 27, ord("q")], learner)
+        self.assertEqual((code, learner.cancelled, learner.narrations), (0, 1, []))
+
+    def test_learned_plan_lines_are_drawn_big_in_the_middle(self):
+        from assemvio.vision.mentor_view import render
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        plain = render(frame, View(True, "clear"), FakeMentor(), lambda: "")
+        img = render(frame, View(True, "clear"), FakeMentor(), lambda: "",
+                     plan_lines=["1. Red wire into terminal 2.", "2. Blue wire into terminal 3."])
+        mid = slice(img.shape[0] // 4, 3 * img.shape[0] // 4)
+        self.assertGreater(int((img[mid] != plain[mid]).any(axis=2).sum()), 2000)
+
+
 class OverlayTests(unittest.TestCase):
     """render() draws the detected block outline and T1-T8 at each hole on the live view."""
 

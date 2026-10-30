@@ -174,6 +174,16 @@ class LearnerTests(unittest.TestCase):
         rig.t = 105.1
         self.assertEqual(lr.showing, [])
 
+    def test_the_saved_plan_runs_novice_mode_unchanged(self):
+        # mentor_demo --plan config/plan_learned.json: Plan.load + Mentor, exactly as for plan_demo.json.
+        from assemvio.mentor import Mentor
+        rig = Rig(self.tmp.name, {"T2": "red wire", "T3": "blue wire"})
+        self.run_learn(rig, "")
+        said = []
+        mentor = Mentor(Plan.load(rig.path, BOARD), perceive=None, speak=said.append, answer=lambda *a, **k: "")
+        mentor.start()
+        self.assertEqual((mentor.step.id, said), (1, ["Red wire into terminal 2."]))
+
     def test_plan_demo_json_is_never_the_target(self):
         with self.assertRaises(ValueError):
             Learner(BOARD, look=None, speak=None, path=ROOT / "config" / "plan_demo.json")
