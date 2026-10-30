@@ -211,6 +211,39 @@ class LearnerTests(unittest.TestCase):
         self.assertTrue(result.ok, result.errors)
         self.assertEqual(json.loads(rig.path.read_text())["steps"][0]["place"], [{"slot": "T7", "part": "red wire"}])
 
+    def test_failing_compiler_falls_back_to_a_camera_only_plan(self):
+        from assemvio.budget import BudgetExceeded
+        from assemvio.compile_text import CompileError
+        from assemvio.plan import PlanError
+        for exc in (CompileError("bad json"), PlanError("bad plan"), ConnectionError("down"), BudgetExceeded("out")):
+            with self.subTest(exc=type(exc).__name__):
+                rig = Rig(self.tmp.name, {"T5": "blue wire", "T2": "red wire"})
+                rig.ask = lambda *a, **k: (_ for _ in ()).throw(exc)
+                lr, _, result = self.run_learn(rig, "Red into 2, then blue into 5.")
+                self.assertTrue(result.ok, result.errors)
+                self.assertEqual(result.plan, {"steps": [
+                    {"id": 1, "instruction": "Red wire into terminal 2.", "place": [{"slot": "T2", "part": "red wire"}],
+                     "verification": "visual", "why": ""},
+                    {"id": 2, "instruction": "Blue wire into terminal 5.", "place": [{"slot": "T5", "part": "blue wire"}],
+                     "verification": "visual", "why": ""}]})
+                self.assertEqual(json.loads(rig.path.read_text()), result.plan)
+                self.assertEqual(rig.said, ["Couldn't use narration. Learned 2 steps from the camera."])
+                self.assertEqual(lr.showing[0], "Couldn't use narration. Learned 2 steps from the camera.")
+                self.assertEqual(result.warnings, [])
+
+    def test_fallback_with_one_wire_and_nothing_to_save(self):
+        rig = Rig(self.tmp.name, {"T3": "red wire"})
+        rig.ask = lambda *a, **k: 1 / 0
+        _, _, result = self.run_learn(rig, "Red into 3.")
+        self.assertEqual(rig.said, ["Couldn't use narration. Learned 1 step from the camera."])
+        empty = tempfile.TemporaryDirectory()
+        self.addCleanup(empty.cleanup)
+        rig = Rig(empty.name, {})
+        rig.ask = lambda *a, **k: 1 / 0
+        _, _, result = self.run_learn(rig, "Nothing.")
+        self.assertFalse(result.ok)       # no wires seen: validate_plan refuses an empty plan, nothing saved
+        self.assertFalse(rig.path.exists())
+
     def test_invalid_plan_saves_nothing_and_shows_the_errors(self):
         # T9 is not a terminal on the 8-way block: validate_plan refuses it.
         rig = Rig(self.tmp.name, {"T9": "red wire"})

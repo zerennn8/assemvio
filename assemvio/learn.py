@@ -156,13 +156,17 @@ class Learner:
         observed, self.observed = self.observed, None
         if observed is None:
             return Learned(False, errors=["press L first"])
-        compiled = {"steps": []}
+        compiled, camera_only = {"steps": []}, False
         if narration.strip():
             try:
                 compiled = compile_plan(narration.strip(), self.board, ask=self.ask)
             except Exception as e:   # CompileError, PlanError, the backend down or out of budget
-                return self._refuse([f"couldn't read the narration: {e}"])
+                # The camera alone still knows what is where: steps in terminal order, no "why".
+                log.info("narration not used (%s: %s); camera-only plan", type(e).__name__, e)
+                camera_only = True
         plan, warnings = merge(observed, compiled)
+        if camera_only:
+            warnings = []   # merge's "you didn't mention" lines would blame a narration we never read
         for w in warnings:
             self.speak(w)
         errors = validate_plan(plan)
@@ -179,9 +183,12 @@ class Learner:
         tmp.replace(self.path)   # a crash mid-write never leaves half a plan behind
         log.info("learned plan saved to %s", self.path)
         n = len(plan["steps"])
-        self.speak(f"Learned {n} step{'s' if n != 1 else ''}.")
-        self._show(f"{s['id']}. {s['instruction']}" + (f"  Why: {s['why']}" if s.get("why") else "")
-                   for s in plan["steps"])   # after speaking, so the 5 s start once the voice is done
+        said = f"Learned {n} step{'s' if n != 1 else ''}" + (" from the camera." if camera_only else ".")
+        if camera_only:
+            said = f"Couldn't use narration. {said}"
+        self.speak(said)
+        self._show(([said] if camera_only else []) + [
+            f"{s['id']}. {s['instruction']}" + (f"  Why: {s['why']}" if s.get("why") else "") for s in plan["steps"]])   # after speaking, so the 5 s start once the voice is done
         return Learned(True, plan, warnings)
 
     def _refuse(self, errors, warnings=()):
