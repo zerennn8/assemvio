@@ -204,12 +204,19 @@ class LearnerTests(unittest.TestCase):
         self.assertEqual(rig.compile_calls, 0)        # no narration is compiled for a look we don't trust
         self.assertFalse(rig.path.exists())
 
-    def test_invalid_plan_saves_nothing_and_shows_the_errors(self):
-        # T7 is a real hole on the 8-way block but not a slot on the paper board: Plan.from_dict refuses it.
+    def test_a_wire_at_t7_is_saved(self):
+        # T7 is a real hole on the 8-way block (hardware.TERMINALS), though not a zone on the paper board.
         rig = Rig(self.tmp.name, {"T7": "red wire"})
         lr, _, result = self.run_learn(rig, "")
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(json.loads(rig.path.read_text())["steps"][0]["place"], [{"slot": "T7", "part": "red wire"}])
+
+    def test_invalid_plan_saves_nothing_and_shows_the_errors(self):
+        # T9 is not a terminal on the 8-way block: validate_plan refuses it.
+        rig = Rig(self.tmp.name, {"T9": "red wire"})
+        lr, _, result = self.run_learn(rig, "")
         self.assertFalse(result.ok)
-        self.assertTrue(any("T7" in e for e in result.errors), result.errors)
+        self.assertTrue(any("T9" in e for e in result.errors), result.errors)
         self.assertEqual(lr.lines, result.errors)
         self.assertFalse(rig.path.exists())
 
