@@ -52,6 +52,7 @@ class Block:
     latch_tol_mm: float
     end_tol_mm: float      # body ends this far from L are suspect
     full_depth_frac: float
+    block_depth_mm: float  # front face to back face; a wire end behind the face by up to this is still on the block
 
     @classmethod
     def load(cls, path=BLOCK_CONFIG):
@@ -59,7 +60,7 @@ class Block:
         return cls(float(d["pitch_mm"]), float(d["hole1_mm"]), int(d["holes"]), tuple(d["hsv_lo"]),
                    tuple(d["hsv_hi"]), float(d["close_mm"]), float(d["area_mm2"][0]), float(d["area_mm2"][1]),
                    float(d["body_length_mm"]), float(d["latch_mm"]), float(d["latch_tol_mm"]),
-                   float(d["end_tol_mm"]), float(d["full_depth_frac"]))
+                   float(d["end_tol_mm"]), float(d["full_depth_frac"]), float(d["block_depth_mm"]))
 
 
 @dataclass
@@ -148,21 +149,22 @@ def _body_ends(along, across, length, px_per_mm, frac):
     return near, far, float(along.max() + half_px - far)
 
 
-# Endpoint gate (P2-7): how far BEHIND the front face (over the block body) a wire end may still count. An
-# end deeper than this is on top of the block, not in a hole. The front limit is reach_mm (15.0 mm in use).
-BEHIND_FACE_MM = 2.0
+# Endpoint gate (P2-7): how far BEHIND the front face a wire end may still count is block.block_depth_mm (the
+# block's own depth, config/terminal_block.json): an end deeper than the block is past its back, not in a hole.
+# A fixed -2 mm was too tight: a mask end 2.6 mm behind the face is the hole's end, not a stray. The front
+# limit is reach_mm (15.0 mm in use).
 
 
 def assign(end_mm, pose, block, reach_mm):
     """(slot or None, along_mm, front_mm) for one wire end in board mm. along_mm: from p0 along u. front_mm:
     how far in front of the front edge (0 if on or behind it). slot is "T<i>" for the nearest hole along u,
-    or None unless all hold: the signed normal distance from the face is in [-BEHIND_FACE_MM, reach_mm],
+    or None unless all hold: the signed normal distance from the face is in [-block_depth_mm, reach_mm],
     along_mm is in [0, body_length_mm + latch_mm], and that hole is within half a pitch."""
     d = np.asarray(end_mm, float) - pose.p0
     along, normal = float(d @ pose.u), float(d @ pose.n)
     front = max(0.0, normal)
     i = int(np.clip(round((along - block.hole1_mm) / block.pitch_mm) + 1, 1, len(hardware.TERMINALS)))
     off = abs(along - (block.hole1_mm + (i - 1) * block.pitch_mm))
-    gate = -BEHIND_FACE_MM <= normal <= reach_mm and 0.0 <= along <= block.body_length_mm + block.latch_mm
+    gate = -block.block_depth_mm <= normal <= reach_mm and 0.0 <= along <= block.body_length_mm + block.latch_mm
     slot = hardware.TERMINALS[i - 1] if gate and off <= block.pitch_mm / 2 else None
     return slot, along, front

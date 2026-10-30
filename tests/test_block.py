@@ -1,4 +1,5 @@
 """assemvio/block.py: the terminal block's pose from its green color, and wires assigned to its holes."""
+import json
 import unittest
 from pathlib import Path
 
@@ -163,19 +164,29 @@ class AssignTests(unittest.TestCase):
 
 class EndpointGateTests(unittest.TestCase):
     """P2-7: a wire end is assigned only if its signed normal distance from the block face is in
-    [-2.0, +15.0] mm and its position along u is in [0, body_length_mm + latch_mm]."""
+    [-block_depth_mm, +15.0] mm and its position along u is in [0, body_length_mm + latch_mm]."""
 
     def at(self, normal_mm, i=3, along_shift=0.0):
         pose = pose_at()
         return assign(hole(pose, i) + pose.n * normal_mm + pose.u * along_shift, pose, BLOCK, reach_mm=15.0)[0]
 
     def test_rejected_normals(self):
-        for d in (-10.0, -2.1, 15.1):
+        for d in (-BLOCK.block_depth_mm - 1.0, 15.1):
             self.assertIsNone(self.at(d), d)
 
     def test_accepted_normals(self):
-        for d in (-1.9, 14.9):
+        # Behind the face but inside the block's depth is still the hole's end (distance 0); front limit 15 mm.
+        for d in (-2.1, -10.0, -BLOCK.block_depth_mm + 0.1, 14.9):
             self.assertEqual(self.at(d), "T3", d)
+
+    def test_block_depth_comes_from_the_config(self):
+        self.assertEqual(BLOCK.block_depth_mm, 18.0)
+        self.assertEqual(BLOCK.block_depth_mm, json.loads((ROOT / "config" / "terminal_block.json").read_text())["block_depth_mm"])
+
+    def test_behind_the_face_distance_is_0(self):
+        pose = pose_at()
+        slot, _, front = assign(hole(pose, 3) - pose.n * 10, pose, BLOCK, reach_mm=15.0)
+        self.assertEqual((slot, front), ("T3", 0.0))
 
     def test_along_u_outside_the_body_and_latch_is_rejected(self):
         # A wider pitch puts hole 8 past body + latch (43 + 5 mm): the half-pitch test alone would take it.
@@ -230,6 +241,23 @@ class RealPhotoTests(unittest.TestCase):
                 self.assertTrue(pose.ok, str(pose))
                 for end, want in ends:
                     self.assertEqual(assign(np.array(end), pose, BLOCK, 15)[0], want)
+
+    def test_every_recorded_sam_end_lands_in_its_truth_terminal_and_none_is_behind_the_face_by_more_than_1mm(self):
+        # P3 fixup: the lowest signed face distance over every recorded real SAM end is -0.85 mm.
+        cases = {"01_baseline.png": [((71.3, 100.6), "T2"), ((77.5, 99.6), "T3")],
+                 "oct29_144512.png": [((72.5, 123.1), "T2")],
+                 "oct29_144847.png": [((75.5, 118.4), "T3"), ((82.4, 110.5), "T4")],
+                 "oct29_145116.png": [((77.2, 110.6), "T3"), ((83.3, 110.4), "T4")],
+                 "oct29_144703.jpg": [((72.5, 115.1), "T2")],
+                 "oct29_144845.jpg": [((75.5, 117.9), "T3"), ((82.3, 110.4), "T4")],
+                 "oct29_145611.jpg": [((77.7, 111.1), "T3"), ((83.3, 110.7), "T4")],
+                 "02_block_moved.png": [((76.6, 97.0), "T2"), ((82.0, 96.8), "T3")]}
+        for name, ends in cases.items():
+            pose = self.pose(name)
+            for end, want in ends:
+                with self.subTest(name=name, end=end):
+                    self.assertEqual(assign(np.array(end), pose, BLOCK, 15)[0], want)
+                    self.assertGreater(float((np.array(end) - pose.p0) @ pose.n), -1.0)
 
     def test_moved_block_red_t2_blue_t3(self):
         # The false FAIL: the block turned -8.9 deg and slid; the paper columns read these ends as T3 and T4.
