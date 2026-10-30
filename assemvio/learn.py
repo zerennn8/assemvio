@@ -61,6 +61,37 @@ def question_for(slot, saw_wire):
     return f"{slot}: I can't tell what is there. Type red/blue/yellow, or none."
 
 
+NO_WIRES = "I don't see any wires yet. Build it first, then press L."
+GENERIC = "I couldn't make a plan from that. Build it again, then press L."
+ONLY_COLOURS = "I can only check red, blue and yellow wires."
+
+
+def _plain_one(error):
+    """One validate_plan / Plan.from_dict message in words for the expert; GENERIC for anything unrecognised."""
+    if "non-empty 'steps'" in error:
+        return NO_WIRES
+    if m := re.search(r"terminal '(T\d+)' is not one of", error):
+        return f"Terminal {m.group(1)[1:]} isn't on this block."
+    if m := re.search(r"Colour (\w+) can't be verified", error):
+        return f"I can't check {m.group(1)} wires."
+    if "is not one of ['red'" in error or "a wire needs a colour" in error:
+        return ONLY_COLOURS
+    if m := re.search(r"slot '(T\d+)' is already filled", error):
+        return f"Terminal {m.group(1)[1:]} is used twice."
+    return GENERIC
+
+
+def plain(errors):
+    """The errors in plain words, each once, in order. Raw text (step numbers, lists, dicts) never reaches the
+    screen; the raw errors stay in Learned.errors and the log."""
+    out = []
+    for e in errors:
+        text = _plain_one(e)
+        if text not in out:
+            out.append(text)
+    return out
+
+
 def _instruction(slot, part):
     return f"{part[:1].upper()}{part[1:]} into terminal {_number(slot)}."
 
@@ -242,5 +273,5 @@ class Learner:
     def _refuse(self, errors, warnings=()):
         log.info("learn refused: %s", errors)
         self._say("Plan not saved.")
-        self._show(errors)
+        self._show(plain(errors))
         return Learned(False, None, list(warnings), list(errors))
