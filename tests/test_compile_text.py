@@ -33,7 +33,7 @@ class CompileTests(unittest.TestCase):
         self.assertEqual(call["json_schema"], {"name": "Plan", "schema": PLAN_SCHEMA})
         self.assertEqual(call["messages"][0], {"role": "system", "content": SYSTEM})
         self.assertIn(NARRATION, call["messages"][1]["content"])
-        self.assertIn("T1, T2, T3, T4, T5, T6", call["messages"][1]["content"])   # the board's slots
+        self.assertIn("T1, T2, T3, T4, T5, T6, T7, T8", call["messages"][1]["content"])   # hardware.TERMINALS
 
     def test_output_is_canonical(self):
         # Key order, ids 1..n and empty optional fields are fixed by code, not left to the model.

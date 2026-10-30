@@ -13,6 +13,7 @@ meet later (narration words + geometry placements).
 """
 import json
 
+from . import hardware
 from .plan import VERIFICATIONS, Plan, PlanError, validate_plan
 
 SYSTEM = (
@@ -82,7 +83,7 @@ def compile_plan(narration, board, ask=None):
     if ask is None:
         from .glimmer import compiler_ask
         ask = compiler_ask()   # ASSEMVIO_COMPILER=glimmer|spark, default spark
-    slots = ", ".join(sorted(board.slots, key=lambda s: (len(s), s)))
+    slots = ", ".join(sorted(hardware.TERMINALS, key=lambda s: (len(s), s)))
     user = f"Board slots: {slots}.\nNarration: {narration}"
     reply = ask([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
                 json_schema={"name": "Plan", "schema": PLAN_SCHEMA})

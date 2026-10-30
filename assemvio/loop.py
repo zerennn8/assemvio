@@ -56,6 +56,8 @@ class CheckLoop:
 
     def crop(self, frame, slot):
         """The slot's rectangle, cut from the frame after warping it to board mm (what the judge sees)."""
+        if slot not in self.board.slots:   # a terminal the plan allows but this board has no rectangle for
+            return None
         flat = cv2.warpPerspective(frame, self.H_img2board, (self.board.width_mm, self.board.height_mm))
         x0, y0, x1, y1 = (int(round(v)) for v in self.board.slots[slot])
         return flat[y0:y1, x0:x1]

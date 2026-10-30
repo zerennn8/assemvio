@@ -113,8 +113,7 @@ class Plan:
                 place = {}
                 for p in s["place"]:
                     slot = p["slot"]
-                    if slot not in board.slots:
-                        raise PlanError(f"step {s['id']}: unknown slot {slot!r}")
+                    # Slot ids were checked against hardware.TERMINALS by validate_plan: one schema, not board.slots.
                     if slot in used:
                         raise PlanError(f"step {s['id']}: slot {slot!r} is already filled by an earlier step")
                     used.add(slot)
