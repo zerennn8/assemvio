@@ -1,0 +1,132 @@
+"""End-of-shift summary from the event log: code computes every number, one Muse Spark call writes prose.
+
+Event log: JSONL, one event per line, t in seconds (the mentor doesn't write this yet; wiring is next):
+    {"t": 0,  "event": "step_start", "step": 1}
+    {"t": 12, "event": "check", "step": 1, "state": "FAIL", "errors": [Verdict.errors...], "missing": ["T2"]}
+    {"t": 30, "event": "step_done", "step": 1}
+
+Numbers (all here, none from Spark): steps done; mistakes caught (FAIL checks, a FAIL repeating the same
+errors on the same step counted once); mean time per step id, start to done; most-missed slot (the slot named
+most often in caught mistakes); total time. Spark gets them as JSON and may add at most two sentences. Its text
+goes through two guards: any sentence with a number (digits or a spelled-out one to twenty) that isn't in the
+stats is dropped, then answer.guard drops terminal/part claims the log doesn't support. A failed call leaves
+the numbers alone. The whole report is at most MAX_LINES lines.
+"""
+import json
+import logging
+import re
+from collections import Counter, defaultdict
+
+from .answer import NOT_SURE, guard
+
+log = logging.getLogger("knowforge.shift_report")
+
+MAX_LINES = 30
+SYSTEM = ("You write a short end-of-shift note for a supervisor of new workers wiring terminal blocks. "
+          "Write at most two sentences around the numbers in the JSON. Use only numbers that appear in the JSON; "
+          "never compute, round, estimate or invent a number. Name terminals as 'terminal N'.")
+WORD_NUMBERS = {w: i for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen twenty".split())}
+NUMBER_RE = re.compile(r"\d+(?:\.\d+)?|\b(?:" + "|".join(WORD_NUMBERS) + r")\b", re.IGNORECASE)
+
+
+def load_events(path):
+    with open(path) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def _mistakes(events):
+    """Caught mistakes: (step, error) for each FAIL check, a FAIL repeating the step's last errors counted once."""
+    out, last = [], {}
+    for e in events:
+        if e["event"] == "step_start":
+            last.pop(e["step"], None)
+        elif e["event"] == "check":
+            key = json.dumps(e.get("errors", []), sort_keys=True) if e["state"] == "FAIL" else None
+            if key is not None and key != last.get(e["step"]):
+                out.append(e)
+            last[e["step"]] = key
+    return out
+
+
+def stats(events):
+    fails = _mistakes(events)
+    started, times = {}, defaultdict(list)
+    for e in events:
+        if e["event"] == "step_start":
+            started[e["step"]] = e["t"]
+        elif e["event"] == "step_done" and e["step"] in started:
+            times[e["step"]].append(e["t"] - started.pop(e["step"]))
+    slots = Counter(err["slot"] for f in fails for err in f.get("errors", []))
+    top = min(slots.items(), key=lambda kv: (-kv[1], len(kv[0]), kv[0])) if slots else (None, 0)
+    ts = [e["t"] for e in events]
+    return {"steps_done": sum(e["event"] == "step_done" for e in events),
+            "mistakes_caught": len(fails),
+            "time_per_step_s": {k: round(sum(v) / len(v), 1) for k, v in sorted(times.items())},
+            "most_missed_slot": top[0], "most_missed_count": top[1],
+            "total_time_s": round(max(ts) - min(ts), 1) if ts else 0.0,
+            "_errors": [err for f in fails for err in f.get("errors", [])]}
+
+
+def _numbers_lines(s):
+    lines = [f"Steps done: {s['steps_done']}", f"Mistakes caught: {s['mistakes_caught']}",
+             f"Total time: {s['total_time_s']:g} s"]
+    if s["most_missed_slot"]:
+        lines.append(f"Most-missed slot: {s['most_missed_slot']} ({s['most_missed_count']} mistakes)")
+    per = [f"  step {k}: {v:g} s" for k, v in s["time_per_step_s"].items()]
+    room = MAX_LINES - len(lines) - 5   # title, blank, header, blank, two prose sentences
+    if len(per) > room:
+        per = per[:room - 1] + [f"  ... {len(per) - room + 1} more steps"]
+    return lines + (["Mean time per step:"] + per if per else [])
+
+
+def _allowed_numbers(s):
+    nums = {s["steps_done"], s["mistakes_caught"], s["total_time_s"], s["most_missed_count"]}
+    nums |= set(s["time_per_step_s"]) | set(s["time_per_step_s"].values())
+    nums |= {int(e["slot"][1:]) for e in s["_errors"] if e["slot"][1:].isdigit()}
+    return {float(n) for n in nums}
+
+
+def _number_guard(text, allowed):
+    def ok(sentence):
+        for m in NUMBER_RE.finditer(sentence):
+            w = m.group(0).lower()
+            if float(WORD_NUMBERS.get(w, w)) not in allowed:
+                return False
+        return True
+    return " ".join(s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s and ok(s))
+
+
+def _guard_context(s):
+    """answer.guard's context shape: the caught mistakes are the only terminal/part pairs prose may claim."""
+    return {"step": {"place": {}}, "expected_after_step": {}, "observed": None,
+            "verdict": {"errors": s["_errors"], "missing": []}}
+
+
+def prose(s, ask):
+    public = {k: v for k, v in s.items() if not k.startswith("_")}
+    messages = [{"role": "system", "content": SYSTEM},
+                {"role": "user", "content": f"Shift numbers (JSON):\n{json.dumps(public)}"}]
+    try:
+        text = ask(messages).text
+    except Exception as e:   # budget, HTTP: the numbers stand alone
+        log.info("shift prose failed: %s: %s", type(e).__name__, e)
+        return ""
+    kept = _number_guard(text, _allowed_numbers(s))
+    kept = guard(kept, _guard_context(s)) if kept else ""
+    if kept != text.strip():
+        log.info("shift prose guarded: %r -> %r", text, kept)
+    return "" if kept == NOT_SURE else kept
+
+
+def shift_report(events, ask=None):
+    """The report text. ask: spark.ask (one call) or a fake."""
+    if ask is None:
+        from .spark import ask
+    s = stats(events)
+    lines = ["Shift report", ""] + _numbers_lines(s)
+    words = prose(s, ask)
+    if words:
+        lines += ["", words]
+    return "\n".join(lines[:MAX_LINES])
