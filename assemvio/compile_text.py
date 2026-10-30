@@ -13,7 +13,7 @@ meet later (narration words + geometry placements).
 """
 import json
 
-from .plan import VERIFICATIONS, Plan
+from .plan import VERIFICATIONS, Plan, PlanError, validate_plan
 
 SYSTEM = (
     "You turn an expert's spoken narration of a wiring job into build steps. One step per part placed, in "
@@ -89,6 +89,9 @@ def compile_plan(narration, board, ask=None):
         except ValueError as e:
             raise CompileError(f"reply is not JSON: {reply.text[:200]!r}") from e
     check_schema(data)
+    errors = validate_plan(data)   # before _canonical, which would renumber duplicate ids away
+    if errors:
+        raise PlanError("; ".join(errors))
     plan = _canonical(data)
     Plan.from_dict(plan, board)   # unknown slot, slot filled twice, ... -> PlanError
     return plan

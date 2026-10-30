@@ -1,8 +1,80 @@
 """Build plan: validated, executable steps. Model output must pass through here before it can drive anything."""
 import json
+import math
 from dataclasses import dataclass
+from pathlib import Path
 
 VERIFICATIONS = {"visual", "human"}
+# Wire colours a plan may name (CLAUDE.md workpiece). Any other colour word in a part name is refused.
+ALLOWED_COLOURS = ("red", "black", "blue", "green", "yellow")
+COLOUR_WORDS = ALLOWED_COLOURS + ("white", "orange", "brown", "grey", "gray", "purple", "violet", "pink", "cyan")
+ANGLES = ("orientation_deg", "polarity_deg")
+
+
+def _terminals():
+    """T1..Tn from config/terminal_block.json's hole count."""
+    with open(Path(__file__).resolve().parent.parent / "config" / "terminal_block.json") as f:
+        return tuple(f"T{i}" for i in range(1, int(json.load(f)["holes"]) + 1))
+
+
+def validate_plan(plan, terminals=None):
+    """Every reason plan (a plan dict, as loaded or as a model returned it) can't drive a build: a list of
+    strings, empty if none. Never raises: anything malformed is an error in the list, not an exception.
+    terminals: allowed slot ids (default T1..Tn from config/terminal_block.json)."""
+    terminals = set(terminals if terminals is not None else _terminals())
+    errors = []
+    if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list) or not plan["steps"]:
+        return ["plan needs a non-empty 'steps' list"]
+    seen_ids = set()
+    for i, s in enumerate(plan["steps"], 1):
+        if not isinstance(s, dict):
+            errors.append(f"step {i}: not an object")
+            continue
+        sid = s.get("id")
+        if not isinstance(sid, int) or isinstance(sid, bool):
+            errors.append(f"step {i}: 'id' must be an integer, got {sid!r}")
+        elif sid in seen_ids:
+            errors.append(f"step {i}: duplicate step id {sid}")
+        else:
+            seen_ids.add(sid)
+        if not isinstance(s.get("instruction", ""), str):
+            errors.append(f"step {i}: 'instruction' must be a string")
+        if s.get("verification") not in VERIFICATIONS:
+            errors.append(f"step {i}: 'verification' must be one of {sorted(VERIFICATIONS)}")
+        place = s.get("place")
+        if not isinstance(place, list):
+            errors.append(f"step {i}: 'place' must be a list")
+            continue
+        for j, p in enumerate(place, 1):
+            where = f"step {i} placement {j}"
+            if not isinstance(p, dict):
+                errors.append(f"{where}: not an object")
+                continue
+            slot, part = p.get("slot"), p.get("part")
+            if not isinstance(slot, str):
+                errors.append(f"{where}: 'slot' must be a string")
+            elif slot not in terminals:
+                errors.append(f"{where}: terminal {slot!r} is not one of {sorted(terminals, key=lambda t: (len(t), t))}")
+            if not isinstance(part, str):
+                errors.append(f"{where}: 'part' must be a string")
+            elif not part.strip():
+                errors.append(f"{where}: empty part name")
+            else:
+                words = part.lower().split()
+                bad = [w for w in words if w in COLOUR_WORDS and w not in ALLOWED_COLOURS]
+                if bad:
+                    errors.append(f"{where}: colour {bad[0]!r} is not one of {list(ALLOWED_COLOURS)}")
+                elif "wire" in words and not any(w in ALLOWED_COLOURS for w in words):
+                    errors.append(f"{where}: a wire needs a colour from {list(ALLOWED_COLOURS)}")
+            for k in ANGLES:
+                v = p.get(k)
+                if v is None:
+                    continue
+                if not isinstance(v, (int, float)) or isinstance(v, bool):
+                    errors.append(f"{where}: {k!r} must be a number, got {v!r}")
+                elif not math.isfinite(v):
+                    errors.append(f"{where}: {k!r} must be finite, got {v!r}")
+    return errors
 
 
 class PlanError(ValueError):
@@ -30,6 +102,9 @@ class Plan:
 
     @classmethod
     def from_dict(cls, d, board):
+        errors = validate_plan(d)
+        if errors:
+            raise PlanError("; ".join(errors))
         steps, used = [], set()
         try:
             for s in d["steps"]:
