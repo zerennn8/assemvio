@@ -9,14 +9,15 @@ json_schema goes to Ollama's `format`, which constrains decoding to that schema.
 Text only: the compiler sends no image, and an image is refused rather than silently dropped.
 """
 import json
-import os
 import time
 from dataclasses import dataclass
 
 import requests
 
+from . import config_env
+
 COMPILER_ENV = "ASSEMVIO_COMPILER"
-URL = os.environ.get("ASSEMVIO_OLLAMA_URL", "http://localhost:11434") + "/api/chat"
+URL = config_env.get("ASSEMVIO_OLLAMA_URL", "http://localhost:11434") + "/api/chat"
 DEFAULT_MODEL = "muse-glimmer:30b-q4_K_M"   # Ollama library tag, ~17 GB (checked 2026-10-29)
 TIMEOUT_S = 600   # the first call loads 17 GB from disk, and a partly offloaded 30B writes a few tok/s
 
@@ -35,8 +36,8 @@ class Reply:
 
 class OllamaAsk:
     def __init__(self, model=None, url=URL, gpu_layers=None, post=None, timeout=TIMEOUT_S):
-        self.model = model or os.environ.get("ASSEMVIO_GLIMMER_MODEL", DEFAULT_MODEL)
-        env_layers = os.environ.get("ASSEMVIO_GLIMMER_GPU_LAYERS")
+        self.model = model or config_env.get("ASSEMVIO_GLIMMER_MODEL", DEFAULT_MODEL)
+        env_layers = config_env.get("ASSEMVIO_GLIMMER_GPU_LAYERS")
         self.gpu_layers = gpu_layers if gpu_layers is not None else (int(env_layers) if env_layers else None)
         self.url, self.post, self.timeout = url, post, timeout
 
@@ -77,7 +78,7 @@ def make_ask(**kw):
 
 def compiler_ask():
     """The ask compile_plan uses when none is passed: ASSEMVIO_COMPILER=glimmer|spark (default spark)."""
-    choice = os.environ.get(COMPILER_ENV, "spark").strip().lower()
+    choice = config_env.get(COMPILER_ENV, "spark").strip().lower()
     if choice == "glimmer":
         return OllamaAsk()
     if choice == "spark":
