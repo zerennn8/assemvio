@@ -17,10 +17,10 @@ import time
 from pathlib import Path
 
 import cv2
-from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from assemvio import config_env  # noqa: E402
 from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
@@ -44,7 +44,7 @@ def main(argv=None):
     args = ap.parse_args(argv[1:])
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
-    load_dotenv(ROOT / ".env")   # the same budget SamClient reads; shown in the window
+    config_env.load()   # the same budget SamClient reads; shown in the window
     budget = DailyBudget(int(os.environ.get(BUDGET_ENV, 0) or 0))
     status = lambda: f"SAM calls today {budget.used}/{budget.max_calls}"
     board, block = Board.load(args.config), Block.load()

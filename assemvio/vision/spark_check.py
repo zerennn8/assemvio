@@ -35,4 +35,4 @@ def colour_ab(context, crop, ask):
 
 
 def sam_off():
-    os.environ["MAX_API_CALLS"] = "0"   # set before any client loads .env; load_dotenv won't override it
+    os.environ["MAX_API_CALLS"] = "0"   # set before any client loads .env; config_env.load never overrides a set variable
