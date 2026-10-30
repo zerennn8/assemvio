@@ -3,8 +3,11 @@
 Moved verbatim from scripts/ in the Assemvio rename; bodies unchanged."""
 import csv
 import math
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
+
+from . import hardware
 
 
 FIELDS = ("timestamp", "step", "placed", "truth", "verdict", "time_s")
@@ -76,3 +79,41 @@ def report(s):
         f"r_J/a_J = {ratio}",
         f"total time {s['total_time_s']:.1f} s",
         f"N = {s['placements']}: preliminary, not a measured rate."])
+
+
+# ---------------------------------------------------------------- per-terminal scoring (P2-9)
+
+OUTCOMES = ("correct", "missed", "wrong", "extra", "unsure")
+
+
+def score_frame(observed, truth, unsure=()):
+    """{terminal: outcome} for EVERY terminal in hardware.TERMINALS, in order. observed, truth: {slot: part},
+    a slot left out is empty. Empty where truth is empty is "correct"; unsure terminals are "unsure", never
+    correct. missed: truth has a part, nothing seen. wrong: both have one, different. extra: seen, truth empty."""
+    out = {}
+    for t in hardware.TERMINALS:
+        want, got = truth.get(t), observed.get(t)
+        out[t] = ("unsure" if t in unsure else "correct" if want == got else "missed" if got is None
+                  else "extra" if want is None else "wrong")
+    return out
+
+
+def score_table(frames):
+    """Counts of each outcome over {frame name: score_frame(...)}, plus "terminals" scored in all."""
+    c = Counter({k: 0 for k in OUTCOMES})
+    c.update(o for frame in frames.values() for o in frame.values())
+    c["terminals"] = sum(len(f) for f in frames.values())
+    return c
+
+
+def format_score_table(frames):
+    """One line per frame (its non-correct terminals), then the missed/wrong/extra/unsure totals."""
+    lines = []
+    for name, frame in frames.items():
+        bad = ", ".join(f"{t} {o}" for t, o in frame.items() if o != "correct") or "all correct"
+        lines.append(f"{name:<22} {bad}")
+    c = score_table(frames)
+    lines += ["", f"{'frames':<10}{len(frames):>6}", f"{'terminals':<10}{c['terminals']:>6}"]
+    lines += [f"{k:<10}{c[k]:>6}" for k in OUTCOMES]
+    lines.append(f"N = {len(frames)} frames: preliminary, not a measured rate.")
+    return "\n".join(lines)

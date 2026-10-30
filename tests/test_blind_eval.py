@@ -95,5 +95,37 @@ class BlindEvalTests(unittest.TestCase):
             EvalLog(self.path).log(1, "a", "a", "MAYBE", 1.0)
 
 
+
+class ScoreFrameTests(unittest.TestCase):
+    """P2-9: the scorer looks at EVERY terminal in hardware.TERMINALS; an empty terminal that should be empty
+    is a correct reading, not something skipped."""
+
+    def test_every_terminal_is_scored_and_empty_equals_empty_is_correct(self):
+        from assemvio import hardware
+        from assemvio.blind_eval import score_frame
+        got = score_frame({"T2": "red wire"}, {"T2": "red wire"})
+        self.assertEqual(list(got), list(hardware.TERMINALS))
+        self.assertEqual(set(got.values()), {"correct"})
+
+    def test_missed_wrong_extra_unsure(self):
+        from assemvio.blind_eval import score_frame
+        got = score_frame(observed={"T3": "blue wire", "T5": "red wire", "T6": "red wire"},
+                          truth={"T2": "red wire", "T3": "red wire", "T6": "red wire"}, unsure={"T6"})
+        self.assertEqual((got["T2"], got["T3"], got["T5"], got["T6"], got["T1"]),
+                         ("missed", "wrong", "extra", "unsure", "correct"))
+
+    def test_the_table_counts_each_outcome(self):
+        from assemvio.blind_eval import format_score_table, score_table
+        frames = {"a.png": {"T2": "missed", "T3": "correct"}, "b.png": {"T2": "extra", "T3": "unsure"}}
+        table = score_table(frames)
+        self.assertEqual(table["missed"], 1)
+        self.assertEqual(table["extra"], 1)
+        self.assertEqual(table["unsure"], 1)
+        self.assertEqual(table["terminals"], 4)
+        text = format_score_table(frames)
+        for word in ("missed", "wrong", "extra", "unsure", "a.png", "b.png"):
+            self.assertIn(word, text)
+
+
 if __name__ == "__main__":
     unittest.main()
