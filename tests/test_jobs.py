@@ -407,3 +407,85 @@ class SpeakQueueTests(unittest.TestCase):
         self.w.submit("speak", lambda: speak("Red wire into terminal 2."), replace_queued=True)
         self.w.drain(2.0)
         self.assertEqual(muted, [True])
+
+
+class LearnTypingTests(unittest.TestCase):
+    """P4b-1: L switches to narration the instant it is pressed; while the look is pending, every key but
+    Esc is narration text, never a command."""
+
+    def drive(self, keys, look_ok=True, release_at=None):
+        from assemvio.vision.mentor_view import run
+        w = Worker()
+        self.addCleanup(w.stop)
+        hold = threading.Event()
+        self.addCleanup(hold.set)
+        calls, typed = [], []
+
+        class Learner:
+            showing = None
+
+            def start(self, frame, view):
+                hold.wait(3.0)   # the fake 3 s look
+                calls.append("start")
+                return look_ok
+
+            def finish(self, text):
+                calls.append(("finish", text))
+
+            def cancel(self):
+                calls.append("cancel")
+
+        class Cap:
+            n = 0
+
+            def read(self):
+                self.n += 1
+                if self.n == release_at:
+                    hold.set()
+                    w.drain(4.0)
+                return self.n < 60, FRAME
+
+        class Gate:
+            def assess(self, frame):
+                return READY
+
+        m = Mentor(PLAN, perceive=lambda f: look(), speak=lambda t: None, jobs=w)
+        m.start()
+        commands = []
+        m.key = commands.append
+        script = iter(keys)
+        t0 = time.perf_counter()
+        code = run(Cap(), Gate(), m, show=lambda img: None, key=lambda: next(script, -1), status=lambda: "",
+                   on_typing=typed.append, learner=Learner(), jobs=w)
+        took, at_return = time.perf_counter() - t0, list(calls)   # before the held look is let go
+        hold.set()
+        w.drain(4.0)
+        return code, commands, typed, at_return, took
+
+    def test_n_r_c_typed_during_a_pending_look_go_to_the_narration(self):
+        keys = [ord("L")] + [ord(ch) for ch in "n r c"] + [-1] * 3 + [ord("q")]
+        code, commands, typed, calls, took = self.drive(keys)
+        self.assertEqual(commands, [])            # no command fired
+        self.assertEqual(typed[-1], "n r cq")     # q is text too while narrating
+        self.assertNotIn("start", calls)          # all of it happened while the look was still pending
+        self.assertLess(took, 2.0)
+
+    def test_enter_after_the_look_lands_hands_the_text_to_finish(self):
+        keys = [ord("L")] + [ord(ch) for ch in "red"] + [-1] * 10 + [13, ord("q")]
+        code, commands, typed, calls, _ = self.drive(keys, release_at=6)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, ["start", ("finish", "red")])
+        self.assertEqual(commands, [])
+
+    def test_an_untrusted_look_ends_the_narration(self):
+        keys = [ord("L"), ord("x")] + [-1] * 10 + [ord("n"), ord("q")]
+        code, commands, typed, calls, _ = self.drive(keys, look_ok=False, release_at=5)
+        self.assertEqual(code, 0)
+        self.assertEqual(commands, ["n"])   # after the look said no, keys are commands again
+
+    def test_esc_during_the_pending_look_cancels_it_and_the_narration(self):
+        keys = [ord("L"), ord("x"), 27, -1, ord("q")]
+        code, commands, typed, calls, _ = self.drive(keys)
+        self.assertEqual(code, 0)
+        self.assertIn("cancel", calls)
+        self.assertNotIn(("finish", "x"), calls)

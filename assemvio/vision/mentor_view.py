@@ -112,6 +112,8 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
     this frame; if it is trusted, the narration is typed the same way and Enter hands it to learner.finish.
+    With jobs, narration starts the instant L is pressed (P4b-1): while the look is pending every key but Esc
+    is narration text, never a command; if the look comes back untrusted, the narration is dropped.
     Returns 0 on q / Esc (Esc while a job runs cancels it instead), 1 if the camera stops.
 
     jobs (assemvio/jobs.Worker, the mentor's too): learn's look and compile run on it, and each frame polls it
@@ -120,11 +122,11 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     typing = None   # the question or narration so far, or None when not typing
     learning = False   # what is being typed: the narration (True) or a question (False)
     t_frame = None
-    learn_ok = []   # a learn look the worker trusted, waiting for this loop to start the narration
+    learn_no = []   # a learn look the worker didn't trust: this loop ends the narration it started on L
 
     def looked(job):
-        if job.error is None and job.result:
-            learn_ok.append(job)
+        if job.error is not None or not job.result:
+            learn_no.append(job)
     while True:
         if t_frame is not None:   # "frame": all the loop did with the last frame, keys included; not the camera wait
             TIMINGS.add("frame", (TIMINGS.clock() - t_frame) * 1000)
@@ -135,9 +137,10 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
         t_frame = TIMINGS.clock()
         if jobs is not None:
             jobs.poll(current_step=_step_id(mentor))
-            if learn_ok and typing is None:
-                learn_ok.clear()
-                typing, learning = "", True
+            if learn_no:
+                learn_no.clear()
+                if learning:   # the learner has said why; keys are commands again
+                    typing, learning = None, False
         view = gate.assess(frame)
         mentor.frame(frame, view)   # blocks while it speaks and SAM runs
         if typing is not None and on_typing:
@@ -157,6 +160,8 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                     mentor.ask(typing.strip())   # blocks while Spark answers and the answer is spoken
                 typing, learning = None, False
             elif k == ESC:
+                if learning and jobs is not None:
+                    jobs.cancel_kinds(("learn",))   # the look, if still pending
                 if learning:
                     learner.cancel()
                 typing, learning = None, False
@@ -169,7 +174,6 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             mentor.cancel()   # Esc during a job cancels it (P4-3); Esc with nothing running quits
             if jobs.cancel_kinds(("learn",)) and learner is not None:
                 learner.cancel()
-            learn_ok.clear()
             continue
         if k in (ord("q"), ESC):
             return 0
@@ -179,6 +183,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             if not jobs.busy(("learn",)):
                 still = frame.copy()
                 jobs.submit("learn", lambda: learner.start(still, view), step_id=_step_id(mentor), on_done=looked)
+                typing, learning = "", True   # now, not when the look lands: no key in between is a command
         elif learner is not None and k in (ord("l"), ord("L")):
             if learner.start(frame, view):   # blocks while SAM looks; speaks why if it can't be trusted
                 typing, learning = "", True
