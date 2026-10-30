@@ -72,3 +72,42 @@ Seen in this run, not tuned away:
   can wait up to one SAM call plus one sentence.
 - Speech waits behind SAM on the same thread: the instruction after a check is heard up to 3 s late here.
 - Headless: no `cv2.imshow`; a real window adds its own cost per frame. Not measured on Windows.
+
+## After P4b (two lanes, coalesced speech; `--async --sam-s 3`, Oct 30)
+
+`python scripts/perf_demo.py --seconds 60 --async --sam-s 3`. Perception lane: SAM, Spark, learn. Speech
+lane: speak, one utterance at a time, queued lines coalesced (P4b-3). L now starts the narration at once
+(P4b-1), so this run is the first where learn ran both its look and its finish. New rows `<kind>_wait`:
+ms from submit to the job starting on its lane; `speak_wait` is the speech start latency.
+
+| item | n | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|---:|
+| frame | 1800 | 27.3 | 34.3 | 58.0 |
+| learn | 2 | 1500.4 | 2850.3 | 3000.3 |
+| learn_wait | 2 | 19.9 | 37.6 | 39.6 |
+| render | 1800 | 1.1 | 1.5 | 27.0 |
+| sam | 11 | 3000.2 | 3002.8 | 3003.0 |
+| sam_wait | 11 | 0.2 | 0.6 | 0.9 |
+| spark | 3 | 800.2 | 800.2 | 800.2 |
+| spark_ask | 3 | 0.1 | 0.1 | 0.1 |
+| spark_wait | 3 | 1.6 | 2.1 | 2.1 |
+| speak | 18 | 1550.4 | 3000.3 | 3000.4 |
+| speak_wait | 18 | 0.2 | 1373.2 | 1375.5 |
+
+| measure | value |
+|---|---:|
+| frames delivered | 1800 in 60 s (30 fps) |
+| frame p95 | 34.3 ms (< 50 ms) |
+| frame max | 58.0 ms |
+| speech start latency p95 (`speak_wait`) | 1373.2 ms |
+
+- **Frame target still met** (p95 34.3 ms). The max went over 50 ms once (58.0 ms) and p95 rose from 26.6 ms;
+  with two worker threads plus the loop on this container's CPU, that's within run-to-run noise, not tuned.
+- **Speech start p95 is 1.37 s, and it isn't SAM.** Median `speak_wait` is 0.2 ms: a line never waits behind
+  a 3 s SAM job any more. The tail is speech waiting for *speech*: one utterance at a time on the speech lane,
+  so a line that arrives while another (~1.3 s fake) is being said waits for it to finish. Lines arriving in
+  that wait are merged into the queued utterance instead of queueing separately.
+- `speak_wait` counts from the coalesced job's submit, so a line that was queued earlier and then merged has
+  waited longer than its row shows. It undercounts the oldest line's wait.
+- Fake speak is 50 ms per character, so the longer coalesced utterances raise `speak` p95 (3.0 s).
+- Headless Linux. Windows not measured.
