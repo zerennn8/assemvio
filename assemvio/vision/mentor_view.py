@@ -46,7 +46,7 @@ def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", pla
     out = cv2.resize(frame, (SHOW_W, max(1, round(frame.shape[0] * scale))))
     if block is not None and view.pose is not None and view.H_board2img is not None:
         draw_block(out, view, block, scale)
-    lines = [mentor.status, f"view: {view.reason}",
+    lines = [mentor.status, f"view: {view.reason}" + ("   Light too dim" if getattr(view, "dim", False) else ""),
              f"{status()}   n = check   c = confirm   r = repeat   ? = ask   L = learn   q = quit"]
     if question:
         lines.append(question)

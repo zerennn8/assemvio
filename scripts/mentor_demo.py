@@ -66,7 +66,8 @@ def main(argv=None):
     def look_at(frame, prompts, stem):
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(PHOTO_DIR / f"{stem}.png"), frame)
-        obs, rows, norm, _, pose = perceive(frame, board, prompts, block=block)
+        info = {}
+        obs, rows, norm, _, pose = perceive(frame, board, prompts, block=block, info=info)
         log.info("  %s", pose)
         DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(DEBUG_DIR / f"{stem}_ends.png"),
@@ -74,7 +75,8 @@ def main(argv=None):
         for r in rows:
             log.info("  %s (score %.2f): terminal %s, %s mm in front", r["part"], r["score"], r["zone"] or "none",
                      "n/a" if r["dist_mm"] is None else f"{r['dist_mm']:.1f}")
-        colour, colour_rows = colour_observation(norm, pose, block, SEG_PX_PER_MM)   # same frame, no API call
+        colour, colour_rows = colour_observation(norm, pose, block, SEG_PX_PER_MM,   # same frame, no API call
+                                                 gains=info.get("gains"))   # abstains in dim light
         for r in colour_rows:
             log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
                      r["dist_mm"], r["area_mm2"])

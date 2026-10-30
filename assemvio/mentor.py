@@ -30,7 +30,7 @@ from .answer import NOT_SURE, build_context
 from .block import Block, BlockUnsure, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
-from .normalize import normalize_paper, warp_board
+from .normalize import normalize_paper, too_dim, warp_board
 from .crosscheck import DISAGREE, UNSURE_PREFIX, CrossCheckVerifier
 
 log = logging.getLogger("assemvio.mentor")
@@ -144,6 +144,7 @@ class View:
     reason: str
     H_board2img: object = None      # board mm -> camera px, when all markers were seen (for the live overlay)
     pose: object = None   # the block's BlockPose at gate resolution, when found (for the live overlay)
+    dim: bool = False     # the paper needed a gain above normalize.MAX_GAIN: colour abstains ("Light too dim")
 
 
 def find_board(gray, board):
@@ -233,12 +234,12 @@ class ViewGate:
         still = self.stillness.update(frame)
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         n, H_board2img = find_board(gray, self.board)
-        norm = pose = why = None
+        norm = pose = why = gains = None
         if H_board2img is not None:
-            norm, _, why = normalize_paper(warp_board(frame, H_board2img, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
+            norm, gains, why = normalize_paper(warp_board(frame, H_board2img, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
             if norm is not None:
                 pose = find_block(norm, GATE_PX_PER_MM, self.board, self.block)
-        view = lambda ready, reason: View(ready, reason, H_board2img, pose)
+        view = lambda ready, reason: View(ready, reason, H_board2img, pose, too_dim(gains))
         if still < self.still_s:
             return view(False, f"settling ({still:.1f} s still)")
         if H_board2img is None:

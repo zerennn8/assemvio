@@ -18,6 +18,16 @@ MAX_PATCH_STD = 12.0
 MIN_PAPER_MEAN = 60.0
 
 
+# Above this gain the paper reads under 190/2.2 = 86: the light is too dim for the colour thresholds, which
+# were tuned on paper that needed a gain of ~1 to 1.6. Builder's call, Oct 30.
+MAX_GAIN = 2.2
+
+
+def too_dim(gains):
+    """True if any channel needed a gain above MAX_GAIN to bring the paper to its target."""
+    return gains is not None and float(np.max(gains)) > MAX_GAIN
+
+
 def warp_board(frame, H_board2img, board, px_per_mm):
     """The frame resampled to a top-down view of the board, px_per_mm pixels per mm. H_board2img maps board mm -> image px."""
     S = np.diag([px_per_mm, px_per_mm, 1.0])

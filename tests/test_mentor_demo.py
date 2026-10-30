@@ -283,3 +283,22 @@ class RealLearnerTests(unittest.TestCase):
         plain = render(frame, View(True, "clear"), FakeMentor(), lambda: "")
         asked = render(frame, View(True, "clear"), FakeMentor(), lambda: "", typing="", prompt="Answer", question=q)
         self.assertGreater(int(np.abs(asked.astype(int) - plain.astype(int)).sum()), 0)
+
+
+class DimStatusTests(unittest.TestCase):
+    def test_the_status_bar_says_light_too_dim(self):
+        from assemvio.vision import mentor_view
+        seen = []
+        orig = mentor_view.cv2.putText
+        mentor_view.cv2.putText = lambda img, text, *a, **k: (seen.append(text), orig(img, text, *a, **k))[1]
+        try:
+            frame = np.zeros((600, 1000, 3), np.uint8)
+            mentor_view.render(frame, View(True, "clear", dim=True), FakeMentor(), lambda: "")
+            dim = [t for t in seen if t.startswith("view:")]
+            seen.clear()
+            mentor_view.render(frame, View(True, "clear"), FakeMentor(), lambda: "")
+            bright = [t for t in seen if t.startswith("view:")]
+        finally:
+            mentor_view.cv2.putText = orig
+        self.assertEqual(dim, ["view: clear   Light too dim"])
+        self.assertEqual(bright, ["view: clear"])

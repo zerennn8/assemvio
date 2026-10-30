@@ -8,6 +8,7 @@ import numpy as np
 from assemvio.block import Block, find_block
 from assemvio.board import Board
 from assemvio.colour import WIRE_COLOURS, colour_mask, colour_observation
+from assemvio.normalize import MAX_GAIN, too_dim
 from assemvio.observe import classify_color
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -219,3 +220,34 @@ class RealPhotoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DimLightTests(unittest.TestCase):
+    """LX-5: when the paper needs a gain above MAX_GAIN to reach its target, the colour threshold is guessing
+    from noise: the witness abstains (sees nothing), so every wire SAM found becomes UNSURE."""
+
+    def setUp(self):
+        self.img = scene([(1, RED)])
+        self.pose = find_block(self.img, PX, BOARD, BLOCK)
+
+    def test_normal_light_sees_the_wire(self):
+        obs, _ = colour_observation(self.img, self.pose, BLOCK, PX, gains=np.array([1.0, 1.1, 1.0]))
+        self.assertEqual({s: o.part for s, o in obs.occupied.items()}, {"T1": "red wire"})
+
+    def test_a_gain_of_exactly_the_limit_still_sees(self):
+        obs, _ = colour_observation(self.img, self.pose, BLOCK, PX, gains=np.array([1.0, MAX_GAIN, 1.0]))
+        self.assertTrue(obs.occupied)
+
+    def test_any_one_channel_above_the_limit_abstains(self):
+        for gains in ([2.21, 1, 1], [1, 2.21, 1], [1, 1, 3.0]):
+            obs, rows = colour_observation(self.img, self.pose, BLOCK, PX, gains=np.array(gains))
+            self.assertEqual((obs.occupied, obs.occluded, rows), ({}, set(), []), gains)
+
+    def test_no_gains_given_changes_nothing(self):
+        obs, _ = colour_observation(self.img, self.pose, BLOCK, PX)
+        self.assertTrue(obs.occupied)
+
+    def test_too_dim_is_any_channel_above_the_limit(self):
+        self.assertFalse(too_dim(np.array([2.2, 2.2, 2.2])))
+        self.assertTrue(too_dim(np.array([1.0, 1.0, 2.2001])))
+        self.assertFalse(too_dim(None))
