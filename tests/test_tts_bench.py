@@ -35,7 +35,7 @@ class ArgsTests(unittest.TestCase):
         with redirect_stdout(out):
             code = tts_bench.main(["--model", "voices/does-not-exist.onnx", "--no-play"])
         self.assertEqual(code, 0)
-        self.assertIn("no Piper model at voices/does-not-exist.onnx", out.getvalue())
+        self.assertIn(f"no Piper model at {Path('voices/does-not-exist.onnx')}", out.getvalue())
 
     def test_no_play_bench_reports_both_lines(self):
         class FakeVoice:
