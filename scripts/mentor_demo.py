@@ -13,7 +13,6 @@ import argparse
 import logging
 import os
 import sys
-import time
 from pathlib import Path
 
 import cv2
@@ -23,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from assemvio.redact import install as install_redaction, redact  # noqa: E402
 from assemvio.block import Block  # noqa: E402
+from assemvio.capture import save_capture  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
 from assemvio.board import Board  # noqa: E402
@@ -57,9 +57,7 @@ def main(argv=None):
     prewarm()   # opens the audio device now, not on the first tick
 
     def check(frame):
-        stem = f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}"
-        PHOTO_DIR.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(PHOTO_DIR / f"{stem}.png"), frame)
+        stem = save_capture(PHOTO_DIR, frame, mentor.step.id).stem   # unique name, never overwrites
         obs, rows, norm, _, pose = perceive(frame, board, args.prompts, block=block)
         log.info("  %s", pose)
         DEBUG_DIR.mkdir(parents=True, exist_ok=True)
