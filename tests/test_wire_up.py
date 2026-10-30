@@ -197,6 +197,19 @@ class VoiceWiringTests(unittest.TestCase):
         _, mentor = self.drive()
         self.assertEqual(mentor.keys, ["n", "r"])
 
+    def test_learn_narration_takes_the_transcript_and_a_spoken_check_is_text(self):
+        learner = FakeLearner()
+        self.hear("learn red into two", "check", "then blue into three")
+        _, mentor = self.drive([-1] * 10 + [ENTER], learner=learner)
+        self.assertEqual(learner.started, 1)
+        self.assertEqual(mentor.keys, [])   # "check" went into the narration, not to the mentor
+        self.assertEqual(learner.narrations, ["red into two check then blue into three"])
+
+    def test_a_spoken_question_while_typing_one_is_text(self):
+        self.hear("is it blue?")
+        _, mentor = self.drive([ord("?"), ord("o"), ord("k")] + [-1] * 5 + [ENTER])
+        self.assertEqual(mentor.asked, ["ok is it blue?"])
+
     def test_voice_is_off_by_default_in_the_demo(self):
         from scripts import mentor_demo
         self.assertFalse(mentor_demo.parser().parse_args([]).voice)

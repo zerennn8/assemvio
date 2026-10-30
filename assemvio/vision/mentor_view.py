@@ -122,6 +122,8 @@ def heard_keys(intent, transcript, typing):
     """The keys one heard utterance presses, given what is being typed now. While a question, narration or
     answer is being typed, the transcript is text, like typed letters: a spoken "check" is not a command
     then. A key is an int; ("text", s) appends s to what is being typed, and is dropped if nothing is."""
+    if typing is not None:   # learn narration (and a question or answer) takes the words, as it takes keys
+        return [("text", transcript)]
     kind = getattr(intent.kind, "value", intent.kind)
     if kind in VOICE_KEYS:
         return [ord(VOICE_KEYS[kind])]
