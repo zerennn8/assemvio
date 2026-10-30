@@ -148,13 +148,21 @@ def _body_ends(along, across, length, px_per_mm, frac):
     return near, far, float(along.max() + half_px - far)
 
 
+# Endpoint gate (P2-7): how far BEHIND the front face (over the block body) a wire end may still count. An
+# end deeper than this is on top of the block, not in a hole. The front limit is reach_mm (15.0 mm in use).
+BEHIND_FACE_MM = 2.0
+
+
 def assign(end_mm, pose, block, reach_mm):
     """(slot or None, along_mm, front_mm) for one wire end in board mm. along_mm: from p0 along u. front_mm:
     how far in front of the front edge (0 if on or behind it). slot is "T<i>" for the nearest hole along u,
-    None if that hole is more than half a pitch away (past an end of the block) or front_mm > reach_mm."""
+    or None unless all hold: the signed normal distance from the face is in [-BEHIND_FACE_MM, reach_mm],
+    along_mm is in [0, body_length_mm + latch_mm], and that hole is within half a pitch."""
     d = np.asarray(end_mm, float) - pose.p0
-    along, front = float(d @ pose.u), max(0.0, float(d @ pose.n))
+    along, normal = float(d @ pose.u), float(d @ pose.n)
+    front = max(0.0, normal)
     i = int(np.clip(round((along - block.hole1_mm) / block.pitch_mm) + 1, 1, len(hardware.TERMINALS)))
     off = abs(along - (block.hole1_mm + (i - 1) * block.pitch_mm))
-    slot = hardware.TERMINALS[i - 1] if off <= block.pitch_mm / 2 and front <= reach_mm else None
+    gate = -BEHIND_FACE_MM <= normal <= reach_mm and 0.0 <= along <= block.body_length_mm + block.latch_mm
+    slot = hardware.TERMINALS[i - 1] if gate and off <= block.pitch_mm / 2 else None
     return slot, along, front
