@@ -210,3 +210,138 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(calls[0], ("start", "assemvio-worker"))
         self.assertIn(("finish", "red"), calls)
         self.assertGreater(len(frames), 15)
+
+
+class ApplyRuleTests(unittest.TestCase):
+    """P4-3: a cancelled job's result is discarded; only the newest job per kind is applied, and only if its
+    step_id is the current step."""
+
+    def setUp(self):
+        self.w = Worker()
+        self.addCleanup(self.w.stop)
+        self.applied = []
+
+    def sub(self, kind, fn=lambda: None, step_id=None):
+        return self.w.submit(kind, fn, step_id=step_id, on_done=lambda j: self.applied.append(j.job_id))
+
+    def finish(self, current_step=None):
+        self.assertTrue(self.w.drain(2.0))
+        self.w.poll(current_step=current_step)
+
+    def test_a_job_cancelled_before_it_starts_never_runs(self):
+        hold, ran = threading.Event(), []
+        self.sub("sam", hold.wait)
+        job = self.sub("spark", lambda: ran.append(1))
+        self.w.cancel(job.job_id)
+        self.assertFalse(self.w.busy(("spark",)))
+        hold.set()
+        self.finish()
+        self.assertEqual(ran, [])
+        self.assertNotIn(job.job_id, self.applied)
+        self.assertTrue(job.polled)
+
+    def test_a_job_cancelled_while_running_has_its_result_discarded(self):
+        started, hold = threading.Event(), threading.Event()
+        job = self.sub("sam", lambda: (started.set(), hold.wait()))
+        started.wait(1.0)
+        self.w.cancel(job.job_id)
+        hold.set()
+        self.finish()
+        self.assertEqual(self.applied, [])
+
+    def test_cancel_kinds_cancels_every_queued_or_running_job_of_those_kinds(self):
+        hold = threading.Event()
+        a, b, c = self.sub("sam", hold.wait), self.sub("spark"), self.sub("speak")
+        self.assertEqual(self.w.cancel_kinds(("sam", "spark")), [a.job_id, b.job_id])
+        hold.set()
+        self.finish()
+        self.assertEqual(self.applied, [c.job_id])
+
+    def test_only_the_newest_job_of_a_kind_is_applied(self):
+        hold = threading.Event()
+        old = self.sub("spark", hold.wait)
+        new = self.sub("spark")
+        other = self.sub("sam")
+        hold.set()
+        self.finish()
+        self.assertEqual(self.applied, [new.job_id, other.job_id])
+        self.assertTrue(old.polled)
+
+    def test_a_result_for_another_step_is_dropped(self):
+        self.sub("sam", step_id=1)
+        self.finish(current_step=2)
+        self.assertEqual(self.applied, [])
+
+    def test_untagged_jobs_apply_on_any_step(self):
+        job = self.sub("speak")
+        self.finish(current_step=2)
+        self.assertEqual(self.applied, [job.job_id])
+
+
+class CancelTests(unittest.TestCase):
+    def test_mentor_cancel_discards_the_sam_job_and_n_checks_again(self):
+        w = Worker()
+        self.addCleanup(w.stop)
+        hold, said = threading.Event(), []
+        m = Mentor(PLAN, perceive=lambda f: (hold.wait(), look(T2="red wire"))[1], speak=said.append, jobs=w)
+        m.start()
+        m.key("n")
+        m.frame(FRAME, READY)
+        self.assertTrue(m.cancel())
+        self.assertFalse(m.cancel())   # nothing left to cancel
+        hold.set()
+        w.drain(2.0)
+        w.poll(current_step=m.step.id)
+        self.assertEqual((m.k, m.last), (0, None))   # the result was discarded
+        self.assertIn("cancelled", m.status)
+        hold.clear()
+        hold.set()
+        m.key("n")
+        m.frame(FRAME, READY)   # a new job: pending was cleared
+        w.drain(2.0)
+        w.poll(current_step=m.step.id)
+        self.assertEqual(m.k, 1)
+
+    def test_a_dropped_sam_job_does_not_leave_the_mentor_waiting(self):
+        w = Worker()
+        self.addCleanup(w.stop)
+        m = Mentor(PLAN, perceive=lambda f: look(), speak=lambda t: None, jobs=w)
+        m.start()
+        m.key("n")
+        m.frame(FRAME, READY)
+        w.drain(2.0)
+        w.poll(current_step=99)   # as if the step had moved on
+        m.key("n")
+        calls = []
+        m.perceive = lambda f: (calls.append(1), look())[1]
+        m.frame(FRAME, READY)
+        w.drain(2.0)
+        self.assertEqual(calls, [1])
+
+    def test_esc_during_a_job_cancels_it_and_esc_again_quits(self):
+        from assemvio.vision.mentor_view import run
+        w = Worker()
+        self.addCleanup(w.stop)
+        hold = threading.Event()
+        m = Mentor(PLAN, perceive=lambda f: (hold.wait(2.0), look(T2="red wire"))[1], speak=lambda t: None, jobs=w)
+        m.start()
+
+        class Cap:
+            n = 0
+
+            def read(self):
+                self.n += 1
+                if self.n == 6:
+                    hold.set()
+                    w.drain(2.0)
+                return self.n < 50, FRAME
+
+        class Gate:
+            def assess(self, frame):
+                return READY
+        keys = iter([ord("n"), -1, 27, -1, -1, -1, -1, 27, ord("n")])
+        frames = []
+        code = run(Cap(), Gate(), m, show=frames.append, key=lambda: next(keys, -1), status=lambda: "", jobs=w)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(frames), 8)   # the first Esc cancelled; the second quit
+        self.assertEqual(m.k, 0)   # the cancelled check never counted
