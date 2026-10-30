@@ -66,14 +66,17 @@ def wire_terminal(mask, pose, block, px_per_mm, reach_mm=REACH_MM):
             "along_mm": along}
 
 
-def perceive(image, board, prompts, px_per_mm=SEG_PX_PER_MM, block=None):
+def perceive(image, board, prompts, px_per_mm=SEG_PX_PER_MM, block=None, info=None):
     """(Observation, rows, normalized board, detections, block pose). rows: one dict per wire mask.
-    The block is found by color before SAM is called, so a frame without it costs nothing."""
+    The block is found by color before SAM is called, so a frame without it costs nothing.
+    info: a dict to fill with what else this frame knew ("gains": the paper-normalization gains)."""
     block = block or Block.load()
     _, H_board2img = _fit(_gray(image), board)
     norm, gains, why = normalize_paper(warp_board(image, H_board2img, board, px_per_mm), px_per_mm)
     if norm is None:
         raise RigError(f"paper normalization skipped this photo: {why}")
+    if info is not None:
+        info["gains"] = gains
     print("paper gains (BGR) " + " ".join(f"{g:.3f}" for g in gains))
     pose = find_block(norm, px_per_mm, board, block)
     if pose is None:

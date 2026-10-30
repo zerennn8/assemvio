@@ -178,6 +178,14 @@ class ViewGateTests(unittest.TestCase):
         self.assertIsNotNone(view.H_board2img)                       # ...but the markers and the block are already known
         self.assertTrue(view.pose.ok, view.pose.anchor)
 
+    def test_dim_paper_is_reported_but_does_not_block(self):
+        # LX-5: paper reading ~75 needs a gain of 2.5 (limit 2.2): colour will abstain; the status bar says so.
+        dim = (page_frame() * 0.3).astype(np.uint8)
+        _, view = self.assess_still(dim)
+        self.assertTrue(view.dim)
+        _, bright = self.assess_still(page_frame())
+        self.assertFalse(bright.dim)
+
     def test_ready_only_after_a_second_still(self):
         first, later = self.assess_still(page_frame())
         self.assertFalse(first.ready)

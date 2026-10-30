@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from .block import assign
+from .normalize import too_dim
 from .observe import Observation, Seen, orientation_deg, tip_mean
 
 WIRE_COLOURS = ("red", "blue", "yellow")
@@ -57,9 +58,13 @@ def colour_mask(hsv, colour):
     return hue & (s >= min_s) & (v >= min_v)
 
 
-def colour_observation(norm, pose, block, px_per_mm, reach_mm=15.0):
+def colour_observation(norm, pose, block, px_per_mm, reach_mm=15.0, gains=None):
     """(Observation, rows) of the wires colour alone can see. rows: {"part", "terminal", "end_mm", "dist_mm",
-    "area_mm2"} per blob, for logs."""
+    "area_mm2"} per blob, for logs.
+    gains: the paper-normalization gains for this frame. If any is above normalize.MAX_GAIN the light is too
+    dim for these thresholds and the witness abstains: nothing seen, so SAM's wires become UNSURE."""
+    if too_dim(gains):
+        return Observation({}, set()), []
     hsv = cv2.cvtColor(norm, cv2.COLOR_BGR2HSV)
     ys, xs = np.mgrid[0:norm.shape[0], 0:norm.shape[1]]
     pts = np.stack([xs, ys], -1).astype(np.float32) / px_per_mm + 0.5 / px_per_mm
