@@ -3,6 +3,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from assemvio.budget import BudgetExceeded, DailyBudget
 
@@ -64,3 +65,43 @@ class DailyBudgetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplaceRetryTests(unittest.TestCase):
+    """Windows refuses os.replace with PermissionError while another process has the ledger open."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ledger = Path(tmp.name) / "calls.json"
+        self.budget = DailyBudget(5, self.ledger, today=lambda: "2026-10-29")
+
+    def test_write_retries_twice_then_succeeds(self):
+        import os
+        real, calls = os.replace, []
+
+        def flaky(src, dst):
+            calls.append(1)
+            if len(calls) <= 2:
+                raise PermissionError("in use")
+            return real(src, dst)
+
+        with mock.patch("assemvio.budget.os.replace", flaky), mock.patch("assemvio.budget.time.sleep") as sleep:
+            self.budget.spend()
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args for c in sleep.call_args_list], [(0.02,), (0.02,)])
+        self.assertEqual(self.budget.used, 1)
+        self.assertEqual([p.name for p in self.ledger.parent.iterdir()], ["calls.json"])   # no temp file left
+
+    def test_gives_up_after_five_tries_and_raises(self):
+        calls = []
+
+        def always(src, dst):
+            calls.append(1)
+            raise PermissionError("in use")
+
+        with mock.patch("assemvio.budget.os.replace", always), mock.patch("assemvio.budget.time.sleep"):
+            with self.assertRaises(PermissionError):
+                self.budget.spend()
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(list(self.ledger.parent.iterdir()), [])   # temp file cleaned up, ledger never written
