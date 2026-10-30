@@ -88,7 +88,7 @@ def main(argv=None):
     ap.add_argument("--sam-s", type=float, default=0.5, help="fake SAM call time (default 0.5 s)")
     ap.add_argument("--spark-s", type=float, default=0.8, help="fake Spark answer time (default 0.8 s)")
     ap.add_argument("--async", dest="use_jobs", action="store_true",
-                    help="SAM, Spark, speak and learn on the worker thread (assemvio/jobs.py)")
+                    help="SAM, Spark and learn on the perception lane, speech on its own (assemvio/jobs.py)")
     ap.add_argument("--photo", default=str(ROOT / "test_photos" / "oct29_144847.png"))
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
@@ -120,9 +120,10 @@ def main(argv=None):
         raise RuntimeError("fake compiler: always down")   # LF-2: learn falls back to camera-only
 
     jobs = Worker() if args.use_jobs else None   # the worker times each job under its kind
+    speech = Worker(name="assemvio-speech") if args.use_jobs else None   # P4b-2: speech on its own lane
     wrap = (lambda name, fn: fn) if jobs else TIMINGS.wrap
     mentor = Mentor(plan, perceive=wrap("sam", perceive), speak=wrap("speak", fake_speak),
-                    answer=wrap("spark", answer), jobs=jobs)
+                    answer=wrap("spark", answer), jobs=jobs, speech=speech)
     mentor.ask = TIMINGS.wrap("spark_ask", mentor.ask)   # with the worker: only the submit
 
     learned = Path(tempfile.mkdtemp()) / "plan_learned.json"
@@ -144,6 +145,7 @@ def main(argv=None):
         jobs=jobs)
     if jobs:
         jobs.stop()
+        speech.stop()
     print(TIMINGS.table())
     return 0
 
