@@ -18,6 +18,7 @@ INCOMPLETE is not rechecked here, unlike loop.CheckLoop: there the gate fires on
 worker said "done", so an empty slot is an answer ("I don't see it yet"), and the same still scene would
 cost another call to say the same thing.
 """
+import hashlib
 import logging
 import time
 from dataclasses import dataclass, replace
@@ -253,6 +254,11 @@ class ViewGate:
 
 # ---------------------------------------------------------------- the step loop
 
+def frame_id(frame):
+    """sha256 of the frame's bytes, first 12 hex digits: names the frame a result came from."""
+    return hashlib.sha256(np.ascontiguousarray(frame).tobytes()).hexdigest()[:12]
+
+
 def _without(look, parts):
     """look with every slot whose seen part is parts[slot] dropped from both witnesses."""
     def drop(o):
@@ -266,8 +272,9 @@ class Mentor:
     say(step, verdict) -> text; cue() starts a short sound without blocking, right before each SAM call. The plan's steps run in order; done is True after the last one passes."""
 
     def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
-                 make_verifier=CrossCheckVerifier, answer=None):
+                 make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic):
         self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
+        self.clock = clock
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
         if answer is None:
             from .answer import answer
@@ -373,6 +380,7 @@ class Mentor:
         if self.done or not self.wanted or not view.ready or self.step.verification == "human":
             return None
         self.wanted = False
+        stamp = {"step_id": self.step.id, "frame_id": frame_id(frame), "t_monotonic": self.clock()}
         self.cue()   # returns at once; the tick plays while SAM runs
         try:
             look = self.perceive(frame)
@@ -390,6 +398,16 @@ class Mentor:
             log.info("check failed: %s: %s", type(e).__name__, e)
             self.status = "check failed"
             self._out("I couldn't check that. Press n to try again.")
+            return None
+        # perceive may stamp its own result (an async pipeline); fill in only what it left out
+        return self.apply(replace(look, **{k: v for k, v in stamp.items() if getattr(look, k) is None}))
+
+    def apply(self, look):
+        """Use one inspection result. Only a result for the current step counts; any other (or an unstamped
+        one) is logged as stale and changes nothing. Returns the Verdict, or None."""
+        if self.done or look.step_id != self.step.id:
+            log.info("stale result ignored: step %s, frame %s, t %s (now step %s)",
+                     look.step_id, look.frame_id, look.t_monotonic, self.step.id)
             return None
         self.last_look = look
         v = self.last = self.verifier.update(look)

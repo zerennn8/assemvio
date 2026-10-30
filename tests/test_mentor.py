@@ -3,7 +3,9 @@
 No camera, no API: perceive and speak are fakes; the view gate runs on the rendered paper board and on the
 one real photo (test_photos/01_baseline.png, red in T2 and blue in T3, no hand).
 """
+import hashlib
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -544,6 +546,38 @@ class MentorTests(unittest.TestCase):
         m.key("r")                                         # the spoken status is the template, not Spark
         self.assertEqual(self.said()[-1], said)
         self.assertEqual(said, say_instruction(PLAN.steps[0], verdict))
+
+    def test_every_result_carries_step_frame_and_time(self):
+        clock = Clock()
+        clock.t = 12.5
+        self.events = []
+        self.perceive = FakePerceive(self.events, look(T2="red wire"))
+        m = Mentor(PLAN, perceive=self.perceive, speak=self.events.append, clock=clock)
+        m.start()
+        frame = np.full((4, 4, 3), 7, np.uint8)
+        m.key("n")
+        m.frame(frame, READY)
+        self.assertEqual(m.last_look.step_id, 1)
+        self.assertEqual(m.last_look.frame_id, hashlib.sha256(frame.tobytes()).hexdigest()[:12])
+        self.assertEqual(m.last_look.t_monotonic, 12.5)
+
+    def test_a_result_for_another_step_is_ignored_as_stale(self):
+        m = self.make(look())
+        stale = replace(look(T2="red wire"), step_id=2, frame_id="abc123abc123", t_monotonic=1.0)
+        with self.assertLogs("assemvio.mentor", "INFO") as logs:
+            self.assertIsNone(m.apply(stale))
+        self.assertTrue(any("stale result ignored" in line for line in logs.output))
+        self.assertEqual((m.k, m.last, m.last_look), (0, None, None))
+        self.assertEqual(self.said(), ["Red wire into terminal 2."])
+        fresh = replace(look(T2="red wire"), step_id=1, frame_id="abc123abc123", t_monotonic=2.0)
+        self.assertEqual(m.apply(fresh).state, "PASS")
+        self.assertEqual(m.k, 1)
+
+    def test_an_unstamped_result_is_stale_too(self):
+        m = self.make(look())
+        with self.assertLogs("assemvio.mentor", "INFO"):
+            self.assertIsNone(m.apply(look(T2="red wire")))
+        self.assertEqual(m.k, 0)
 
     def test_ask_before_any_look(self):
         got = []

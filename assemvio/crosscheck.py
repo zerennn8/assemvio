@@ -26,6 +26,11 @@ class Look:
     sam: Observation
     colour: Observation
     crop: object = None    # the normalized board around the block (BGR), for ANSWER mode
+    # Which check this result answers (P2-4): the step it was asked for, sha256(frame bytes)[:12], and
+    # time.monotonic() when the frame was taken. The mentor applies it only to that same step.
+    step_id: int = None
+    frame_id: str = None
+    t_monotonic: float = None
 
 
 def _colour_of(part):
