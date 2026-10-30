@@ -9,6 +9,7 @@ from assemvio.board import ARUCO_DICT
 from assemvio.hcache import HomographyCache
 from assemvio.normalize import PAPER_PATCH_MM, PaperNormalizer, warp_board
 from assemvio.camera import RigError
+from assemvio.geometry import board_to_image
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -60,7 +61,7 @@ def _rho(board, H):
     length, tol = float(r["length_mm"]), float(r.get("tol_mm", 1))
     if abs(np.linalg.norm(b - a) - length) > tol:
         raise RigError(f"ruler end points are {np.linalg.norm(b - a):.1f} mm apart, config says {length:g} +- {tol:g}")
-    pts = cv2.perspectiveTransform(np.array([[a, b]], np.float32), H)[0]   # board mm -> image px
+    pts = board_to_image(np.array([[a, b]], np.float32), H)[0]   # board mm -> image px
     return float(np.linalg.norm(pts[1] - pts[0]) / length)
 
 

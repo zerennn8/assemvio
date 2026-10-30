@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import cv2
 import numpy as np
+from assemvio.geometry import board_to_image
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -19,8 +20,7 @@ def draw_block(out, view, block, scale):
     the block's ends held up, red with "holes not sure" when they didn't. So a shifted numbering is visible
     before n is pressed (builder, Oct 29). The pose is the gate's (2 px/mm): it may sit ~1 mm off the check's."""
     pose, H = view.pose, view.H
-    px = lambda pts: np.round(cv2.perspectiveTransform(np.asarray(pts, np.float64).reshape(-1, 1, 2), H)
-                              .reshape(-1, 2) * scale).astype(np.int32)
+    px = lambda pts: np.round(board_to_image(np.asarray(pts, np.float64), H).reshape(-1, 2) * scale).astype(np.int32)
     color = (0, 220, 0) if pose.ok else (0, 0, 255)
     L, D = pose.length_mm, pose.depth_mm
     body = [pose.p0, pose.p0 + L * pose.u, pose.p0 + L * pose.u - D * pose.n, pose.p0 - D * pose.n]
