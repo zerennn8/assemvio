@@ -243,6 +243,22 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("not in", out)
 
+    def test_default_overlay_and_debug_images_go_to_the_debug_dir(self):
+        orig = photo.segment, perceive_photo.DEBUG_DIR
+        photo.segment = fake_segment(self.WIRES)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                d = Path(d)
+                perceive_photo.DEBUG_DIR = d / "debug"
+                cv2.imwrite(str(d / "01_baseline.png"), photo_with_wires(self.WIRES))
+                (d / "truth.json").write_text(json.dumps({"01_baseline.png": {"T3": "red wire", "T4": "blue wire"}}))
+                capture(main, ["perceive_photo.py", str(d / "01_baseline.png"), "--truth", str(d / "truth.json")])
+                written = sorted(f.name for f in (d / "debug").iterdir())
+        finally:
+            photo.segment, perceive_photo.DEBUG_DIR = orig
+        self.assertEqual(written, ["01_baseline_ends.png", "01_baseline_sam.png"])
+        self.assertEqual(rig.DEBUG_DIR, rig.ROOT / "debug")
+
     def test_answer_crop_is_the_block_and_its_reach_with_hole_labels(self):
         norm = np.full((170 * PX, 170 * PX, 3), 190, np.uint8)
         pose = pose_at()                                   # block 53 x 18 mm, front edge y = 92 from x 59

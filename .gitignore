@@ -11,3 +11,7 @@ cache/
 AGENTS.md
 config/camera.json
 voices/
+.env*
+debug/
+*.egg-info/
+build/

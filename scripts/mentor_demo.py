@@ -6,8 +6,8 @@
 Camera index, size, exposure and zoom come from config/camera.json (as check_rig.py --live). On n, the next
 frame that is still for 1 s, shows all four markers and has no hand goes to SAM 3.1 (assemvio/mentor.py's
 ViewGate), through the same path as perceive_photo.py: one paid call per prompt, cached, counted in the
-shared daily ledger (MAX_API_CALLS in .env). Every checked frame and its wire-end debug image are saved to
-frames/ (gitignored) so a wrong verdict can be traced afterwards.
+shared daily ledger (MAX_API_CALLS in .env). Every checked frame is saved to frames/ and its wire-end
+debug image to debug/ (both gitignored) so a wrong verdict can be traced afterwards.
 """
 import argparse
 import logging
@@ -31,10 +31,11 @@ from assemvio.plan import Plan  # noqa: E402
 from assemvio.camera import CAMERA_CONFIG, RigError, load_camera_json, open_camera  # noqa: E402
 from assemvio.vision.mentor_view import DEFAULT_PLAN, log, run  # noqa: E402
 from assemvio.vision.photo import SEG_PX_PER_MM, answer_crop, draw_terminal_debug, perceive  # noqa: E402
-from assemvio.vision.rig import DEFAULT_CONFIG, PHOTO_DIR  # noqa: E402
+from assemvio.vision.rig import DEBUG_DIR, DEFAULT_CONFIG, PHOTO_DIR  # noqa: E402
 
 
-def main(argv):
+def main(argv=None):
+    argv = sys.argv if argv is None else argv   # bare call from the assemvio-mentor console script
     ap = argparse.ArgumentParser(prog="mentor_demo.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--plan", default=str(DEFAULT_PLAN))
     ap.add_argument("--config", default=str(DEFAULT_CONFIG), help="board config (default config/board_paper.json)")
@@ -59,7 +60,8 @@ def main(argv):
         cv2.imwrite(str(PHOTO_DIR / f"{stem}.png"), frame)
         obs, rows, norm, _, pose = perceive(frame, board, args.prompts, block=block)
         log.info("  %s", pose)
-        cv2.imwrite(str(PHOTO_DIR / f"{stem}_ends.png"),
+        DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(DEBUG_DIR / f"{stem}_ends.png"),
                     draw_terminal_debug(norm, pose, block, rows, SEG_PX_PER_MM))
         for r in rows:
             log.info("  %s (score %.2f): terminal %s, %s mm in front", r["part"], r["score"], r["zone"] or "none",
@@ -68,7 +70,7 @@ def main(argv):
         for r in colour_rows:
             log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
                      r["dist_mm"], r["area_mm2"])
-        log.info("  saved %s.png and _ends.png; %s", stem, status())
+        log.info("  saved frames/%s.png and debug/%s_ends.png; %s", stem, stem, status())
         return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM))
 
     try:
