@@ -7,7 +7,7 @@ Rules this enforces (docs/VOICE_SPEC.md + onboarding):
   * On 429: wait 1 s, 2 s, 4 s and retry -- at most 3 retries, never unbounded.
   * Responses are cached on disk by sha256(settings + audio), so the same
     audio with the same settings never triggers a second call.
-  * Never raises: failures are logged and return None.
+  * Never raises, except ApiDisabled (ASSEMVIO_API_MAX_CALLS=0): failures are logged and return None.
   * The API key is sent only in the Authorization header and never logged.
 
 API shape (dev.meta.ai/docs/speech-to-text, checked 2026-10-28):
@@ -32,7 +32,7 @@ from typing import Callable
 
 import requests
 
-from ..budget import BudgetExceeded, DailyBudget
+from ..budget import BudgetExceeded, DailyBudget, check_enabled
 from .audio import audio_hash
 from .config import API_MAX_BODY_BYTES, VoiceConfig
 
@@ -132,6 +132,7 @@ class TranscribeClient:
             log.info("voice cache hit %s (no API call)", key[:12])
             return cached
 
+        check_enabled("voice transcribe")   # raises ApiDisabled: the one exception to "never raises"
         if not self.config.api_key:
             log.error("META_API_KEY missing from .env; not calling the API")
             return None

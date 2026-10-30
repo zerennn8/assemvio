@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import requests
 
 from . import config_env
+from .budget import check_enabled
 
 COMPILER_ENV = "ASSEMVIO_COMPILER"
 URL = config_env.get("ASSEMVIO_OLLAMA_URL", "http://localhost:11434") + "/api/chat"
@@ -50,6 +51,7 @@ class OllamaAsk:
         body = {"model": self.model, "messages": messages, "stream": False, "options": options}
         if json_schema is not None:
             body["format"] = json_schema["schema"]
+        check_enabled("glimmer call")   # local, but still HTTP: the kill switch stops it too
         post = self.post or requests.post
         started = time.perf_counter()
         try:

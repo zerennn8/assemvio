@@ -28,7 +28,7 @@ import numpy as np
 from meta_sam_parser import (ResponsesStreamError, decode_mask_to_raster, image_segmentation_format,
                              parse_responses_stream)
 
-from .budget import BUDGET_ENV, BudgetExceeded, DailyBudget  # noqa: F401  (BudgetExceeded re-exported)
+from .budget import BUDGET_ENV, BudgetExceeded, DailyBudget, check_enabled  # noqa: F401  (BudgetExceeded re-exported)
 from .observe import Detection
 
 URL = "https://api.meta.ai/v1/responses"
@@ -143,6 +143,7 @@ class SamClient:
 
     def _request(self, jpeg, prompt):
         """The one network call: POST /v1/responses, streamed. Returns (parsed result, seconds)."""
+        check_enabled(f"sam-3.1 {prompt!r}", self._env)
         key = self._key()
         self.budget.spend(f"sam-3.1 {prompt!r}")
         post = self._post

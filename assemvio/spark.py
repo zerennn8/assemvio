@@ -30,7 +30,7 @@ from pathlib import Path
 
 import cv2
 
-from .budget import DailyBudget
+from .budget import DailyBudget, check_enabled
 
 log = logging.getLogger("assemvio.spark")
 
@@ -137,6 +137,7 @@ class SparkClient:
             log.info("%s: cache hit %s, 0 calls", MODEL, key[:12])
             return self._reply(entry["response"], json_schema, entry.get("latency_s", 0.0), cached=True)
 
+        check_enabled(f"{MODEL} call", self._env)
         api_key = self._env.get(KEY_ENV)
         if not api_key:
             raise SparkError(f"{KEY_ENV} is not set in .env; not calling Muse Spark")

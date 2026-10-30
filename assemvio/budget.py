@@ -7,14 +7,46 @@ import json
 from datetime import date
 from pathlib import Path
 
+from . import config_env
+
 BUDGET_ENV = "MAX_API_CALLS"
 ROOT = Path(__file__).resolve().parent.parent
 # Lives under cache/sam/ because SAM was the first paid client; kept there so counts already spent today carry over.
 LEDGER = ROOT / "cache" / "sam" / "calls.json"     # gitignored
 
 
+# Global kill switch for every provider that makes a network request (SAM, Spark, Glimmer, voice).
+# 0 means no request at all, raised as ApiDisabled before any HTTP.
+GLOBAL_ENV = "ASSEMVIO_API_MAX_CALLS"
+DEFAULT_GLOBAL_CAP = 50
+
+
 class BudgetExceeded(Exception):
     pass
+
+
+class ApiDisabled(BudgetExceeded):
+    """ASSEMVIO_API_MAX_CALLS=0. A BudgetExceeded, so callers that handle a spent budget handle this too."""
+
+
+def _int_env(name, default, environ):
+    raw = config_env.get(name, None, environ)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return max(int(raw), 0)
+    except ValueError:
+        return 0     # a typo in a spend cap means no spending, never unlimited
+
+
+def global_cap(environ=None):
+    return _int_env(GLOBAL_ENV, DEFAULT_GLOBAL_CAP, environ)
+
+
+def check_enabled(what="API call", environ=None):
+    """Raise ApiDisabled when the global kill switch is 0. Every provider calls this before any HTTP."""
+    if global_cap(environ) == 0:
+        raise ApiDisabled(f"{what} refused: {GLOBAL_ENV}=0 disables every API request")
 
 
 class DailyBudget:
