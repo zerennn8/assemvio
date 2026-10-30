@@ -37,23 +37,40 @@ def draw_block(out, view, block, scale):
         cv2.putText(out, "holes not sure", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
 
 
-def render(frame, view, mentor, status, typing=None, block=None):
+def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", plan_lines=None):
     """The frame at SHOW_W wide with the block's hole labels, and lines on top: the step, the gate, the budget,
-    and the question being typed."""
+    and the question (prompt "Q") or narration being typed. plan_lines: a just-learned plan, drawn big."""
     scale = SHOW_W / frame.shape[1]
     out = cv2.resize(frame, (SHOW_W, max(1, round(frame.shape[0] * scale))))
     if block is not None and view.pose is not None and view.H_board2img is not None:
         draw_block(out, view, block, scale)
     lines = [mentor.status, f"view: {view.reason}",
-             f"{status()}   n = check   c = confirm   r = repeat   ? = ask   q = quit"]
+             f"{status()}   n = check   c = confirm   r = repeat   ? = ask   L = learn   q = quit"]
     if typing is not None:
-        lines.append(f"Q: {typing}_   (Enter = ask, Esc = cancel)")
+        lines.append(f"{prompt}: {typing}_   (Enter = {'ask' if prompt == 'Q' else 'learn'}, Esc = cancel)")
     cv2.rectangle(out, (0, 0), (SHOW_W, 26 * len(lines) + 8), (0, 0, 0), -1)
     for i, text in enumerate(lines):
         color = (0, 255, 0) if i == 1 and view.ready else (0, 255, 255) if i == 3 else (255, 255, 255)
         cv2.putText(out, text, (10, 24 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 1, cv2.LINE_AA)
     draw_message(out, getattr(mentor, "message", ""))
+    if plan_lines:
+        draw_plan(out, plan_lines)
     return out
+
+
+PLAN_SCALE, PLAN_THICK = 1.0, 2
+
+
+def draw_plan(out, lines):
+    """A learned plan, one line per step, big on a black panel in the middle; shrunk only to fit the width."""
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    widest = max(cv2.getTextSize(t, font, PLAN_SCALE, PLAN_THICK)[0][0] for t in lines)
+    scale = min(PLAN_SCALE, PLAN_SCALE * (out.shape[1] - 40) / max(widest, 1))
+    line_h = cv2.getTextSize("Ag", font, scale, PLAN_THICK)[0][1] + 18
+    top = max(0, (out.shape[0] - line_h * len(lines)) // 2 - 10)
+    cv2.rectangle(out, (0, top), (out.shape[1], min(out.shape[0], top + line_h * len(lines) + 20)), (0, 0, 0), -1)
+    for i, text in enumerate(lines):
+        cv2.putText(out, text, (20, top + line_h * (i + 1)), font, scale, (255, 255, 255), PLAN_THICK, cv2.LINE_AA)
 
 
 MSG_SCALE, MSG_THICK = 1.4, 3   # ~30 px tall caps at SHOW_W: readable from arm's length, unlike the 0.6 status
@@ -81,12 +98,15 @@ def draw_message(out, text):
 ENTER, ESC, BACKSPACE = (10, 13), 27, 8
 
 
-def run(cap, gate, mentor, show, key, status, on_typing=None):
+def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
-    asks it (mentor.ask), Esc drops it. Returns 0 on q / Esc, 1 if the camera stops."""
+    asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
+    this frame; if it is trusted, the narration is typed the same way and Enter hands it to learner.finish.
+    Returns 0 on q / Esc, 1 if the camera stops."""
     commands = {ord("n"): "n", ord("r"): "r", ord("c"): "c"}
-    typing = None   # the question so far, or None when not typing
+    typing = None   # the question or narration so far, or None when not typing
+    learning = False   # what is being typed: the narration (True) or a question (False)
     while True:
         ok, frame = cap.read()
         if not ok or frame is None:
@@ -96,15 +116,20 @@ def run(cap, gate, mentor, show, key, status, on_typing=None):
         mentor.frame(frame, view)   # blocks while it speaks and SAM runs
         if typing is not None and on_typing:
             on_typing(typing)
-        show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None)))
+        show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None),
+                    prompt="Narration" if learning else "Q", plan_lines=learner.showing if learner else None))
         k = key()
         if typing is not None:
             if k in ENTER:
-                if typing.strip():
+                if learning:
+                    learner.finish(typing)   # blocks while the narration compiles and the result is spoken
+                elif typing.strip():
                     mentor.ask(typing.strip())   # blocks while Spark answers and the answer is spoken
-                typing = None
+                typing, learning = None, False
             elif k == ESC:
-                typing = None
+                if learning:
+                    learner.cancel()
+                typing, learning = None, False
             elif k == BACKSPACE:
                 typing = typing[:-1]
             elif 32 <= k <= 126:
@@ -113,6 +138,9 @@ def run(cap, gate, mentor, show, key, status, on_typing=None):
         if k in (ord("q"), ESC):
             return 0
         if k in (ord("?"), ord("/")):   # / is ? without shift
-            typing = ""
+            typing, learning = "", False
+        elif learner is not None and k in (ord("l"), ord("L")):
+            if learner.start(frame, view):   # blocks while SAM looks; speaks why if it can't be trusted
+                typing, learning = "", True
         elif k in commands:
             mentor.key(commands[k])

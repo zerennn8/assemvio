@@ -149,6 +149,9 @@ class Learner:
         self.observed = observed
         return True
 
+    def cancel(self):
+        self.observed = None
+
     def finish(self, narration):
         observed, self.observed = self.observed, None
         if observed is None:
