@@ -8,6 +8,7 @@ Keys read from ``.env``:
     META_API_KEY=...           required for any API call
     MAX_API_CALLS=30           hard cap on billed API calls (0 or unset: no calls)
     ASSEMVIO_VOICE_MAX=10      optional: a lower cap for voice alone; wins over MAX_API_CALLS
+    ASSEMVIO_VOICE_MAX_MIN=10  optional: open-socket minutes per day for the always-on Listener (default 10)
     VOICE_SILENCE_DBFS=-42     optional: frame level that counts as "voice"
     VOICE_KEYWORDS=a,b,c       optional: words to bias recognition toward
 """
@@ -36,6 +37,7 @@ API_MAX_BODY_BYTES = 32 * 1024 * 1024
 RECORD_SAMPLE_RATE = 16_000  # contract: record mono 16-bit 16 kHz
 DEFAULT_MAX_API_CALLS = 0  # CLAUDE.md rule 1: no stated budget means zero calls
 DEFAULT_SILENCE_DBFS = -42.0
+DEFAULT_MAX_OPEN_MINUTES = 10.0  # stated by the builder (Oct 29): Listener socket minutes per day
 
 # assemvio/voice/config.py -> repo root is two levels above the package dir.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -80,6 +82,17 @@ def _float(value: str | None, default: float, name: str) -> float:
         return default
 
 
+def _minutes(value: str | None) -> float:
+    """ASSEMVIO_VOICE_MAX_MIN: unset -> the default; unreadable -> 0 (no stated budget, no sockets)."""
+    if value is None or value == "":
+        return DEFAULT_MAX_OPEN_MINUTES
+    try:
+        return max(float(value), 0.0)
+    except ValueError:
+        log.warning("ASSEMVIO_VOICE_MAX_MIN=%r is not a number; no realtime sessions", value)
+        return 0.0
+
+
 @dataclass(frozen=True)
 class VoiceConfig:
     api_key: str | None = field(default=None, repr=False)
@@ -87,6 +100,7 @@ class VoiceConfig:
     cache_dir: Path = DEFAULT_CACHE_DIR
     ledger: Path = LEDGER  # the daily call count shared with every other paid client (assemvio/budget.py)
     silence_dbfs: float = DEFAULT_SILENCE_DBFS
+    max_open_minutes: float = DEFAULT_MAX_OPEN_MINUTES
     keywords: tuple[str, ...] = ()
     api_url: str = API_URL
     model: str = MODEL_ID
@@ -134,5 +148,6 @@ def load_config(env_file: Path | None = None) -> VoiceConfig:
         api_key=api_key,
         max_api_calls=_int(max_calls_raw, DEFAULT_MAX_API_CALLS, max_name),
         silence_dbfs=_float(env.get("VOICE_SILENCE_DBFS"), DEFAULT_SILENCE_DBFS, "VOICE_SILENCE_DBFS"),
+        max_open_minutes=_minutes(config_env.get("ASSEMVIO_VOICE_MAX_MIN", environ=env)),
         keywords=keywords,
     )
