@@ -81,6 +81,12 @@ class TerminalsTests(unittest.TestCase):
         with five():
             self.assertEqual(guard("Terminal 7 is empty.", ctx), "not sure")
 
+    def test_evaluation(self):
+        from assemvio.blind_eval import score_frame
+        self.assertEqual(len(score_frame({}, {})), 8)
+        with five():
+            self.assertEqual(list(score_frame({}, {})), ["T1", "T2", "T3", "T4", "T5"])
+
     def test_no_other_hard_coded_terminal_count(self):
         pattern = re.compile(r"\bT8\b|range\(\s*8\s*\)|range\(\s*1\s*,\s*9\s*\)")
         for path in list((ROOT / "assemvio").rglob("*.py")) + list((ROOT / "scripts").glob("*.py")):

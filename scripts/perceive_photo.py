@@ -25,6 +25,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from assemvio import hardware  # noqa: E402
 from assemvio.block import Block, BlockUnsure  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.perceive import PROMPTS, PerceiveError, save_overlay  # noqa: E402
@@ -75,7 +76,7 @@ def main(argv):
     print(f"debug: {debug}")
 
     expected, ok = truth[name], True
-    for zone in sorted(set(board.zones) | set(obs.occupied), key=lambda z: (len(z), z)):   # T7, T8 if seen
+    for zone in hardware.TERMINALS:   # every terminal, the empty ones too: empty where truth is empty is a PASS
         got = obs.occupied[zone].part if zone in obs.occupied else None
         want = expected.get(zone)
         verdict = "PASS" if got == want else "FAIL"
