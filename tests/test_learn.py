@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from assemvio.board import Board
 from assemvio.budget import DailyBudget
 from assemvio.crosscheck import Look
-from assemvio.learn import LEARN_PROMPTS, Learner, merge, observed_map, unsure_message
+from assemvio.learn import LEARN_PROMPTS, Learner, merge, observed_map, question_for
 from assemvio.mentor import View
 from assemvio.observe import Observation, Seen
 from assemvio.plan import Plan
@@ -31,9 +31,10 @@ class ObservedMapTests(unittest.TestCase):
         self.assertEqual(m, {"T2": "red wire", "T3": "blue wire"})
         self.assertEqual(unsure, [])
 
-    def test_sam_uncoloured_wire_takes_the_colour_witness_colour(self):
+    def test_a_bare_sam_wire_is_unsure_even_when_colour_names_one(self):
+        # Neither witness resolves the other: the colour witness's red is not copied onto SAM's bare wire.
         m, unsure = observed_map(look({"T5": "wire"}, colour={"T5": "yellow wire"}))
-        self.assertEqual((m, unsure), ({"T5": "yellow wire"}, []))
+        self.assertEqual((m, unsure), ({}, ["T5"]))
 
     def test_low_score_disagreement_occlusion_and_no_colour_are_unsure(self):
         self.assertEqual(observed_map(look({"T2": "red wire"}, scores={"T2": 0.2}))[1], ["T2"])
@@ -42,8 +43,9 @@ class ObservedMapTests(unittest.TestCase):
         self.assertEqual(observed_map(look({"T1": "red wire"}, occluded={"T6"}))[1], ["T6"])
         self.assertEqual(observed_map(look({"T5": "wire"}, colour={}))[1], ["T5"])        # no colour at all
 
-    def test_unsure_message_names_the_first_terminal(self):
-        self.assertEqual(unsure_message(["T3", "T5"]), "Not sure about terminal 3. Fix it and press L again.")
+    def test_the_question_for_an_unsure_wire(self):
+        self.assertEqual(question_for("T3", True), "T3: I see a wire, not sure of colour. Type red/blue/yellow.")
+        self.assertEqual(question_for("T6", False), "T6: I can't tell what is there. Type red/blue/yellow, or none.")
 
 
 def step(slot, part, why="", verification="visual"):
@@ -196,13 +198,40 @@ class LearnerTests(unittest.TestCase):
         self.assertIn("You said T4, I saw T3. Using T3.", result.warnings)
         self.assertIn("You said T4, I saw T3. Using T3.", rig.said)
 
-    def test_unsure_saves_nothing_and_asks_for_a_fix(self):
-        rig = Rig(self.tmp.name, {"T3": "red wire"}, colour={"T3": "blue wire"})
-        lr, started, _ = self.run_learn(rig, "Red into 3.")
-        self.assertFalse(started)
-        self.assertEqual(rig.said, ["Not sure about terminal 3. Fix it and press L again."])
-        self.assertEqual(rig.compile_calls, 0)        # no narration is compiled for a look we don't trust
+    def test_unsure_terminal_is_asked_on_screen_and_nothing_is_saved_until_answered(self):
+        rig = Rig(self.tmp.name, {"T2": "red wire", "T3": "yellow wire"}, colour={"T2": "red wire", "T3": "blue wire"})
+        lr, started, result = self.run_learn(rig, "Red into 2, yellow into 3.")
+        self.assertTrue(started)
+        self.assertEqual(lr.question, "T3: I see a wire, not sure of colour. Type red/blue/yellow.")
+        self.assertTrue(result.pending)
+        self.assertFalse(result.ok)
         self.assertFalse(rig.path.exists())
+        self.assertEqual(rig.compile_calls, 0)          # nothing is compiled for a look that isn't settled
+        self.assertFalse(lr.answer("purple"))           # not one of red/blue/yellow/none: the question stays
+        self.assertEqual(lr.question[:3], "T3:")
+        self.assertFalse(lr.finish().ok)                # still unresolved: still nothing saved
+        self.assertFalse(rig.path.exists())
+        self.assertTrue(lr.answer("Yellow"))
+        self.assertIsNone(lr.question)
+        done = lr.finish()                              # the narration typed earlier is reused
+        self.assertTrue(done.ok, done.errors)
+        self.assertEqual([p["part"] for s in done.plan["steps"] for p in s["place"]], ["red wire", "yellow wire"])
+        self.assertTrue(rig.path.exists())
+
+    def test_none_leaves_an_unsure_terminal_empty(self):
+        rig = Rig(self.tmp.name, {"T2": "red wire"}, colour={"T2": "red wire", "T4": "red wire"})   # colour-only T4
+        lr, _, result = self.run_learn(rig, "")
+        self.assertEqual(lr.question[:3], "T4:")
+        self.assertTrue(lr.answer("none"))
+        done = lr.finish()
+        self.assertEqual([p["slot"] for s in done.plan["steps"] for p in s["place"]], ["T2"])
+
+    def test_cancel_forgets_the_questions(self):
+        rig = Rig(self.tmp.name, {"T3": "wire"})
+        lr, _, _ = self.run_learn(rig, "")
+        lr.cancel()
+        self.assertIsNone(lr.question)
+        self.assertEqual(lr.finish().errors, ["press L first"])
 
     def test_a_wire_at_t7_is_saved(self):
         # T7 is a real hole on the 8-way block (hardware.TERMINALS), though not a zone on the paper board.
@@ -277,3 +306,59 @@ class LearnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FIXTURE_FRAMES = [ROOT / "frames" / f"learn_20261030-{t}.png" for t in ("121804", "121816")]
+
+
+@unittest.skipUnless(all(f.is_file() for f in FIXTURE_FRAMES) and (ROOT / "cache" / "sam").is_dir(),
+                     "needs the Oct 30 learn frames and their cached SAM replies (both gitignored)")
+class Oct30FixtureTests(unittest.TestCase):
+    """Real frames, truth: red T1, yellow T3, blue T8. SAM replies replay from cache/sam: 0 calls, 0 dollars."""
+
+    def look_at(self, path):
+        import cv2
+        from assemvio.block import Block
+        from assemvio.colour import colour_observation
+        from assemvio.perceive import SamClient
+        from assemvio.vision import photo
+
+        def no_network(*a, **k):
+            raise AssertionError("a cache miss would be a paid SAM call")
+        sam = SamClient(post=no_network, env={"MAX_API_CALLS": "0"})   # a budget of zero: replay only
+        block = Block.load()
+        orig, photo.segment = photo.segment, sam.segment
+        try:
+            obs, _, norm, _, pose = photo.perceive(cv2.imread(str(path)), BOARD, LEARN_PROMPTS, block=block)
+        finally:
+            photo.segment = orig
+        colour, _ = colour_observation(norm, pose, block, photo.SEG_PX_PER_MM)
+        return Look(obs, colour)
+
+    def test_t3_is_unsure_and_never_red(self):
+        for path in FIXTURE_FRAMES:
+            with self.subTest(frame=path.name):
+                look = self.look_at(path)
+                self.assertEqual(look.sam.occupied["T3"].part, "yellow wire")   # the query's colour is kept
+                observed, unsure = observed_map(look)
+                self.assertIn("T3", unsure)
+                self.assertNotIn("T3", observed)
+                self.assertNotEqual(observed.get("T3"), "red wire")
+                self.assertEqual({s: p for s, p in observed.items() if s in ("T1", "T8")},
+                                 {"T1": "red wire", "T8": "blue wire"})
+
+    def test_the_learner_asks_about_t3_and_saves_only_after_the_answer(self):
+        look = self.look_at(FIXTURE_FRAMES[1])
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        said = []
+        lr = Learner(BOARD, look=lambda f, p: look, speak=said.append, ask=lambda *a, **k: 1 / 0,
+                     path=Path(tmp.name) / "plan_learned.json")
+        self.assertTrue(lr.start(object(), View(True, "clear")))
+        self.assertTrue(lr.finish("").pending)
+        self.assertEqual(lr.question, "T3: I see a wire, not sure of colour. Type red/blue/yellow.")
+        self.assertFalse((Path(tmp.name) / "plan_learned.json").exists())
+        self.assertTrue(lr.answer("yellow"))
+        done = lr.finish()
+        self.assertEqual({p["slot"]: p["part"] for s in done.plan["steps"] for p in s["place"]},
+                         {"T1": "red wire", "T3": "yellow wire", "T8": "blue wire"})

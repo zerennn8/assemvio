@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import hardware
 from .compile_text import compile_plan
-from .crosscheck import _colour_of, disagreements, merged
+from .crosscheck import _colour_of, disagreements
 from .plan import ALLOWED_COLOURS, Plan, PlanError, validate_plan
 
 log = logging.getLogger("assemvio.learn")
@@ -34,10 +34,12 @@ def _number(slot):
 
 
 def observed_map(look):
-    """({slot: part}, unsure slots in terminal order) from one crosscheck.Look. There is no second look in
-    learn mode, so anything a recheck would settle in novice mode (a SAM/colour split) is UNSURE here, as are
-    a low SAM score, an occluded slot, and a wire neither witness can name a colour for."""
-    obs = merged(look.sam, look.colour)
+    """({slot: part}, unsure slots in terminal order) from one crosscheck.Look, judged as a novice check is:
+    SAM's own parts (never filled in from the colour witness) against the colour witness. Where they split
+    on a terminal, the terminal is UNSURE: neither side wins. So are a bare SAM "wire" with no colour, a low
+    SAM score and an occluded slot. There is no second look in learn mode, so a split a recheck would settle
+    in novice mode is also UNSURE here; the expert answers it (Learner.question)."""
+    obs = look.sam
     unsure = set(obs.occluded)
     unsure |= {s for s in obs.occupied if look.sam.scores.get(s, 1.0) < hardware.SAM_MIN_SCORE}
     unsure |= set(disagreements(obs, look.colour))
@@ -47,8 +49,14 @@ def observed_map(look):
     return observed, sorted(unsure, key=_order)
 
 
-def unsure_message(unsure):
-    return f"Not sure about terminal {_number(unsure[0])}. Fix it and press L again."
+ANSWERS = ("red", "blue", "yellow")   # what the expert may type for an UNSURE terminal; "none" leaves it empty
+
+
+def question_for(slot, saw_wire):
+    """The on-screen question for one UNSURE terminal."""
+    if saw_wire:
+        return f"{slot}: I see a wire, not sure of colour. Type red/blue/yellow."
+    return f"{slot}: I can't tell what is there. Type red/blue/yellow, or none."
 
 
 def _instruction(slot, part):
@@ -106,6 +114,7 @@ class Learned:
     plan: dict = None
     warnings: list = field(default_factory=list)
     errors: list = field(default_factory=list)
+    pending: bool = False   # not saved yet: an UNSURE terminal waits for the expert's typed answer
 
 
 class Learner:
@@ -121,6 +130,7 @@ class Learner:
         if self.path.resolve() == DEMO_PLAN.resolve():
             raise ValueError(f"learn mode never overwrites {DEMO_PLAN.name}")
         self.observed, self.lines, self.until = None, [], 0.0
+        self.unsure, self.narration = [], None   # [(slot, saw a wire)] waiting for the expert; the narration so far
 
     @property
     def showing(self):
@@ -131,7 +141,7 @@ class Learner:
         self.lines, self.until = list(lines), self.clock() + SHOW_S
 
     def start(self, frame, view):
-        self.observed, self.lines = None, []
+        self.observed, self.lines, self.unsure = None, [], []
         if not view.ready:
             self.speak(f"Can't look yet: {view.reason}. Press L again.")
             return False
@@ -143,19 +153,39 @@ class Learner:
             return False
         observed, unsure = observed_map(look)
         log.info("learn look: observed %s, unsure %s", observed, unsure)
-        if unsure:
-            self.speak(unsure_message(unsure))
+        self.observed, self.narration = observed, None
+        self.unsure = [(s, s in look.sam.occupied or s in look.colour.occupied) for s in unsure]   # (slot, saw a wire)
+        return True
+
+    @property
+    def question(self):
+        """The question for the first UNSURE terminal, or None when every terminal is settled."""
+        return question_for(*self.unsure[0]) if self.unsure else None
+
+    def answer(self, text):
+        """The expert's typed answer for the first UNSURE terminal: red / blue / yellow puts that wire there,
+        none leaves it empty. True if taken; anything else is refused and the question stays."""
+        word = text.strip().lower()
+        if not self.unsure or (word not in ANSWERS and word != "none"):
             return False
-        self.observed = observed
+        slot, _ = self.unsure.pop(0)
+        if word != "none":
+            self.observed[slot] = f"{word} wire"
         return True
 
     def cancel(self):
-        self.observed = None
+        self.observed, self.unsure, self.narration = None, [], None
 
-    def finish(self, narration):
-        observed, self.observed = self.observed, None
-        if observed is None:
+    def finish(self, narration=None):
+        """narration None: the one typed before the expert answered the questions. While a terminal is still
+        UNSURE nothing is compiled or saved: the result is pending, and the question is the learner's."""
+        if self.observed is None:
             return Learned(False, errors=["press L first"])
+        if narration is not None:
+            self.narration = narration
+        if self.unsure:
+            return Learned(False, pending=True)
+        observed, narration, self.observed, self.narration = self.observed, self.narration or "", None, None
         compiled, camera_only = {"steps": []}, False
         if narration.strip():
             try:

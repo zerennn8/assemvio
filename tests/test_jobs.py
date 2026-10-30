@@ -64,6 +64,14 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(order, [0, 1, 2])
         self.assertEqual([j.job_id for j in jobs], sorted(j.job_id for j in jobs))
 
+    def test_learn_look_and_learn_compile_do_not_make_each_other_stale(self):
+        got = []
+        self.w.submit("learn_look", lambda: "look", on_done=lambda j: got.append(j.result))
+        self.w.submit("learn_compile", lambda: "compile", on_done=lambda j: got.append(j.result))
+        self.w.drain(2.0)
+        self.w.poll()
+        self.assertEqual(got, ["look", "compile"])   # one shared kind would drop the older, the look
+
     def test_an_exception_is_handed_to_on_done_not_raised(self):
         got = []
         self.w.submit("sam", lambda: 1 / 0, on_done=lambda j: got.append(type(j.error)))
