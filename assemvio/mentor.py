@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
-from .answer import build_context
+from .answer import NOT_SURE, build_context
 from .block import Block, BlockUnsure, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
@@ -272,11 +272,18 @@ def _without(look, parts):
 class Mentor:
     """perceive(frame) -> crosscheck.Look: SAM's Observation (one paid call unless cached) and the colour
     witness's on the same frame; speak(text) blocks;
-    say(step, verdict) -> text; cue() starts a short sound without blocking, right before each SAM call. The plan's steps run in order; done is True after the last one passes."""
+    say(step, verdict) -> text; cue() starts a short sound without blocking, right before each SAM call. The plan's steps run in order; done is True after the last one passes.
+
+    jobs (assemvio/jobs.Worker, optional): SAM, Spark and speech run on its thread and frame() / ask() return
+    at once; results are applied when the camera loop calls jobs.poll(). Without it, every call blocks.
+    speech (another Worker, optional; P4b-2): speech gets its own lane, so words never wait behind a SAM call.
+    Without it, speech shares jobs' lane."""
 
     def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
-                 make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic):
+                 make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic, jobs=None, speech=None):
         self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
+        self.jobs, self.pending = jobs, None   # pending: the SAM job in flight, if any
+        self.speech = speech if speech is not None else jobs
         self.clock = clock
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
         if answer is None:
@@ -285,9 +292,28 @@ class Mentor:
         self.done, self.status, self.last_look = False, "", None
         self.message = ""   # the last words said, drawn big on screen (mentor_demo.render)
 
-    def _out(self, text):
-        self.message = text
-        self.speak(text)
+    def _out(self, text, instruction=False):
+        """Say text. With a speech lane (P4b-3), lines still queued are never dropped: they and this one
+        become one utterance, in order, each said once. The only line replaced is a queued instruction for
+        an older step: that step is over, so its instruction is stale. A line already being said finishes."""
+        if self.speech is None:
+            self.message = text
+            self.speak(text)
+            return
+        step_id = self.step.id
+        lines = []
+        for job in self.speech.take_queued("speak"):
+            for line, was_instruction, sid in job.data:
+                if was_instruction and sid != step_id:
+                    continue
+                if line not in (seen[0] for seen in lines):
+                    lines.append((line, was_instruction, sid))
+        if text not in (seen[0] for seen in lines):
+            lines.append((text, instruction, step_id))
+        said = " ".join(seen[0] for seen in lines)
+        self.message = said   # on screen at once: what the worker is about to hear
+        # speak() mutes the mic itself (voice/mic_state), on whichever thread says it
+        self.speech.submit("speak", lambda: self.speak(said), step_id=step_id, data=lines)
 
     @property
     def step(self):
@@ -352,7 +378,7 @@ class Mentor:
         self.rechecks, self.wanted, self.last = 0, False, None
         key = "c" if self.step.verification == "human" else "n"
         self.status = f"step {self.step.id}/{len(self.plan.steps)}: press {key} when done"
-        self._out(self.say(self.step))
+        self._out(self.say(self.step), instruction=True)
 
     def key(self, ch):
         if self.done:
@@ -373,37 +399,86 @@ class Mentor:
         Speaks and returns the guarded answer."""
         expected = {s: p.part for s, p in self.plan.expected_after(self.k).items()}
         context = build_context(self.step, expected, self.last_look, self.last)
-        text = self.answer(question, context, crop=self.last_look.crop if self.last_look else None)
+        crop = self.last_look.crop if self.last_look else None
+        if self.jobs is not None:   # Spark on the worker; the answer is spoken when the loop polls
+            self.jobs.submit("spark", lambda: self.answer(question, context, crop=crop), step_id=self.step.id,
+                             on_done=lambda job: self._answered(question, job))
+            return None
+        text = self.answer(question, context, crop=crop)
         log.info("Q: %s -> A: %s", question, text)
         self._out(text)
         return text
+
+    def _answered(self, question, job):
+        text = job.result if job.error is None else NOT_SURE
+        log.info("Q: %s -> A: %s", question, text)
+        self._out(text)
 
     def frame(self, frame, view):
         """Run a check if one is wanted and the view allows it. Returns the Verdict, or None."""
         if self.done or not self.wanted or not view.ready or self.step.verification == "human":
             return None
+        if self.pending is not None and self.pending.polled:
+            self.pending = None   # the worker's poll dropped it (stale step); free to look again
+        if self.pending is not None:
+            return None   # one SAM job at a time; this frame is only shown
         self.wanted = False
         stamp = {"step_id": self.step.id, "frame_id": frame_id(frame), "t_monotonic": self.clock()}
         self.cue()   # returns at once; the tick plays while SAM runs
+        if self.jobs is not None:
+            frame = frame.copy()   # the camera may reuse its buffer while the worker reads this one
+            self.status = f"step {self.step.id}: checking"
+            self.pending = self.jobs.submit("sam", lambda: self.perceive(frame), step_id=stamp["step_id"],
+                                            frame_id=stamp["frame_id"], on_done=lambda job: self._looked(job, stamp))
+            return None
         try:
             look = self.perceive(frame)
-        except BlockUnsure as e:
+        except Exception as e:
+            return self._check_failed(e)
+        return self._stamped(look, stamp)
+
+    def cancel(self):
+        """Esc during a job: the SAM check and any Spark answer in flight are cancelled and their results
+        discarded. Press n to check again. True if anything was cancelled."""
+        if self.jobs is None:
+            return False
+        hit = self.jobs.cancel_kinds(("sam", "spark"))
+        self.pending = None
+        if hit:
+            self.wanted = False
+            self.status = f"step {self.step.id}: check cancelled, press n"
+            log.info("cancelled jobs %s", hit)
+        return bool(hit)
+
+    def _looked(self, job, stamp):
+        """on_done for a SAM job, on the camera loop's thread."""
+        if job is self.pending:
+            self.pending = None
+        if job.error is not None:
+            return self._check_failed(job.error)
+        return self._stamped(job.result, stamp)
+
+    def _stamped(self, look, stamp):
+        # perceive may stamp its own result (an async pipeline); fill in only what it left out
+        return self.apply(replace(look, **{k: v for k, v in stamp.items() if getattr(look, k) is None}))
+
+    def _check_failed(self, e):
+        """Why a look failed, said and logged; the demo carries on. Returns None."""
+        if isinstance(e, BlockUnsure):
             log.info("check refused: %s", e)
             self.status = "block ends not sure"
             self._out("Not sure where the holes are.")
             return None
-        except BudgetExceeded as e:
+        if isinstance(e, BudgetExceeded):
             log.info("check refused: %s", e)
             self.status = "out of API calls for today"
             self._out("I can't check: today's API calls are used up.")
             return None
-        except Exception as e:   # a demo must not die on one bad frame; the log says what happened
-            log.info("check failed: %s: %s", type(e).__name__, e)
-            self.status = "check failed"
-            self._out("I couldn't check that. Press n to try again.")
-            return None
-        # perceive may stamp its own result (an async pipeline); fill in only what it left out
-        return self.apply(replace(look, **{k: v for k, v in stamp.items() if getattr(look, k) is None}))
+        # any other error: a demo must not die on one bad frame; the log says what happened
+        log.info("check failed: %s: %s", type(e).__name__, e)
+        self.status = "check failed"
+        self._out("I couldn't check that. Press n to try again.")
+        return None
 
     def apply(self, look):
         """Use one inspection result. Only a result for the current step counts; any other (or an unstamped
