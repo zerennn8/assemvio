@@ -116,6 +116,12 @@ class VoiceTest(unittest.TestCase):
 
         self.patch(requests.Session, "send", blocked)
         self.patch(requests.adapters.HTTPAdapter, "send", blocked)
+        # Each test states its own budget (its .env file, or a DailyBudget it builds): os.environ wins over a
+        # .env, so a MAX_API_CALLS in the shell (0 by rule 1) would otherwise override it.
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("MAX_API_CALLS", None)
 
     def patch(self, obj, attr, value):
         patcher = mock.patch.object(obj, attr, value)
