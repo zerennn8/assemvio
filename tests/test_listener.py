@@ -389,6 +389,167 @@ class TestFailures(ListenerTestCase):
         self.assertEqual(fake.handshakes[0]["audioEncoding"], "PCM_16KHZ")
 
 
+class FakeClock:
+    """Listener(clock=...): session timing (idle close, minute cap, rollover) reads this, not the wall."""
+
+    def __init__(self, t=1000.0):
+        self.t, self._lock = t, threading.Lock()
+
+    def __call__(self):
+        with self._lock:
+            return self.t
+
+    def advance(self, seconds):
+        with self._lock:
+            self.t += seconds
+
+
+class PushMic(FakeMic):
+    """A live mic the test drives: silence unless push() queued frames ("s" speech, "." silence)."""
+
+    def __init__(self, go=None):
+        super().__init__("", go=go)
+        self.pending, self.i = queue.Queue(), 0
+
+    def push(self, script, before=None):
+        for k, kind in enumerate(script):
+            self.pending.put((kind, before if k == 0 else None))
+
+    def _run(self):
+        if self.go is not None:
+            self.go.wait(5)
+        while not self._stop.is_set():
+            try:
+                kind, hook = self.pending.get_nowait()
+            except queue.Empty:
+                kind, hook = ".", None
+            if hook:
+                hook()
+            self.on_frame(SPEECH if kind == "s" else SILENCE, frame_time(self.i))
+            self.i += 1
+            time.sleep(0.002)
+
+
+def speech_frames(session):
+    return sum(1 for f in session.audio if any(f))
+
+
+class TestOpenMinutes(ListenerTestCase):
+    """ASSEMVIO_VOICE_MAX_MIN: open-socket minutes per day. Idle 60 s -> close; speech -> reopen; cap -> stop."""
+
+    def setUp(self):
+        super().setUp()
+        from assemvio.budget import DailySeconds
+        self.clock = FakeClock()
+        self.seconds_ledger = self.tmp / "voice_seconds.json"
+        self.DailySeconds = DailySeconds
+
+    def minutes(self, max_min=10, used_s=0.0):
+        m = self.DailySeconds(max_min * 60, self.seconds_ledger)
+        m.add(used_s)
+        return m
+
+    def wait_until(self, cond, timeout=5):
+        deadline = time.monotonic() + timeout
+        while not cond() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return cond()
+
+    def test_idle_60_s_closes_the_session_and_counts_its_minutes(self):
+        fake, mic = FakeTranscribe(["check"]), PushMic()
+        m = self.minutes()
+        lst = self.make(fake, mic, clock=self.clock, minutes=m)
+        lst.start()
+        self.assertTrue(fake.connected.wait(5))
+        mic.push("..sss..")
+        self.assertTrue(self.wait_for(1))
+        self.clock.advance(59)
+        time.sleep(0.2)
+        self.assertFalse(fake.sessions[0].ended, "59 s of silence: still open")
+        self.clock.advance(2)                                     # 61 s since the last voiced frame
+        self.assertTrue(self.wait_until(lambda: fake.sessions[0].ended))
+        self.assertTrue(self.wait_until(lambda: lst.status == "dormant"))
+        time.sleep(0.2)                                           # silence keeps streaming locally...
+        self.assertEqual(len(fake.handshakes), 1)                 # ...but opens nothing
+        self.assertAlmostEqual(m.used, 61, delta=0.01)
+
+    def test_speech_reopens_and_its_first_syllable_is_kept(self):
+        fake, mic = FakeTranscribe(["check", "repeat"]), PushMic()
+        lst = self.make(fake, mic, clock=self.clock, minutes=self.minutes())
+        lst.start()
+        self.assertTrue(fake.connected.wait(5))
+        mic.push("..ss..")
+        self.assertTrue(self.wait_for(1))
+        self.clock.advance(61)
+        self.assertTrue(self.wait_until(lambda: lst.status == "dormant"))
+        mic.push("....sss....")
+        self.assertTrue(self.wait_for(2))
+        self.assertEqual([g[0].kind for g in self.got], [Kind.CHECK, Kind.REPEAT])
+        self.assertEqual(len(fake.handshakes), 2)
+        self.assertEqual(speech_frames(fake.sessions[1]), 3)     # the pre-roll carried the frames that woke it
+        self.assertEqual(self.budget.used, 2)                     # each reopen is a session: one call each
+
+    def test_one_click_does_not_reopen(self):
+        fake, mic = FakeTranscribe(["check"]), PushMic()
+        lst = self.make(fake, mic, clock=self.clock, minutes=self.minutes())
+        lst.start()
+        self.assertTrue(fake.connected.wait(5))
+        self.clock.advance(61)
+        self.assertTrue(self.wait_until(lambda: lst.status == "dormant"))
+        mic.push("..s..s..")                                      # isolated 80 ms blips
+        time.sleep(0.3)
+        self.assertEqual(len(fake.handshakes), 1)
+
+    def test_speak_while_dormant_does_not_reopen(self):
+        fake, mic = FakeTranscribe([]), PushMic()
+        lst = self.make(fake, mic, clock=self.clock, minutes=self.minutes())
+        lst.start()
+        self.assertTrue(fake.connected.wait(5))
+        self.clock.advance(61)
+        self.assertTrue(self.wait_until(lambda: lst.status == "dormant"))
+        mic.push("ssssss", before=mic_state.start_speaking)      # the reply leaking into the mic
+        time.sleep(0.3)
+        mic_state.stop_speaking()
+        self.assertEqual(len(fake.handshakes), 1)
+
+    def test_daily_minute_cap_closes_an_open_session(self):
+        fake, mic = FakeTranscribe([]), PushMic()
+        m = self.minutes(max_min=1, used_s=50)                    # 10 s left today
+        lst = self.make(fake, mic, clock=self.clock, minutes=m)
+        lst.start()
+        self.assertTrue(fake.connected.wait(5))
+        mic.push("ss")                                            # speech keeps it from idling
+        self.clock.advance(11)
+        self.assertTrue(self.wait_until(lambda: fake.sessions[0].ended))
+        self.wait_done(lst)
+        self.assertEqual(lst.status, "minutes")
+        self.assertEqual(len(fake.handshakes), 1)
+        self.assertGreaterEqual(m.used, 60)
+
+    def test_cap_already_spent_opens_nothing(self):
+        fake = FakeTranscribe([])
+        lst = self.make(fake, PushMic(), clock=self.clock, minutes=self.minutes(max_min=10, used_s=600))
+        lst.start()
+        self.wait_done(lst)
+        self.assertEqual(lst.status, "minutes")
+        self.assertEqual(fake.handshakes, [])
+        self.assertEqual(self.budget.used, 0)                     # no call spent either
+
+    def test_zero_minutes_opens_nothing(self):
+        fake = FakeTranscribe([])
+        lst = self.make(fake, PushMic(), clock=self.clock, minutes=self.minutes(max_min=0))
+        lst.start()
+        self.wait_done(lst)
+        self.assertEqual((lst.status, fake.handshakes), ("minutes", []))
+
+    def test_default_minutes_ledger_sits_beside_the_call_ledger(self):
+        config = VoiceConfig(api_key=FAKE_KEY, max_api_calls=1, ledger=self.tmp / "calls.json",
+                             max_open_minutes=3)
+        lst = L.Listener(self.on_intent, config=config, connect=FakeTranscribe([]), open_mic=PushMic())
+        self.assertEqual(lst.minutes.ledger, self.tmp / "voice_seconds.json")
+        self.assertEqual(lst.minutes.max_seconds, 180)
+
+
 class TestTimeline(unittest.TestCase):
     def test_end_of_speech_is_the_last_voiced_frame_in_the_turn(self):
         tl = L.Timeline(RATE)
