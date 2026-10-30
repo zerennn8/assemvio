@@ -1,14 +1,14 @@
-"""knowforge/colour.py: wires found by HSV alone (no SAM), assigned to block holes, as SAM's second witness."""
+"""assemvio/colour.py: wires found by HSV alone (no SAM), assigned to block holes, as SAM's second witness."""
 import unittest
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from knowforge.block import Block, find_block
-from knowforge.board import Board
-from knowforge.colour import WIRE_COLOURS, colour_mask, colour_observation
-from knowforge.observe import classify_color
+from assemvio.block import Block, find_block
+from assemvio.board import Board
+from assemvio.colour import WIRE_COLOURS, colour_mask, colour_observation
+from assemvio.observe import classify_color
 
 ROOT = Path(__file__).resolve().parent.parent
 BOARD = Board.load(ROOT / "config" / "board_paper.json")
@@ -117,7 +117,7 @@ class ColourObservationTests(unittest.TestCase):
 
 class RealPhotoTests(unittest.TestCase):
     def colour_obs(self, name):
-        from knowforge.normalize import normalize_paper, warp_board
+        from assemvio.normalize import normalize_paper, warp_board
         from scripts.check_rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
         _, H = _fit(_gray(img), BOARD)
@@ -157,10 +157,10 @@ class RealPhotoTests(unittest.TestCase):
     def test_slanted_wire_cross_check_agrees_with_sam(self):
         # SAM's ends for this frame (tests/test_block.py, from the cache) put red in T3 and blue in T4; before the
         # tip-mean fix colour said T2, and the cross-check asked to look again at T2 and T3.
-        from knowforge.block import assign
-        from knowforge.crosscheck import disagreements
-        from knowforge.normalize import normalize_paper, warp_board
-        from knowforge.observe import Observation, Seen
+        from assemvio.block import assign
+        from assemvio.crosscheck import disagreements
+        from assemvio.normalize import normalize_paper, warp_board
+        from assemvio.observe import Observation, Seen
         from scripts.check_rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / "oct29_144847.png"), cv2.IMREAD_COLOR)
         _, H = _fit(_gray(img), BOARD)
@@ -195,10 +195,10 @@ class RealPhotoTests(unittest.TestCase):
     def test_cross_check_flags_colour_misreads_instead_of_passing_them(self):
         # Colour is wrong on these (above) and SAM is right, so the witnesses must disagree on T2 and T3: the
         # cross-check looks again (VERIFYING) and never settles on colour's wrong slot.
-        from knowforge.block import assign
-        from knowforge.crosscheck import disagreements
-        from knowforge.normalize import normalize_paper, warp_board
-        from knowforge.observe import Observation, Seen
+        from assemvio.block import assign
+        from assemvio.crosscheck import disagreements
+        from assemvio.normalize import normalize_paper, warp_board
+        from assemvio.observe import Observation, Seen
         from scripts.check_rig import _fit, _gray
         for name in self.BLURRED:
             with self.subTest(name=name):

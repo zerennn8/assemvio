@@ -1,9 +1,9 @@
-"""knowforge/crosscheck.py: one SAM look + the colour witness on the same frame decide a step."""
+"""assemvio/crosscheck.py: one SAM look + the colour witness on the same frame decide a step."""
 import unittest
 
-from knowforge.crosscheck import CrossCheckVerifier, Look, disagreements, merged
-from knowforge.observe import Observation, Seen
-from knowforge.plan import Plan
+from assemvio.crosscheck import CrossCheckVerifier, Look, disagreements, merged
+from assemvio.observe import Observation, Seen
+from assemvio.plan import Plan
 from tests.synth import board
 
 PLAN = Plan.from_dict({"steps": [

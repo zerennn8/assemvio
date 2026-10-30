@@ -1,4 +1,4 @@
-"""Offline tests for knowforge.voice. No API calls, no mic, no speakers.
+"""Offline tests for assemvio.voice. No API calls, no mic, no speakers.
 
     python -m unittest tests.test_voice -v
 
@@ -26,22 +26,22 @@ from unittest import mock
 import numpy as np
 import requests
 
-from knowforge.budget import DailyBudget
-from knowforge.voice import api, audio, mic_state, record, tts
-from knowforge.voice.client import (
+from assemvio.budget import DailyBudget
+from assemvio.voice import api, audio, mic_state, record, tts
+from assemvio.voice.client import (
     MODE_ENDPOINTING,
     MODE_PUSH_TO_TALK,
     RETRY_DELAYS_429,
     TranscribeClient,
 )
-from knowforge.voice.config import VoiceConfig, load_config, parse_env_file
-from knowforge.voice.schema import Transcript, Utterance
+from assemvio.voice.config import VoiceConfig, load_config, parse_env_file
+from assemvio.voice.schema import Transcript, Utterance
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "voice"
 FAKE_KEY = "sk-test-not-a-real-key-123"
 
 # The module logs every refusal and retry; keep that out of the suite's output (assertLogs still sees it).
-logging.getLogger("knowforge.voice").addHandler(logging.NullHandler())
+logging.getLogger("assemvio.voice").addHandler(logging.NullHandler())
 
 
 # ---------------------------------------------------------------- helpers
@@ -384,7 +384,7 @@ class ClientErrorTests(VoiceTest):
 
     def test_key_never_appears_in_logs(self):
         client, _, _ = make_client(self.tmp, FakeResponse(429), FakeResponse(500, text="err"), ok())
-        with self.assertLogs("knowforge.voice", level="DEBUG") as logs:
+        with self.assertLogs("assemvio.voice", level="DEBUG") as logs:
             client.transcribe_wav(wav_bytes("tone_16k.wav"))
             client.transcribe_wav(wav_bytes("narration_3s_16k.wav"))
         self.assertNotIn(FAKE_KEY, "\n".join(logs.output))
@@ -440,7 +440,7 @@ class ListenTests(VoiceTest):
             raise RuntimeError("mic exploded")
 
         self.patch(api, "record_push_to_talk", boom)
-        with self.assertLogs("knowforge.voice", level="ERROR"):  # the traceback is logged, not raised
+        with self.assertLogs("assemvio.voice", level="ERROR"):  # the traceback is logged, not raised
             self.assertIsNone(api.listen())
 
 
@@ -569,7 +569,7 @@ class SpeakTests(VoiceTest):
     def test_speak_never_raises_and_unmutes(self):
         engine = FakeEngine(fail=True)
         self.patch(tts, "_new_engine", lambda: engine)
-        with self.assertLogs("knowforge.voice", level="ERROR"):
+        with self.assertLogs("assemvio.voice", level="ERROR"):
             tts.speak("hello")
         self.assertFalse(mic_state._speaking.is_set())
         self.assertTrue(engine.stopped)  # released even when it failed

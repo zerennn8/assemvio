@@ -4,8 +4,8 @@ import unittest
 import cv2
 import numpy as np
 
-from knowforge.board import Board
-from knowforge.normalize import (PAPER_PATCH_MM, PAPER_TARGET, PaperNormalizer, normalize_paper, paper_gains,
+from assemvio.board import Board
+from assemvio.normalize import (PAPER_PATCH_MM, PAPER_TARGET, PaperNormalizer, normalize_paper, paper_gains,
                                   warp_board)
 from scripts.check_rig import _fit, _gray, render_overlay, rig_report, run_live
 from scripts.make_paper_board import board_dict

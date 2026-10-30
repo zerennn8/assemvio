@@ -1,4 +1,4 @@
-# Knowforge: project context for the coding agent
+# Assemvio: project context for the coding agent
 
 ## Rules
 
@@ -8,13 +8,13 @@
 4. **Commit per fix.** One fix, one commit.
 5. **Push at the end** of the session, after confirming `.env` is not tracked.
 
-Read this whole file before doing anything. Everything here is decided unless it is under "Open items." This repo will be **public**, so this file holds no keys, emails, or account details. The longer handoff brief (`KNOWFORGE.md`) stays local and gitignored.
+Read this whole file before doing anything. Everything here is decided unless it is under "Open items." This repo will be **public**, so this file holds no keys, emails, or account details. The longer handoff brief (`ASSEMVIO.md`) stays local and gitignored.
 
 ---
 
 ## 1. What we're building
 
-**Knowforge: show it once, and your new hire builds it right.** An expert assembles a job once while talking. Knowforge turns the recording into an approved, executable step plan. A new hire then builds with a voice in their ear while the camera checks every part, slot, and orientation, catches mistakes before they're buried, and says "not sure" instead of guessing.
+**Assemvio: show it once, and your new hire builds it right.** An expert assembles a job once while talking. Assemvio turns the recording into an approved, executable step plan. A new hire then builds with a voice in their ear while the camera checks every part, slot, and orientation, catches mistakes before they're buried, and says "not sure" instead of guessing.
 
 - **Event:** Meta Global AI Developer Hackathon, Oct 26 to Nov 4, 2026. Submissions close **Wed Nov 4, 9:00 PM ET**.
 - **Track:** Indie. **Builder:** Zeren Dang.
@@ -36,7 +36,7 @@ Read this whole file before doing anything. Everything here is decided unless it
 
 - **Windows native**, PowerShell in VS Code, Python 3.12 in `.venv`, branch `main`.
 - **Keys** only from `.env` via `python-dotenv`. Never print a key, write one into code, or put one in a commit message.
-- **Before every push:** `git status`; confirm `.env`, `KNOWFORGE.md`, `frames/`, and `eval/recordings/` are not tracked.
+- **Before every push:** `git status`; confirm `.env`, `ASSEMVIO.md`, `frames/`, and `eval/recordings/` are not tracked.
 - **Check the official docs before writing any Meta API client.** Don't guess endpoints or model IDs.
 - **No paid API calls without a stated budget** (see Rules).
 - **Test-first.** Write the failing test, show it fail, then fix. `python -m unittest discover -v`.
@@ -80,7 +80,7 @@ Read this whole file before doing anything. Everything here is decided unless it
 ## 5. Layout
 
 ```
-knowforge/
+assemvio/
   board.py     ArUco homography, slots + insertion zones
   observe.py   masks -> slots (wire ends in zones), occlusion, orientation, mask color
   plan.py      plan validation, expected state E_k

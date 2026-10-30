@@ -10,7 +10,7 @@ import threading
 
 import numpy as np
 
-log = logging.getLogger("knowforge.voice")
+log = logging.getLogger("assemvio.voice")
 
 RATE = 16_000
 TICK_S = 0.06

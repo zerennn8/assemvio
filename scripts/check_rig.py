@@ -22,9 +22,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/check_rig.py` finds the package
-from knowforge.board import ARUCO_DICT, Board  # noqa: E402
-from knowforge.hcache import HomographyCache  # noqa: E402
-from knowforge.normalize import PAPER_PATCH_MM, PaperNormalizer, warp_board  # noqa: E402
+from assemvio.board import ARUCO_DICT, Board  # noqa: E402
+from assemvio.hcache import HomographyCache  # noqa: E402
+from assemvio.normalize import PAPER_PATCH_MM, PaperNormalizer, warp_board  # noqa: E402
 from scripts.camera_settings import (CAMERA_CONFIG, ZOOM_SETTLE_S, apply_config, load_camera_json,  # noqa: E402
                                      set_zoom)
 

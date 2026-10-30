@@ -2,7 +2,7 @@
 
 Rules this enforces (docs/VOICE_SPEC.md + onboarding):
   * Every request that gets a response counts against MAX_API_CALLS, except 429.
-  * Calls are counted per day in the ledger shared with every paid client (knowforge/budget.py);
+  * Calls are counted per day in the ledger shared with every paid client (assemvio/budget.py);
     once today's MAX_API_CALLS is reached, no more requests are sent.
   * On 429: wait 1 s, 2 s, 4 s and retry -- at most 3 retries, never unbounded.
   * Responses are cached on disk by sha256(settings + audio), so the same
@@ -36,7 +36,7 @@ from ..budget import BudgetExceeded, DailyBudget
 from .audio import audio_hash
 from .config import API_MAX_BODY_BYTES, VoiceConfig
 
-log = logging.getLogger("knowforge.voice")
+log = logging.getLogger("assemvio.voice")
 
 RETRY_DELAYS_429 = (1.0, 2.0, 4.0)  # at most 3 retries
 

@@ -1,9 +1,9 @@
-"""The shared paid-call ledger: knowforge/budget.py."""
+"""The shared paid-call ledger: assemvio/budget.py."""
 import tempfile
 import unittest
 from pathlib import Path
 
-from knowforge.budget import BudgetExceeded, DailyBudget
+from assemvio.budget import BudgetExceeded, DailyBudget
 
 
 class DailyBudgetTests(unittest.TestCase):

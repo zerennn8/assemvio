@@ -1,11 +1,11 @@
-"""knowforge/shift_report.py: numbers from code, one Spark call for prose, guarded. Fake Spark only."""
+"""assemvio/shift_report.py: numbers from code, one Spark call for prose, guarded. Fake Spark only."""
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from knowforge import shift_report as sr
+from assemvio import shift_report as sr
 
 
 def check(t, step, state, errors=(), missing=()):

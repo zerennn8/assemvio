@@ -1,9 +1,9 @@
-"""knowforge/voice/cue.py: the short tick that marks a SAM look, played without blocking."""
+"""assemvio/voice/cue.py: the short tick that marks a SAM look, played without blocking."""
 import unittest
 
 import numpy as np
 
-from knowforge.voice import cue
+from assemvio.voice import cue
 
 
 class TickTests(unittest.TestCase):
@@ -48,7 +48,7 @@ class TickTests(unittest.TestCase):
     def test_tick_never_raises(self):
         def broken(*a, **k):
             raise RuntimeError("no output device")
-        with self.assertLogs("knowforge.voice", level="WARNING"):
+        with self.assertLogs("assemvio.voice", level="WARNING"):
             cue.tick(play=broken).join(2.0)
 
 

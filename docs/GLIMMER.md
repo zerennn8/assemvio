@@ -1,10 +1,10 @@
 # Muse Glimmer: compile plans locally (Windows, RTX 5070 Ti)
 
 `compile_plan(narration)` normally asks Muse Spark (paid, budgeted). With
-`KNOWFORGE_COMPILER=glimmer` it asks Muse Glimmer, Meta's open-weight model
+`ASSEMVIO_COMPILER=glimmer` it asks Muse Glimmer, Meta's open-weight model
 (Apache-2.0), through a local Ollama instead: free, offline, slower. The answer
 gets the same schema check and board check (`Plan.from_dict`) as Spark's
-(`knowforge/glimmer.py`, `knowforge/compile_text.py`).
+(`assemvio/glimmer.py`, `assemvio/compile_text.py`).
 
 **Not yet run on the real machine.** The sizes below come from Ollama's listing.
 Every speed figure here is an estimate from memory bandwidth, not a measurement.
@@ -53,19 +53,19 @@ about 14 GB fits on the GPU, and the estimate rises to roughly 15 to 25 tok/s.
    start with about `block_count × 10 / 17`, and raise it until Ollama runs out of
    memory, then go back one:
    ```
-   $env:KNOWFORGE_GLIMMER_GPU_LAYERS = "36"
+   $env:ASSEMVIO_GLIMMER_GPU_LAYERS = "36"
    ```
    (36 is an example. Use your own count.) Too many layers and Ollama fails or
    spills into shared GPU memory, which is slower than the CPU.
 5. **Select Glimmer** for this shell:
    ```
-   $env:KNOWFORGE_COMPILER = "glimmer"
+   $env:ASSEMVIO_COMPILER = "glimmer"
    ```
-   Optional: `$env:KNOWFORGE_GLIMMER_MODEL` (another tag), `$env:KNOWFORGE_OLLAMA_URL`
+   Optional: `$env:ASSEMVIO_GLIMMER_MODEL` (another tag), `$env:ASSEMVIO_OLLAMA_URL`
    (default `http://localhost:11434`).
 6. **Compile once and measure:**
    ```
-   python -c "from knowforge.board import Board; from knowforge.glimmer import make_ask; from knowforge.compile_text import compile_plan; a = make_ask(); import time; t = time.time(); print(compile_plan('First the red wire goes into terminal 2. Then blue into terminal 3.', Board.load('config/board_paper.json'), ask=a)); print(round(time.time() - t, 1), 's')"
+   python -c "from assemvio.board import Board; from assemvio.glimmer import make_ask; from assemvio.compile_text import compile_plan; a = make_ask(); import time; t = time.time(); print(compile_plan('First the red wire goes into terminal 2. Then blue into terminal 3.', Board.load('config/board_paper.json'), ask=a)); print(round(time.time() - t, 1), 's')"
    ```
    Run it twice. The second run skips the model load. `Reply.tok_per_s` (Ollama's
    `eval_count / eval_duration`) gives the real generation speed. Put the measured

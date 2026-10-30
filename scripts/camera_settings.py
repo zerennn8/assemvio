@@ -170,7 +170,7 @@ def main(argv):
     if args.cmd == "save":
         save(index=args.cam, size=args.size, path=args.out, zoom=args.zoom)
         return 0
-    from knowforge.board import Board
+    from assemvio.board import Board
     from scripts import check_rig
     board = Board.load(args.config or check_rig.DEFAULT_CONFIG)
     cap = check_rig.open_camera(args.cam, size=args.size)   # the saved exposure etc. apply, as in a real run

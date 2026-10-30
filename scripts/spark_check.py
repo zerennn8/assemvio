@@ -37,7 +37,7 @@ def colour_absent(context, colour):
 def colour_ab(context, crop, ask):
     """The block-colour question twice, with the crop and without; the messages are identical, so the
     prompt-token difference is the image. Rows: label, raw, spoken (guarded), prompt_tokens, reply."""
-    from knowforge.answer import guard, messages_for
+    from assemvio.answer import guard, messages_for
     messages = messages_for(QUESTIONS[3], context)
     rows = []
     for label, image in (("with image", crop), ("without image", None)):
@@ -64,15 +64,15 @@ def main(argv):
     sam_off()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     import cv2
-    from knowforge.answer import answer, build_context
-    from knowforge.block import Block
-    from knowforge.board import Board
-    from knowforge.colour import colour_observation
-    from knowforge.compile_text import compile_plan
-    from knowforge.crosscheck import Look
-    from knowforge.mentor import Mentor, View
-    from knowforge.plan import Plan
-    from knowforge.spark import SparkClient
+    from assemvio.answer import answer, build_context
+    from assemvio.block import Block
+    from assemvio.board import Board
+    from assemvio.colour import colour_observation
+    from assemvio.compile_text import compile_plan
+    from assemvio.crosscheck import Look
+    from assemvio.mentor import Mentor, View
+    from assemvio.plan import Plan
+    from assemvio.spark import SparkClient
     from scripts.perceive_photo import SEG_PX_PER_MM, answer_crop, perceive
 
     board, block = Board.load(ROOT / "config" / "board_paper.json"), Block.load()

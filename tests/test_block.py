@@ -1,12 +1,12 @@
-"""knowforge/block.py: the terminal block's pose from its green color, and wires assigned to its holes."""
+"""assemvio/block.py: the terminal block's pose from its green color, and wires assigned to its holes."""
 import unittest
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from knowforge.block import Block, BlockPose, assign, find_block
-from knowforge.board import Board
+from assemvio.block import Block, BlockPose, assign, find_block
+from assemvio.board import Board
 
 ROOT = Path(__file__).resolve().parent.parent
 BOARD = Board.load(ROOT / "config" / "board_paper.json")
@@ -165,7 +165,7 @@ class RealPhotoTests(unittest.TestCase):
     """Wire ends are SAM 3.1's, recorded from the cached Oct 28 responses (insulation end nearest the block)."""
 
     def pose(self, name):
-        from knowforge.normalize import normalize_paper, warp_board
+        from assemvio.normalize import normalize_paper, warp_board
         from scripts.check_rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
         _, H = _fit(_gray(img), BOARD)

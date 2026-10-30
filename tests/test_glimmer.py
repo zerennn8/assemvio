@@ -1,4 +1,4 @@
-"""knowforge/glimmer.py: Muse Glimmer through a local Ollama, for compile_plan. Fake HTTP: no Ollama, no model."""
+"""assemvio/glimmer.py: Muse Glimmer through a local Ollama, for compile_plan. Fake HTTP: no Ollama, no model."""
 import json
 import os
 import unittest
@@ -8,10 +8,10 @@ from unittest import mock
 
 import requests
 
-from knowforge import glimmer
-from knowforge.board import Board
-from knowforge.compile_text import PLAN_SCHEMA, compile_plan
-from knowforge.plan import PlanError
+from assemvio import glimmer
+from assemvio.board import Board
+from assemvio.compile_text import PLAN_SCHEMA, compile_plan
+from assemvio.plan import PlanError
 
 ROOT = Path(__file__).resolve().parent.parent
 BOARD = Board.load(ROOT / "config" / "board_paper.json")
@@ -81,7 +81,7 @@ class ChooseTests(unittest.TestCase):
         return mock.patch.dict(os.environ, env, clear=True)
 
     def test_default_is_spark(self):
-        from knowforge import spark
+        from assemvio import spark
         with self.env(None):
             self.assertIs(glimmer.compiler_ask(), spark.ask)
 

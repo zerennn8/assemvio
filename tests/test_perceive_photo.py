@@ -7,9 +7,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.block import Block, BlockPose
-from knowforge.board import Board
-from knowforge.observe import Detection
+from assemvio.block import Block, BlockPose
+from assemvio.board import Board
+from assemvio.observe import Detection
 from scripts import perceive_photo
 from scripts.perceive_photo import main, wire_color, wire_terminal
 from scripts.make_paper_board import board_dict
@@ -48,7 +48,7 @@ class WireColorTest(unittest.TestCase):
         self.assertEqual(wire_color(img, mask, PX), (None, None))
 
     def test_color_reuses_observe_thresholds(self):
-        from knowforge import observe
+        from assemvio import observe
         self.assertIs(perceive_photo.classify_color, observe.classify_color)
 
 
@@ -250,7 +250,7 @@ class MainTest(unittest.TestCase):
         self.assertTrue((crop != 190).any())               # the labels and lanes are drawn on it
 
     def test_uses_the_existing_warp_and_normalization(self):
-        from knowforge import normalize
+        from assemvio import normalize
         from scripts import check_rig
         self.assertIs(perceive_photo.warp_board, normalize.warp_board)
         self.assertIs(perceive_photo.normalize_paper, normalize.normalize_paper)

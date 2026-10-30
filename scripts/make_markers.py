@@ -18,7 +18,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/make_markers.py` finds the package
-from knowforge.board import ARUCO_DICT, Board  # noqa: E402
+from assemvio.board import ARUCO_DICT, Board  # noqa: E402
 
 DPI = 300
 IDS = (0, 1, 2, 3)
@@ -73,7 +73,7 @@ def build_page(size_mm=None, paper="letter"):
     w_mm, h_mm = PAPERS_MM[paper]
     img = np.full((mm(h_mm), mm(w_mm)), WHITE, np.uint8)
 
-    _text(img, f"Knowforge board markers  |  DICT_4X4_50, ids 0-3  |  marker {size_mm:g} mm",
+    _text(img, f"Assemvio board markers  |  DICT_4X4_50, ids 0-3  |  marker {size_mm:g} mm",
           mm(MARGIN_MM), mm(MARGIN_MM + 5))
     _text(img, "Print at 100% / Actual size (NOT fit to page). Cut on the dashed lines.",
           mm(MARGIN_MM), mm(MARGIN_MM + 12), scale=1.0)

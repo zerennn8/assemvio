@@ -1,4 +1,4 @@
-"""knowforge/spark.py: Muse Spark 1.3 (Standard) over Chat Completions, offline with a fake post()."""
+"""assemvio/spark.py: Muse Spark 1.3 (Standard) over Chat Completions, offline with a fake post()."""
 import base64
 import json
 import tempfile
@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from knowforge.budget import BudgetExceeded
-from knowforge.spark import MAX_CALLS, MODEL, URL, SparkClient, SparkError
+from assemvio.budget import BudgetExceeded
+from assemvio.spark import MAX_CALLS, MODEL, URL, SparkClient, SparkError
 
 FAKE_KEY = "sk-test-not-a-real-key-456"
 
@@ -166,7 +166,7 @@ class SparkTests(unittest.TestCase):
 
     def test_logs_the_content_part_types_sent_never_the_bytes(self):
         c = self.client(reply())
-        with self.assertLogs("knowforge.spark", level="INFO") as logs:
+        with self.assertLogs("assemvio.spark", level="INFO") as logs:
             c.ask([{"role": "system", "content": "Be brief."}, {"role": "user", "content": "What is this?"}],
                   image=np.zeros((20, 30, 3), np.uint8))
         out = "\n".join(logs.output)
@@ -176,7 +176,7 @@ class SparkTests(unittest.TestCase):
     def test_key_never_in_repr_or_logs(self):
         c = self.client(reply())
         self.assertNotIn(FAKE_KEY, repr(c))
-        with self.assertLogs("knowforge.spark", level="INFO") as logs:
+        with self.assertLogs("assemvio.spark", level="INFO") as logs:
             c.ask([{"role": "user", "content": "q"}])
         self.assertNotIn(FAKE_KEY, "\n".join(logs.output))
         self.assertRegex("\n".join(logs.output), r"muse-spark-1\.3 .*s, prompt 812 \(cached 0\), completion 95 "

@@ -1,10 +1,10 @@
-# knowforge/voice
+# assemvio/voice
 
-The ears and mouth of Knowforge: push-to-talk listening, spoken replies, and
+The ears and mouth of Assemvio: push-to-talk listening, spoken replies, and
 transcription of the expert's narration. The contract lives in `docs/VOICE_SPEC.md`.
 
 ```python
-from knowforge import voice
+from assemvio import voice
 
 utt = voice.listen()                    # hold SPACE, speak, release -> Utterance | None
 voice.speak("Next, slot three.")        # blocks; mic is muted while it talks
@@ -33,7 +33,7 @@ Set **earbuds as the default output device**: `speak()` plays through the defaul
 On Linux, `pyttsx3` also needs `espeak-ng`, and `sounddevice` needs PortAudio (`libportaudio2`).
 On macOS, allow the terminal under Accessibility, which `pynput` needs to read SPACE.
 
-## Piper voice (knowforge/tts_piper.py)
+## Piper voice (assemvio/tts_piper.py)
 
 `scripts/mentor_demo.py` speaks with Piper when a voice model is present, else with `pyttsx3`.
 
@@ -42,7 +42,7 @@ python -m piper.download_voices en_US-lessac-medium --download-dir voices
 python scripts/tts_bench.py --old       # first audio for 28 and 80 chars; target < 0.5 s on 28 (pyttsx3: 3.3 s)
 ```
 
-Or set `KNOWFORGE_PIPER_MODEL` to any `.onnx` voice (its `.onnx.json` beside it). `voices/` is gitignored.
+Or set `ASSEMVIO_PIPER_MODEL` to any `.onnx` voice (its `.onnx.json` beside it). `voices/` is gitignored.
 
 | Field | Value |
 |---|---|
@@ -63,7 +63,7 @@ python -m unittest tests.test_voice -v  # offline: no API calls, no mic, no spea
 |---|---|
 | Key only from `.env` (python-dotenv), never logged | `config.py` (`repr` hides it); `client.py` puts it only in the Authorization header |
 | Count every API call that gets a response, except 429 | `client.py`: a budget slot is reserved before sending and released on a 429 or when no response arrives |
-| Stop at `MAX_API_CALLS` | `client.py` + `knowforge/budget.py`: counted per day in the ledger shared with SAM (`cache/sam/calls.json`), thread-safe |
+| Stop at `MAX_API_CALLS` | `client.py` + `assemvio/budget.py`: counted per day in the ledger shared with SAM (`cache/sam/calls.json`), thread-safe |
 | 429: wait 1 s, 2 s, 4 s, at most 3 retries | `client.py` `RETRY_DELAYS_429` |
 | Cache by audio hash | `cache/voice/<sha256(settings + wav)>.json`; cache hits cost no budget and survive restarts |
 | Never crash | `listen`/`speak`/`transcribe_file` log and return `None` |
@@ -95,7 +95,7 @@ since the API caps audio at 10 minutes.
 ## Files
 
 ```
-knowforge/voice/
+assemvio/voice/
   __init__.py     public API
   api.py          listen / transcribe_file (+ speak re-export)
   client.py       HTTP, budget, cache, 429 retries

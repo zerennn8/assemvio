@@ -2,9 +2,9 @@
 The mark (a diode's band) can: direction = atan2(mark centroid - body centroid), mod 360."""
 import unittest
 
-from knowforge.observe import Observation, Seen, observe
-from knowforge.plan import Plan
-from knowforge.verifier import StepVerifier
+from assemvio.observe import Observation, Seen, observe
+from assemvio.plan import Plan
+from assemvio.verifier import StepVerifier
 from tests.synth import IDENTITY, board, det
 
 # A diode lying flat across T2 (slot x 40..60): body centroid (50, 30). The band sits near one end.

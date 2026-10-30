@@ -10,7 +10,7 @@ PASS/FAIL, and a debug image shows the wire ends against the block's holes. Exit
 2 can't run.
 
 Terminal rule (builder's calls, Oct 28-29): the green terminal block is found by color on the normalized board
-(knowforge/block.py, no SAM call); take the wire end nearest the block's front edge (observe.wire_ends); it
+(assemvio/block.py, no SAM call); take the wire end nearest the block's front edge (observe.wire_ends); it
 goes to the block hole nearest it along the block axis, if it lies within REACH_MM (15 mm) in front of the
 front edge. The holes move and turn with the block; the printed paper columns play no part. SAM's "wire"
 mask is the insulation only: it stops where the black shroud starts, ~7 mm in front of the block, so
@@ -26,13 +26,13 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from knowforge.block import Block, BlockUnsure, assign, find_block  # noqa: E402
-from knowforge.board import Board  # noqa: E402
-from knowforge.normalize import normalize_paper, warp_board  # noqa: E402
-from knowforge.observe import (Observation, Seen, axis_projection, classify_color, is_wire,  # noqa: E402
+from assemvio.block import Block, BlockUnsure, assign, find_block  # noqa: E402
+from assemvio.board import Board  # noqa: E402
+from assemvio.normalize import normalize_paper, warp_board  # noqa: E402
+from assemvio.observe import (Observation, Seen, axis_projection, classify_color, is_wire,  # noqa: E402
                                orientation_deg, wire_ends)
-from knowforge.perceive import PROMPTS, PerceiveError, save_overlay, segment  # noqa: E402
-from knowforge.budget import BudgetExceeded  # noqa: E402
+from assemvio.perceive import PROMPTS, PerceiveError, save_overlay, segment  # noqa: E402
+from assemvio.budget import BudgetExceeded  # noqa: E402
 from scripts.check_rig import DEFAULT_CONFIG, RigError, _fit, _gray  # noqa: E402
 
 # Warped-board resolution sent to SAM. Camera 1 at zoom 250 gives rho ~5 px/mm (docs/HARDWARE.md); 6 keeps
@@ -72,7 +72,7 @@ def wire_terminal(mask, pose, block, px_per_mm, reach_mm=REACH_MM):
     """{"terminal", "end_mm", "other_mm", "dist_mm", "along_mm"} for one wire mask in warped-board px.
 
     end_mm: the wire end nearest the block's front edge (both ends from observe.wire_ends). terminal: the
-    block hole nearest that end along the block axis (knowforge/block.assign), if the end is at most reach_mm
+    block hole nearest that end along the block axis (assemvio/block.assign), if the end is at most reach_mm
     in front of the front edge (on or behind it is 0 mm); else None. dist_mm: that front distance."""
     ends = [np.asarray(e) / px_per_mm for e in wire_ends(mask, TIP_MM * px_per_mm)]
     if not ends:

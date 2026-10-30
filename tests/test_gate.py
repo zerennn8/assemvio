@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from knowforge.gate import ChangeGate
+from assemvio.gate import ChangeGate
 
 
 def gray(v):

@@ -11,10 +11,10 @@ import cv2
 import numpy as np
 from meta_sam_parser._mask_codec import _encode_raster   # the official encoder, to make valid fake payloads
 
-from knowforge import perceive
-from knowforge.observe import Detection
-from knowforge.perceive import DailyBudget, PerceiveError, SamClient
-from knowforge.budget import BudgetExceeded
+from assemvio import perceive
+from assemvio.observe import Detection
+from assemvio.perceive import DailyBudget, PerceiveError, SamClient
+from assemvio.budget import BudgetExceeded
 
 FAKE_KEY = "test-key-not-real-0123456789"
 

@@ -6,8 +6,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.board import Board, estimate_homography
-from knowforge.observe import Detection, observe
+from assemvio.board import Board, estimate_homography
+from assemvio.observe import Detection, observe
 from scripts.make_markers import DPI
 from scripts.make_paper_board import BOARD_ORIGIN_MM, CONFIG, ZONE_IDS, board_dict, build_page
 from tests.test_make_markers import dark_runs, marker_sides

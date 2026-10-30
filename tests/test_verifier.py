@@ -1,8 +1,8 @@
 import unittest
 
-from knowforge.observe import Observation, Seen
-from knowforge.plan import Plan
-from knowforge.verifier import StepVerifier
+from assemvio.observe import Observation, Seen
+from assemvio.plan import Plan
+from assemvio.verifier import StepVerifier
 from tests.synth import board
 
 

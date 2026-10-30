@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from knowforge.board import Board
+from assemvio.board import Board
 from scripts import camera_settings, check_rig
 from scripts.check_rig import _find_markers, edge_width, main, rig_report, rho_ok, run_live
 from scripts.make_paper_board import board_dict

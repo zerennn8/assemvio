@@ -1,7 +1,7 @@
 """Muse Glimmer (Meta's open-weight model, Apache-2.0) through a local Ollama, as compile_plan's backend.
 
-    KNOWFORGE_COMPILER=glimmer   compile_plan asks the local model (free, offline, slower)
-    KNOWFORGE_COMPILER=spark     (default) compile_plan asks Muse Spark (paid, budgeted)
+    ASSEMVIO_COMPILER=glimmer   compile_plan asks the local model (free, offline, slower)
+    ASSEMVIO_COMPILER=spark     (default) compile_plan asks Muse Spark (paid, budgeted)
 
 Same call shape as spark.ask (messages, image=None, json_schema=None) -> reply with .text and .data, so
 compile_plan's schema check, canonical form and board check (Plan.from_dict) run unchanged on its answer.
@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 import requests
 
-COMPILER_ENV = "KNOWFORGE_COMPILER"
-URL = os.environ.get("KNOWFORGE_OLLAMA_URL", "http://localhost:11434") + "/api/chat"
+COMPILER_ENV = "ASSEMVIO_COMPILER"
+URL = os.environ.get("ASSEMVIO_OLLAMA_URL", "http://localhost:11434") + "/api/chat"
 DEFAULT_MODEL = "muse-glimmer:30b-q4_K_M"   # Ollama library tag, ~17 GB (checked 2026-10-29)
 TIMEOUT_S = 600   # the first call loads 17 GB from disk, and a partly offloaded 30B writes a few tok/s
 
@@ -35,8 +35,8 @@ class Reply:
 
 class OllamaAsk:
     def __init__(self, model=None, url=URL, gpu_layers=None, post=None, timeout=TIMEOUT_S):
-        self.model = model or os.environ.get("KNOWFORGE_GLIMMER_MODEL", DEFAULT_MODEL)
-        env_layers = os.environ.get("KNOWFORGE_GLIMMER_GPU_LAYERS")
+        self.model = model or os.environ.get("ASSEMVIO_GLIMMER_MODEL", DEFAULT_MODEL)
+        env_layers = os.environ.get("ASSEMVIO_GLIMMER_GPU_LAYERS")
         self.gpu_layers = gpu_layers if gpu_layers is not None else (int(env_layers) if env_layers else None)
         self.url, self.post, self.timeout = url, post, timeout
 
@@ -76,7 +76,7 @@ def make_ask(**kw):
 
 
 def compiler_ask():
-    """The ask compile_plan uses when none is passed: KNOWFORGE_COMPILER=glimmer|spark (default spark)."""
+    """The ask compile_plan uses when none is passed: ASSEMVIO_COMPILER=glimmer|spark (default spark)."""
     choice = os.environ.get(COMPILER_ENV, "spark").strip().lower()
     if choice == "glimmer":
         return OllamaAsk()

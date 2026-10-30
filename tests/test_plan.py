@@ -1,8 +1,8 @@
 import unittest
 from pathlib import Path
 
-from knowforge.board import Board
-from knowforge.plan import Plan, PlanError
+from assemvio.board import Board
+from assemvio.plan import Plan, PlanError
 from tests.synth import board
 
 ROOT = Path(__file__).resolve().parent.parent
