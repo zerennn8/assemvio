@@ -402,6 +402,67 @@ class MentorTests(unittest.TestCase):
         self.assertEqual(self.said()[-2:], ["Step 1 done. Step 3 done early.", "Tighten the screw."])
         self.assertEqual(m.k, 1)
 
+    HUMAN_PLAN = {"steps": [
+        {"id": 1, "instruction": "Red wire into terminal 2.", "verification": "visual",
+         "place": [{"slot": "T2", "part": "red wire"}]},
+        {"id": 2, "instruction": "Blue wire into terminal 3.", "verification": "visual",
+         "place": [{"slot": "T3", "part": "blue wire"}]},
+        {"id": 3, "instruction": "Tighten both screws.", "verification": "human", "place": []},
+        {"id": 4, "instruction": "Red wire into terminal 4.", "verification": "visual",
+         "place": [{"slot": "T4", "part": "red wire"}]}]}
+
+    def make_human(self, *results):
+        self.events = []
+        self.perceive = FakePerceive(self.events, *results)
+        m = Mentor(Plan.from_dict(self.HUMAN_PLAN, BOARD), perceive=self.perceive, speak=self.events.append)
+        m.start()
+        return m
+
+    def test_ahead_of_plan_stops_at_an_unconfirmed_human_step(self):
+        # Everything is on the board at step 1: steps 1-2 pass, the jump stops at 3 (worker confirms).
+        m = self.make_human(look(T2="red wire", T3="blue wire", T4="red wire"))
+        self.press_n(m)
+        self.assertEqual(self.said()[-2:], ["Steps 1 and 2 done.", "Tighten both screws."])
+        self.assertEqual(m.k, 2)
+        self.assertFalse(m.done)
+
+    def test_n_on_a_human_step_never_checks_or_advances(self):
+        m = self.make_human(look(T2="red wire", T3="blue wire", T4="red wire"))
+        self.press_n(m)
+        calls = self.perceive.calls
+        self.press_n(m)
+        self.assertEqual(self.perceive.calls, calls)
+        self.assertEqual(m.k, 2)
+        self.assertEqual(self.said()[-1], "Press c when you have done it.")
+
+    def test_c_on_a_human_step_advances_exactly_one(self):
+        m = self.make_human(look(T2="red wire", T3="blue wire", T4="red wire"))
+        self.press_n(m)
+        m.key("c")
+        self.run_frames(m)
+        self.assertEqual(m.k, 3)                    # step 4 is on the board, but c is not a camera check
+        self.assertFalse(m.done)
+        self.assertEqual(self.said()[-2:], ["Step 3 confirmed.", "Red wire into terminal 4."])
+        m.key("c")                                  # step 4 is a camera step: c does nothing to it
+        self.assertEqual(m.k, 3)
+
+    def test_c_on_a_camera_step_says_the_camera_checks_it(self):
+        m = self.make_human(look(T2="red wire"))
+        m.key("c")
+        self.assertEqual(m.k, 0)
+        self.assertEqual(self.said()[-1], "This step is checked by the camera.")
+        self.assertEqual(self.perceive.calls, 0)
+
+    def test_c_on_the_last_human_step_finishes(self):
+        plan = Plan.from_dict({"steps": [{"id": 1, "instruction": "Tighten.", "verification": "human", "place": []}]},
+                              BOARD)
+        self.events = []
+        m = Mentor(plan, perceive=FakePerceive(self.events), speak=self.events.append)
+        m.start()
+        m.key("c")
+        self.assertTrue(m.done)
+        self.assertEqual(self.said()[-2:], ["Step 1 confirmed.", "All steps done."])
+
     def test_the_last_words_said_are_the_on_screen_message(self):
         m = self.make(look(T3="blue wire"))
         self.press_n(m)

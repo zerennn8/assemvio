@@ -44,7 +44,7 @@ def render(frame, view, mentor, status, typing=None, block=None):
     if block is not None and view.pose is not None and view.H_board2img is not None:
         draw_block(out, view, block, scale)
     lines = [mentor.status, f"view: {view.reason}",
-             f"{status()}   n = check   r = repeat   ? = ask   q = quit"]
+             f"{status()}   n = check   c = confirm   r = repeat   ? = ask   q = quit"]
     if typing is not None:
         lines.append(f"Q: {typing}_   (Enter = ask, Esc = cancel)")
     cv2.rectangle(out, (0, 0), (SHOW_W, 26 * len(lines) + 8), (0, 0, 0), -1)
@@ -84,7 +84,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. Returns 0 on q / Esc, 1 if the camera stops."""
-    commands = {ord("n"): "n", ord("r"): "r"}
+    commands = {ord("n"): "n", ord("r"): "r", ord("c"): "c"}
     typing = None   # the question so far, or None when not typing
     while True:
         ok, frame = cap.read()
