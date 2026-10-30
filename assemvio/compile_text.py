@@ -21,7 +21,8 @@ SYSTEM = (
     "(e.g. 'blue into terminal 3' is a 'blue wire'). instruction: '<Part> into terminal N.' with the part "
     "capitalized, e.g. 'Red wire into terminal 2.'. verification: 'visual' for placements the camera can "
     "see; 'human' with an empty place list for actions it can't (tighten, crimp, test). Don't add steps the "
-    "narration doesn't say."
+    "narration doesn't say. why: one short sentence, from the narration, on why the step matters (empty if "
+    "the narration gives no reason)."
 )
 PLACE_SCHEMA = {"type": "object", "properties": {"slot": {"type": "string"}, "part": {"type": "string"}},
                 "required": ["slot", "part"]}
@@ -29,7 +30,7 @@ PLAN_SCHEMA = {
     "type": "object",
     "properties": {"steps": {"type": "array", "items": {
         "type": "object",
-        "properties": {"id": {"type": "integer"}, "instruction": {"type": "string"},
+        "properties": {"id": {"type": "integer"}, "instruction": {"type": "string"}, "why": {"type": "string"},
                        "place": {"type": "array", "items": PLACE_SCHEMA},
                        "verification": {"type": "string", "enum": sorted(VERIFICATIONS)}},
         "required": ["id", "instruction", "place", "verification"]}}},
@@ -69,7 +70,10 @@ def _canonical(d):
             q = {"slot": p["slot"], "part": p["part"]}
             q.update({k: p[k] for k in OPTIONAL_ANGLES if p.get(k) is not None})
             place.append(q)
-        steps.append({"id": i, "instruction": s["instruction"], "place": place, "verification": s["verification"]})
+        step = {"id": i, "instruction": s["instruction"], "place": place, "verification": s["verification"]}
+        if isinstance(s.get("why"), str) and s["why"].strip():   # optional: learn mode keeps it, Plan ignores it
+            step["why"] = s["why"].strip()
+        steps.append(step)
     return {"steps": steps}
 
 

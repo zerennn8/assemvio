@@ -44,6 +44,15 @@ class CompileTests(unittest.TestCase):
                                                                  "place": [{"slot": "T2", "part": "red wire"}],
                                                                  "verification": "visual"}]}))
 
+    def test_a_why_per_step_is_asked_for_and_kept(self):
+        # Learn mode (assemvio/learn.py) keeps the narration's one-line reason for each step.
+        self.assertIn("why", PLAN_SCHEMA["properties"]["steps"]["items"]["properties"])
+        self.assertIn("why", SYSTEM)
+        data = {"steps": [{"id": 1, "instruction": "Red wire into terminal 2.", "why": "Red carries +.",
+                           "place": [{"slot": "T2", "part": "red wire"}], "verification": "visual"}]}
+        out = compile_plan(NARRATION, BOARD, ask=FakeAsk(data))
+        self.assertEqual(out["steps"][0]["why"], "Red carries +.")
+
     def test_an_unknown_slot_is_refused(self):
         bad = {"steps": [{"id": 1, "instruction": "Red wire into terminal 9.",
                           "place": [{"slot": "T9", "part": "red wire"}], "verification": "visual"}]}

@@ -2,7 +2,7 @@
 import unittest
 
 from assemvio.crosscheck import Look
-from assemvio.learn import LEARN_PROMPTS, observed_map, unsure_message
+from assemvio.learn import LEARN_PROMPTS, merge, observed_map, unsure_message
 from assemvio.observe import Observation, Seen
 
 
@@ -36,6 +36,57 @@ class ObservedMapTests(unittest.TestCase):
 
     def test_unsure_message_names_the_first_terminal(self):
         self.assertEqual(unsure_message(["T3", "T5"]), "Not sure about terminal 3. Fix it and press L again.")
+
+
+def step(slot, part, why="", verification="visual"):
+    place = [{"slot": slot, "part": part}] if slot else []
+    return {"id": 0, "instruction": "", "place": place, "verification": verification, "why": why}
+
+
+class MergeTests(unittest.TestCase):
+    def test_matching_narration_keeps_its_order_and_whys(self):
+        compiled = {"steps": [step("T3", "blue wire", "Blue is the return."), step("T2", "red wire", "Red is +.")]}
+        plan, warnings = merge({"T2": "red wire", "T3": "blue wire"}, compiled)
+        self.assertEqual(warnings, [])
+        self.assertEqual(plan, {"steps": [
+            {"id": 1, "instruction": "Blue wire into terminal 3.", "place": [{"slot": "T3", "part": "blue wire"}],
+             "verification": "visual", "why": "Blue is the return."},
+            {"id": 2, "instruction": "Red wire into terminal 2.", "place": [{"slot": "T2", "part": "red wire"}],
+             "verification": "visual", "why": "Red is +."}]})
+
+    def test_wrong_terminal_in_the_narration_observed_wins_with_a_warning(self):
+        plan, warnings = merge({"T3": "red wire"}, {"steps": [step("T4", "red wire", "why")]})
+        self.assertEqual(plan["steps"][0]["place"], [{"slot": "T3", "part": "red wire"}])
+        self.assertEqual(plan["steps"][0]["why"], "why")
+        self.assertEqual(warnings, ["You said T4, I saw T3. Using T3."])
+
+    def test_wrong_colour_in_the_narration_observed_wins_with_a_warning(self):
+        plan, warnings = merge({"T3": "red wire"}, {"steps": [step("T3", "blue wire")]})
+        self.assertEqual(plan["steps"][0]["place"], [{"slot": "T3", "part": "red wire"}])
+        self.assertEqual(warnings, ["You said blue wire in T3, I saw red wire. Using red wire."])
+
+    def test_an_exact_match_keeps_its_terminal_from_an_earlier_contradiction(self):
+        # "red into 4" (wrong) comes first, "red into 2" (right) later: T2 stays with the right step.
+        compiled = {"steps": [step("T4", "red wire"), step("T2", "red wire")]}
+        plan, warnings = merge({"T2": "red wire", "T5": "red wire"}, compiled)
+        self.assertEqual([s["place"][0]["slot"] for s in plan["steps"]], ["T5", "T2"])
+        self.assertEqual(warnings, ["You said T4, I saw T5. Using T5."])
+
+    def test_unmentioned_wires_are_appended_in_terminal_order(self):
+        plan, warnings = merge({"T6": "yellow wire", "T1": "blue wire", "T3": "red wire"},
+                               {"steps": [step("T3", "red wire")]})
+        self.assertEqual([s["place"][0]["slot"] for s in plan["steps"]], ["T3", "T1", "T6"])
+        self.assertEqual([s["id"] for s in plan["steps"]], [1, 2, 3])
+        self.assertEqual(warnings, ["You didn't mention the blue wire in T1. Added it as step 2.",
+                                    "You didn't mention the yellow wire in T6. Added it as step 3."])
+
+    def test_a_narrated_wire_not_seen_is_left_out_and_human_steps_stay(self):
+        compiled = {"steps": [step("T2", "red wire"), step(None, None, "So it can't pull out.", "human")]}
+        compiled["steps"][1]["instruction"] = "Tighten both screws."
+        plan, warnings = merge({}, compiled)
+        self.assertEqual(plan["steps"], [{"id": 1, "instruction": "Tighten both screws.", "place": [],
+                                          "verification": "human", "why": "So it can't pull out."}])
+        self.assertEqual(warnings, ["You said red wire in T2, I didn't see it. Leaving it out."])
 
 
 if __name__ == "__main__":
