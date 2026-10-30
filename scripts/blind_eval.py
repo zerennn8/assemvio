@@ -18,7 +18,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # so `python scripts/blind_eval.py` finds the package
-from assemvio.blind_eval import EvalLog, read_log, report, summarize  # noqa: E402
+from assemvio.blind_eval import VERDICTS, EvalLog, read_log, report, summarize  # noqa: E402
+from assemvio.redact import redact  # noqa: E402
 
 
 def main(argv=None):
@@ -35,9 +36,23 @@ def main(argv=None):
     sm.add_argument("path")
     args = ap.parse_args(argv)
     if args.cmd == "log":
-        EvalLog(args.path).log(args.step, args.placed, args.truth, args.verdict, args.time)
-    else:
-        print(report(summarize(read_log(args.path))))
+        try:
+            EvalLog(args.path).log(args.step, args.placed, args.truth, args.verdict, args.time)
+        except ValueError as e:
+            print(redact(f"FAIL: {e}"))
+            return 1
+        return 0
+    # Required checks: the log reads, has placements, and every verdict is one Assemvio can give. Exit 1 if not.
+    try:
+        rows = read_log(args.path)
+    except (OSError, KeyError, ValueError, TypeError) as e:
+        print(redact(f"FAIL: can't read {args.path}: {type(e).__name__}: {e}"))
+        return 1
+    bad = sorted({r["verdict"] for r in rows} - set(VERDICTS))
+    if not rows or bad:
+        print(f"FAIL: {args.path}: " + (f"unknown verdict(s) {bad}" if bad else "no placements"))
+        return 1
+    print(report(summarize(rows)))
     return 0
 
 

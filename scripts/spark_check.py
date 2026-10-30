@@ -27,6 +27,7 @@ def parse(argv):
     ap.add_argument("--max-calls", type=int, required=True, help="Spark daily cap for this run (no default)")
     ap.add_argument("--colour-ab", action="store_true",
                     help="only the block-colour question, with and without the image (2 calls)")
+    ap.add_argument("--cache-dir", type=Path, help="Spark reply cache and ledger (default cache/spark)")
     return ap.parse_args(argv)
 
 
@@ -48,7 +49,7 @@ def main(argv):
     from assemvio.vision.photo import SEG_PX_PER_MM, answer_crop, perceive
 
     board, block = Board.load(ROOT / "config" / "board_paper.json"), Block.load()
-    client = SparkClient(max_calls=args.max_calls)
+    client = SparkClient(max_calls=args.max_calls, **({"cache_dir": args.cache_dir} if args.cache_dir else {}))
     print(f"Spark ledger today: {client.budget.used}/{client.budget.max_calls}")
     replies = []
 
@@ -59,15 +60,18 @@ def main(argv):
         return r
 
     print("\n== compile")
+    checks = {}   # required pass checks: exit 1 unless every one is True
     try:
         if args.colour_ab:
             print("(skipped: --colour-ab)")
         else:
             plan = compile_plan(NARRATION, board, ask=ask)
             print(json.dumps(plan, indent=1))
-            print("equals config/plan_demo.json:", plan == json.loads((ROOT / "config" / "plan_demo.json").read_text()))
+            checks["compile"] = plan == json.loads((ROOT / "config" / "plan_demo.json").read_text())
+            print("equals config/plan_demo.json:", checks["compile"])
     except Exception as e:
         print(redact(f"compile failed: {type(e).__name__}: {e}"))
+        checks["compile"] = False
 
     print("\n== questions on 01_baseline")
     img = cv2.imread(str(ROOT / "test_photos" / "01_baseline.png"))
@@ -103,10 +107,12 @@ def main(argv):
         print(f"total ${sum(r['reply'].cost_usd for r in rows):.5f}; Spark ledger today "
               f"{client.budget.used}/{client.budget.max_calls}")
         print("\n== pass checks")
-        print(f"with image says {BLOCK_COLOUR}:", absent and BLOCK_COLOUR in with_img["spoken"].lower())
-        print("without image says not sure:", without["spoken"].strip().rstrip(".").lower() == "not sure")
+        checks["with image"] = absent and BLOCK_COLOUR in with_img["spoken"].lower()
+        checks["without image"] = without["spoken"].strip().rstrip(".").lower() == "not sure"
+        print(f"with image says {BLOCK_COLOUR}:", checks["with image"])
+        print("without image says not sure:", checks["without image"])
         print(f"image prompt tokens: {with_img['prompt_tokens']} vs {without['prompt_tokens']} (+{delta})")
-        return 0
+        return 0 if all(checks.values()) else 1
     answers = {}
     for q in QUESTIONS:
         before = len(replies)
@@ -125,10 +131,11 @@ def main(argv):
 
     names_terminal = lambda s: bool(re.search(r"\bterminal\s+\d|\bT\d\b", s, re.IGNORECASE))
     print("\n== pass checks")
-    print("3 terminal answers non-empty and naming terminals:",
-          all(answers[q] != "not sure" and names_terminal(answers[q]) for q in QUESTIONS[:3]))
-    print(f"block colour answer says {BLOCK_COLOUR}:", absent and BLOCK_COLOUR in answers[QUESTIONS[3]].lower())
-    return 0
+    checks["terminals"] = all(answers[q] != "not sure" and names_terminal(answers[q]) for q in QUESTIONS[:3])
+    checks["colour"] = absent and BLOCK_COLOUR in answers[QUESTIONS[3]].lower()
+    print("3 terminal answers non-empty and naming terminals:", checks["terminals"])
+    print(f"block colour answer says {BLOCK_COLOUR}:", checks["colour"])
+    return 0 if all(checks.values()) else 1
 
 
 if __name__ == "__main__":

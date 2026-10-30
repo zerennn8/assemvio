@@ -25,6 +25,7 @@ def main(argv=None):
     ap.add_argument("--old", action="store_true", help="also time the pyttsx3 voice")
     args = ap.parse_args(argv)
     speak = tts_piper.make_speak()
+    failed = speak.failed   # required: Piper loads and the 28-char line's first audio is under TARGET_S
     if speak.failed:
         print(f"no Piper model at {speak.path}: set {tts_piper.MODEL_ENV} or download a voice (see tts_piper.py)")
     else:
@@ -37,6 +38,7 @@ def main(argv=None):
                 totals.append(speak.total_s)
             f = statistics.median(firsts)
             ok = "OK" if len(line) > 30 or f < TARGET_S else "OVER TARGET"
+            failed = failed or ok != "OK"
             print(f"piper  {len(line):3d} chars  first audio {f:.2f} s  total {statistics.median(totals):.2f} s  {ok}")
     if args.old:
         from assemvio.voice.tts import speak as old
@@ -44,7 +46,7 @@ def main(argv=None):
             t = time.perf_counter()
             old(line)
             print(f"old    {len(line):3d} chars  total {time.perf_counter() - t:.2f} s")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
