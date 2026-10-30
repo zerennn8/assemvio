@@ -3,10 +3,10 @@
 Why: pyttsx3 took 3.3 s to the first sound on a 28-char line; the target is < 0.5 s. Piper synthesizes one
 chunk per sentence and we play each as soon as it's ready, so the first sound waits only for the first sentence.
 
-No model file (ASSEMVIO_PIPER_MODEL, else voices/en_US-lessac-medium.onnx with its .onnx.json beside it), no
+No model file (ASSEMVIO_PIPER_MODEL, else voices/en_US-ljspeech-medium.onnx with its .onnx.json beside it), no
 piper package, or a load error: every call goes to the old voice. A synthesis error says that line with the old
 voice. Same contract as assemvio.voice.speak: blocks until done, mutes the mic meanwhile, never raises.
-Download a voice with: python -m piper.download_voices en_US-lessac-medium --download-dir voices
+Download a voice with: python -m piper.download_voices en_US-ljspeech-medium --download-dir voices
 Check its license (MODEL_CARD) and fill the voice license field in assemvio/voice/README.md before a demo.
 """
 from __future__ import annotations
@@ -23,7 +23,9 @@ log = logging.getLogger("assemvio.voice")
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_ENV = "ASSEMVIO_PIPER_MODEL"
-DEFAULT_MODEL = ROOT / "voices" / "en_US-lessac-medium.onnx"   # voices/ is gitignored: ~60 MB per voice
+# LJ Speech, public domain, trained from scratch (assemvio/voice/README.md). Lessac is research-only (Blizzard
+# license), so it is used only when ASSEMVIO_PIPER_MODEL names it.
+DEFAULT_MODEL = ROOT / "voices" / "en_US-ljspeech-medium.onnx"   # voices/ is gitignored: ~60 MB per voice
 
 
 def model_path():

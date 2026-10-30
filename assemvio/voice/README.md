@@ -38,11 +38,16 @@ On macOS, allow the terminal under Accessibility, which `pynput` needs to read S
 `scripts/mentor_demo.py` speaks with Piper when a voice model is present, else with `pyttsx3`.
 
 ```
-python -m piper.download_voices en_US-lessac-medium --download-dir voices
+python -m piper.download_voices en_US-ljspeech-medium --download-dir voices
 python scripts/tts_bench.py --old       # first audio for 28 and 80 chars; target < 0.5 s on 28 (pyttsx3: 3.3 s)
 ```
 
 Or set `ASSEMVIO_PIPER_MODEL` to any `.onnx` voice (its `.onnx.json` beside it). `voices/` is gitignored.
+
+Default voice: **en_US-ljspeech-medium**, license **public domain (LJ Speech dataset, trained from scratch)**.
+No attribution is required. It was chosen as the clearest of the three on paper: one reader, 24 hours of
+consistent recordings, versus home-recorded LibriVox for Kristin and Norman. That's a judgment, not a
+listening test, so swap it with `ASSEMVIO_PIPER_MODEL` if another sounds clearer on the earbuds.
 
 Engine: piper-tts 1.8.0, GPL-3.0-or-later (it phonemizes with espeak-ng, also GPL). Each voice has its own
 license, from its `MODEL_CARD`.
@@ -57,7 +62,7 @@ from another inherits that voice's data, and most Piper English voices are fine-
 | **en_US-ljspeech-medium** (US female) | public domain (LJ Speech) | from scratch | **0.09 s** (total 0.19 s) | 0.18 s (0.43 s) | yes |
 | **en_US-kristin-medium** (US female) | public domain (LibriVox) | from scratch | **0.09 s** (total 0.20 s) | 0.19 s (0.39 s) | yes |
 | **en_US-norman-medium** (US male) | public domain (LibriVox) | from scratch | **0.08 s** (total 0.17 s) | 0.18 s (0.36 s) | yes |
-| en_US-lessac-medium (`tts_piper.py`'s current default) | Blizzard 2013 license: "Research Purposes" only, excludes any commercial purpose, no redistribution | from scratch | not benched | | **no** |
+| en_US-lessac-medium (used only if `ASSEMVIO_PIPER_MODEL` names it) | Blizzard 2013 license: "Research Purposes" only, excludes any commercial purpose, no redistribution | from scratch | not benched | | **no** |
 | en_US-ryan-* | CC BY-NC-SA 4.0 (non-commercial) | from scratch | not benched | | **no** |
 | amy/danny/kathleen-low, en_GB alan/southern_english_female-low | own data varies | fine-tuned from Ryan (NC) | not benched | | **no** |
 | libritts_r, vctk, arctic, alba, jenny_dioco, northern_english_male | own data CC BY / other | fine-tuned from Lessac | not benched | | **no** |
@@ -76,8 +81,8 @@ Face's; the weights and `.onnx.json` are Piper's. On your machine the canonical 
 `python -m piper.download_voices en_US-norman-medium --download-dir voices`. Keep each `MODEL_CARD` beside its
 voice; `voices/` is gitignored and voice files are never committed.
 
-Picking one is your call. To use it: `ASSEMVIO_PIPER_MODEL=voices/en_US-norman-medium.onnx` in `.env`. The
-Lessac default in `tts_piper.py` should change before any public demo, since its license is research-only.
+To use another voice, set `ASSEMVIO_PIPER_MODEL=voices/en_US-norman-medium.onnx` in `.env`. The default is
+ljspeech-medium (above); Lessac is never loaded unless that variable names it, since its license is research-only.
 Public-domain voices need no attribution; libritts-high (CC BY 4.0) would need a credit line.
 
 ## Always-on listening (listener.py + intents.py)
@@ -101,9 +106,17 @@ with Listener(on_intent):                          # mic -> Muse Voice Transcrib
   `checkers` and `con firm` are NONE. The order is commands first, so `Done?` is CHECK.
 - **Mute.** While `speak()` talks (`mic_state`), the frames sent are zeros. The stream stays real-time and the
   reply never reaches the server.
-- **Budget.** One realtime session is one call in the shared daily ledger (`ASSEMVIO_VOICE_MAX`, else
-  `MAX_API_CALLS`). At 0 no socket opens. Sessions roll over at 55 min, spending another call each time. Price is
-  $0.18 per hour of audio, and the silence streamed between turns counts as audio.
+- **Budget: calls.** One realtime session is one call in the shared daily ledger (`ASSEMVIO_VOICE_MAX`, else
+  `MAX_API_CALLS`). At 0 no socket opens. Every reopen after an idle close is a new session, so allow for a few
+  calls per working session (e.g. `ASSEMVIO_VOICE_MAX=30`).
+- **Budget: minutes** (`ASSEMVIO_VOICE_MAX_MIN`, default 10). Open-socket time per day goes in
+  `cache/sam/voice_seconds.json`, beside the call ledger, with the same lock and atomic replace. Price is
+  $0.18 per hour of audio, so 10 min is about 3 cents a day. At the cap the session closes and the Listener
+  stops (`status == "minutes"`).
+- **Idle close.** After 60 s with no voiced frame, the socket closes and the Listener goes `dormant`. The mic
+  keeps running locally with no network. Two voiced 80 ms frames in a row (at `VOICE_SILENCE_DBFS`) reopen it,
+  and the last 1.5 s of audio is sent first, so the words that woke it are transcribed too. The first
+  utterance after a reopen is slower by the connect time.
 - **Bench:** `python scripts/voice_bench.py --count 20 --max-calls 1` (real mic). It reports p50/p95 of end
   of speech to intent; the target is p50 < 1.5 s.
 
