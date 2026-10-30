@@ -277,3 +277,29 @@ class MainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConceptLabelTest(unittest.TestCase):
+    """LX-1: a mask keeps the colour of the SAM query that produced it; its own pixels never turn it bare."""
+
+    def look(self, label, wire_colour=RED):
+        orig = photo.segment
+        photo.segment = lambda image, prompts: [Detection(label, wire_mm([(77.5, WIRE_END_Y), (77.5, WIRE_FAR_Y)], 2.0), 0.9)]
+        try:
+            obs, rows, *_ = photo.perceive(photo_with_wires([(77.5, wire_colour)]), Board.from_dict(board_dict()),
+                                           ("yellow wire",), block=BLOCK)
+        finally:
+            photo.segment = orig
+        return obs, rows
+
+    def test_a_coloured_query_label_stays_even_when_the_pixels_name_no_colour(self):
+        obs, _ = self.look("yellow wire", wire_colour=(90, 90, 90))   # grey insulation: the HSV median names no colour
+        self.assertEqual(obs.occupied["T3"].part, "yellow wire")
+
+    def test_the_label_is_kept_even_when_the_pixels_say_another_colour(self):
+        obs, _ = self.look("yellow wire", wire_colour=RED)   # the cross-check, not this code, settles a split
+        self.assertEqual(obs.occupied["T3"].part, "yellow wire")
+
+    def test_a_bare_wire_query_still_takes_the_pixel_colour(self):
+        obs, _ = self.look("wire", wire_colour=RED)
+        self.assertEqual(obs.occupied["T3"].part, "red wire")
