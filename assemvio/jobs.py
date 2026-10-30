@@ -76,9 +76,15 @@ class Worker:
 
     # ------------------------------------------------------------ any thread
 
-    def submit(self, kind, fn, step_id=None, frame_id=None, on_done=None):
+    def submit(self, kind, fn, step_id=None, frame_id=None, on_done=None, replace_queued=False):
+        """replace_queued: cancel this kind's jobs that are queued but not started (speech, P4-4: the newest
+        words replace words not yet said; words being said finish)."""
         job = Job(next(self._ids), kind, fn, step_id, frame_id, self.clock(), on_done)
         with self._lock:
+            if replace_queued:
+                for j in self._live:
+                    if j.kind == kind and not j.started:
+                        j.cancelled = True
             self._live.append(job)
             self._latest[kind] = job.job_id
         self._queue.put(job)
@@ -154,10 +160,11 @@ class Worker:
             job = self._queue.get()
             if job is _STOP:
                 return
-            if job.cancelled:   # cancelled before it started: never run
+            with self._lock:   # atomic with submit's replace_queued: a job is either cancelled or started
+                job.started = not job.cancelled
+            if not job.started:   # cancelled before it started: never run
                 self._finish(job)
                 continue
-            job.started = True
             try:
                 with self.timings.timed(job.kind):
                     job.result = job.fn()
