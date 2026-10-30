@@ -82,6 +82,14 @@ class BlindEvalTests(unittest.TestCase):
         rows = read_log(self.path)
         self.assertEqual((rows[0]["verdict"], rows[0]["time_s"]), ("PASS", 3.5))
 
+    def test_unsure_never_counts_as_a_pass(self):
+        write(self.path, [(1, "red wire@T3", "red wire@T2", "UNSURE", 3.0),
+                          (1, "red wire@T2", "red wire@T2", "UNSURE", 3.0)])
+        s = summarize(read_log(self.path))
+        self.assertEqual((s["missed"], s["caught"], s["false_alarms"]), (0, 0, 0))
+        self.assertEqual((s["unsure_on_mistake"], s["unsure_on_correct"]), (1, 1))
+        self.assertEqual(s["passed"], 0)
+
     def test_an_unknown_verdict_word_is_refused(self):
         with self.assertRaises(ValueError):
             EvalLog(self.path).log(1, "a", "a", "MAYBE", 1.0)

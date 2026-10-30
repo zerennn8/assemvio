@@ -489,6 +489,18 @@ class MentorTests(unittest.TestCase):
         self.assertEqual(self.perceive.calls, 4)   # disagree, then agree
         self.assertEqual(self.said()[-2:], ["Step 1 done.", "Blue wire into terminal 3."])
 
+    def test_unsure_never_passes_in_the_mentor(self):
+        low = Look(Observation({"T2": Seen("red wire", 90.0)}, set(), {"T2": 0.2}), obs(T2="red wire"))
+        m = self.make(low)
+        self.press_n(m)
+        self.assertEqual(m.last.state, "UNSURE")
+        self.assertEqual(m.k, 0)
+        self.assertFalse(m.done)
+        self.assertEqual(self.said()[-1], "Not sure about terminal 2. Check it.")
+        self.assertEqual(self.perceive.calls, 1)   # a low score is not rechecked on the same still view
+        m.key("r")
+        self.assertEqual(self.said()[-1], "Not sure about terminal 2. Check it.")
+
     def test_empty_slot_says_what_is_missing_without_rechecking(self):
         m = self.make(look())
         self.press_n(m)

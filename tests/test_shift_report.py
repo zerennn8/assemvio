@@ -57,6 +57,18 @@ class StatsTests(unittest.TestCase):
         s = sr.stats([])
         self.assertEqual((s["steps_done"], s["mistakes_caught"], s["most_missed_slot"]), (0, 0, None))
 
+    def test_unsure_never_counts_as_a_pass(self):
+        events = [{"t": 0, "event": "step_start", "step": 1}, check(5, 1, "UNSURE"), check(9, 1, "UNSURE")]
+        s = sr.stats(events)
+        self.assertEqual((s["steps_done"], s["passed_checks"], s["unsure_checks"]), (0, 0, 2))
+        self.assertEqual(sr.stats(EVENTS)["passed_checks"], 4)
+        self.assertIn("Unsure checks: 2", sr.shift_report(events, ask=FakeSpark("")))
+
+    def test_a_step_done_right_after_unsure_is_not_counted(self):
+        events = [{"t": 0, "event": "step_start", "step": 1}, check(5, 1, "UNSURE"),
+                  {"t": 6, "event": "step_done", "step": 1}]
+        self.assertEqual(sr.stats(events)["steps_done"], 0)
+
     def test_events_load_from_jsonl(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "shift.jsonl"

@@ -11,5 +11,6 @@
   "latch_mm": 5.0,
   "latch_tol_mm": 1.5,
   "end_tol_mm": 2.0,
-  "full_depth_frac": 0.8
+  "full_depth_frac": 0.8,
+  "sam_min_score": 0.5
 }
