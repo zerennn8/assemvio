@@ -28,6 +28,7 @@ import numpy as np
 from meta_sam_parser import (ResponsesStreamError, decode_mask_to_raster, image_segmentation_format,
                              parse_responses_stream)
 
+from . import config_env
 from .budget import BUDGET_ENV, BudgetExceeded, DailyBudget  # noqa: F401  (BudgetExceeded re-exported)
 from .observe import Detection
 
@@ -99,9 +100,7 @@ def _detections(result, prompt, shape):
 class SamClient:
     def __init__(self, post=None, env=None, cache_dir=DEFAULT_CACHE, today=None, clock=time.monotonic):
         if env is None:
-            from dotenv import load_dotenv     # keys and the budget come from .env only
-            load_dotenv(ROOT / ".env")
-            env = os.environ
+            env = config_env.environment()     # the .env is loaded once, never over a set variable
         self._env, self._post, self.cache_dir, self.clock = env, post, Path(cache_dir), clock
         self.budget = DailyBudget(int(env.get(BUDGET_ENV, 0) or 0), self.cache_dir / "calls.json",
                                   **({"today": today} if today else {}))

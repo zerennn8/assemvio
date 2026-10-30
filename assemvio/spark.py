@@ -30,6 +30,7 @@ from pathlib import Path
 
 import cv2
 
+from . import config_env
 from .budget import DailyBudget
 
 log = logging.getLogger("assemvio.spark")
@@ -113,9 +114,7 @@ class SparkClient:
     def __init__(self, post=None, env=None, cache_dir=DEFAULT_CACHE, max_calls=MAX_CALLS, today=None,
                  clock=time.monotonic):
         if env is None:
-            from dotenv import load_dotenv     # keys come from .env only
-            load_dotenv(ROOT / ".env")
-            env = os.environ
+            env = config_env.environment()     # the .env is loaded once, never over a set variable
         self._env, self._post, self.cache_dir, self.clock = env, post, Path(cache_dir), clock
         self.budget = DailyBudget(max_calls, self.cache_dir / "calls.json", **({"today": today} if today else {}))
 

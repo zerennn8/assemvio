@@ -52,5 +52,71 @@ class TestCallSites(unittest.TestCase):
             self.assertEqual(tts_piper.model_path(), Path("/x/y.onnx"))
 
 
+class TestLoad(unittest.TestCase):
+    """The .env is read into os.environ once, never over a variable that is already set."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.env = Path(tmp.name) / ".env"
+        self.addCleanup(lambda: config_env._loaded.discard(self.env.resolve()))
+
+    def test_load_fills_os_environ_from_the_file(self):
+        import os
+        from unittest import mock
+        self.env.write_text("ASSEMVIO_VOICE_MAX=7\n")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            config_env.load(self.env)
+            self.assertEqual(config_env.get("ASSEMVIO_VOICE_MAX"), "7")
+
+    def test_load_never_overwrites_a_set_variable(self):
+        import os
+        from unittest import mock
+        self.env.write_text("ASSEMVIO_VOICE_MAX=7\n")
+        with mock.patch.dict(os.environ, {"ASSEMVIO_VOICE_MAX": "0"}, clear=True):
+            config_env.load(self.env)
+            self.assertEqual(config_env.get("ASSEMVIO_VOICE_MAX"), "0")
+
+    def test_load_reads_the_file_once(self):
+        import os
+        from unittest import mock
+        self.env.write_text("ASSEMVIO_VOICE_MAX=7\n")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            config_env.load(self.env)
+            os.environ.pop("ASSEMVIO_VOICE_MAX")
+            config_env.load(self.env)                     # a second call does not read the file again
+            self.assertIsNone(config_env.get("ASSEMVIO_VOICE_MAX"))
+
+
+class TestVoiceCap(unittest.TestCase):
+    def test_voice_obeys_assemvio_voice_max_set_only_in_a_temp_env(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from assemvio.voice.config import load_config
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True):
+            env = Path(d) / ".env"
+            env.write_text("META_API_KEY=x\nMAX_API_CALLS=30\nASSEMVIO_VOICE_MAX=4\n")
+            self.assertEqual(load_config(env).max_api_calls, 4)       # the voice cap wins over MAX_API_CALLS
+            env.write_text("META_API_KEY=x\nMAX_API_CALLS=30\n")
+            self.assertEqual(load_config(env).max_api_calls, 30)      # unset: the shared cap
+            env.write_text("META_API_KEY=x\nMAX_API_CALLS=30\nASSEMVIO_VOICE_MAX=lots\n")
+            self.assertEqual(load_config(env).max_api_calls, 0)       # unreadable: no budget, no calls
+
+    def test_a_variable_already_set_beats_the_file(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from assemvio.voice.config import load_config
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"ASSEMVIO_VOICE_MAX": "1"}, clear=True):
+            env = Path(d) / ".env"
+            env.write_text("ASSEMVIO_VOICE_MAX=4\n")
+            self.assertEqual(load_config(env).max_api_calls, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

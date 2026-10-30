@@ -7,6 +7,7 @@ Keys read from ``.env``:
 
     META_API_KEY=...           required for any API call
     MAX_API_CALLS=30           hard cap on billed API calls (0 or unset: no calls)
+    ASSEMVIO_VOICE_MAX=10      optional: a lower cap for voice alone; wins over MAX_API_CALLS
     VOICE_SILENCE_DBFS=-42     optional: frame level that counts as "voice"
     VOICE_KEYWORDS=a,b,c       optional: words to bias recognition toward
 """
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from .. import config_env
 from ..budget import LEDGER
 
 log = logging.getLogger("assemvio.voice")
@@ -99,22 +101,28 @@ class VoiceConfig:
 
 
 def load_config(env_file: Path | None = None) -> VoiceConfig:
-    """Build settings from .env. The API key is read from .env only."""
+    """Build settings from .env via config_env (os.environ wins over the file). The API key is read from
+    .env only. With env_file the file is read without touching os.environ (tests, one-off files)."""
     path = env_file or find_env_file()
-    env: dict[str, str] = {}
     if path is None:
         log.warning("No .env file found; create .env at the repo root with META_API_KEY")
-    else:
-        try:
-            env = parse_env_file(path)
-        except OSError as exc:
-            log.error("Could not read %s: %s", path, exc)
+    try:
+        # The repo's own .env goes through config_env.load() (into os.environ, once); any other file is overlaid.
+        own = env_file is None and path is not None and path.resolve() == config_env.ENV_FILE.resolve()
+        env = config_env.environment(None if own or path is None else path)
+    except OSError as exc:
+        log.error("Could not read %s: %s", path, exc)
+        env = os.environ
 
     api_key = env.get("META_API_KEY") or None
     if not api_key:
         log.warning("META_API_KEY is not set in .env; API calls will be skipped")
 
-    max_calls_raw = env.get("MAX_API_CALLS", os.environ.get("MAX_API_CALLS"))
+    max_name = "ASSEMVIO_VOICE_MAX"
+    max_calls_raw = config_env.get(max_name, environ=env)
+    if max_calls_raw is None:
+        max_name = "MAX_API_CALLS"
+        max_calls_raw = env.get(max_name)
     if max_calls_raw is None:
         log.warning("MAX_API_CALLS not set in .env; no API calls will be made")
 
@@ -124,7 +132,7 @@ def load_config(env_file: Path | None = None) -> VoiceConfig:
 
     return VoiceConfig(
         api_key=api_key,
-        max_api_calls=_int(max_calls_raw, DEFAULT_MAX_API_CALLS, "MAX_API_CALLS"),
+        max_api_calls=_int(max_calls_raw, DEFAULT_MAX_API_CALLS, max_name),
         silence_dbfs=_float(env.get("VOICE_SILENCE_DBFS"), DEFAULT_SILENCE_DBFS, "VOICE_SILENCE_DBFS"),
         keywords=keywords,
     )
