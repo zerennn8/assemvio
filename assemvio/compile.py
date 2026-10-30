@@ -1,4 +1,4 @@
-"""Plan from geometry: the expert's recording, cut at each spoken "next", becomes plan JSON.
+r"""Plan from geometry: the expert's recording, cut at each spoken "next", becomes plan JSON.
 
 place_k = O_k \ O_(k-1): every (slot, part) seen at mark k that wasn't there at mark k-1.
 Code decides *what* each step places; Muse Spark only writes the words (instructions stay "" here).

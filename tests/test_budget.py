@@ -71,6 +71,26 @@ class DailyBudgetTests(unittest.TestCase):
         self.assertEqual((sum(r[0] for r in results), sum(r[1] for r in results)), (50, 10))
         self.assertEqual(self.budget(max_calls=50).used, 50)
 
+    def test_threads_never_read_a_half_written_ledger(self):
+        # Was 2 PytestUnhandledThreadExceptionWarning in test_voice's thread test: one thread's `used` read
+        # calls.json while another thread's write_text had just truncated it -> JSONDecodeError at char 0.
+        import threading
+        errors, b = [], self.budget(max_calls=100)
+
+        def work():
+            try:
+                for _ in range(25):
+                    b.reserve()
+                    b.used
+            except Exception as e:
+                errors.append(e)
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual((errors, b.used), ([], 100))
+
 
 if __name__ == "__main__":
     unittest.main()
