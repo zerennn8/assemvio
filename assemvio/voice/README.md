@@ -101,9 +101,17 @@ with Listener(on_intent):                          # mic -> Muse Voice Transcrib
   `checkers` and `con firm` are NONE. The order is commands first, so `Done?` is CHECK.
 - **Mute.** While `speak()` talks (`mic_state`), the frames sent are zeros. The stream stays real-time and the
   reply never reaches the server.
-- **Budget.** One realtime session is one call in the shared daily ledger (`ASSEMVIO_VOICE_MAX`, else
-  `MAX_API_CALLS`). At 0 no socket opens. Sessions roll over at 55 min, spending another call each time. Price is
-  $0.18 per hour of audio, and the silence streamed between turns counts as audio.
+- **Budget: calls.** One realtime session is one call in the shared daily ledger (`ASSEMVIO_VOICE_MAX`, else
+  `MAX_API_CALLS`). At 0 no socket opens. Every reopen after an idle close is a new session, so allow for a few
+  calls per working session (e.g. `ASSEMVIO_VOICE_MAX=30`).
+- **Budget: minutes** (`ASSEMVIO_VOICE_MAX_MIN`, default 10). Open-socket time per day goes in
+  `cache/sam/voice_seconds.json`, beside the call ledger, with the same lock and atomic replace. Price is
+  $0.18 per hour of audio, so 10 min is about 3 cents a day. At the cap the session closes and the Listener
+  stops (`status == "minutes"`).
+- **Idle close.** After 60 s with no voiced frame, the socket closes and the Listener goes `dormant`. The mic
+  keeps running locally with no network. Two voiced 80 ms frames in a row (at `VOICE_SILENCE_DBFS`) reopen it,
+  and the last 1.5 s of audio is sent first, so the words that woke it are transcribed too. The first
+  utterance after a reopen is slower by the connect time.
 - **Bench:** `python scripts/voice_bench.py --count 20 --max-calls 1` (real mic). It reports p50/p95 of end
   of speech to intent; the target is p50 < 1.5 s.
 

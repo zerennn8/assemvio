@@ -84,12 +84,47 @@ class DailyBudget:
                 self._write(data)
 
     def _write(self, data):
-        self.ledger.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.ledger.parent, suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w") as f:
-                f.write(json.dumps(data, indent=1) + "\n")
-            _replace(tmp, self.ledger)
-        except BaseException:
-            os.unlink(tmp)
-            raise
+        _write_json(self.ledger, data)
+
+
+def _write_json(path, data):
+    """Write to a temp file beside path, then replace it atomically (readers never see half a file)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(data, indent=1) + "\n")
+        _replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+class DailySeconds:
+    """Open time per calendar day, in a JSON ledger {date: seconds} with the same per-file lock and atomic
+    replace as DailyBudget. The voice Listener adds its open-socket time here and stops at max_seconds
+    (ASSEMVIO_VOICE_MAX_MIN * 60): realtime transcription is billed per hour of audio, not per call."""
+
+    def __init__(self, max_seconds, ledger, today=lambda: date.today().isoformat()):
+        self.max_seconds, self.ledger, self.today = max_seconds, Path(ledger), today
+        self._lock = _lock_for(self.ledger)
+
+    def _read(self):
+        return json.loads(self.ledger.read_text()) if self.ledger.is_file() else {}
+
+    @property
+    def used(self):
+        with self._lock:
+            return float(self._read().get(self.today(), 0.0))
+
+    @property
+    def remaining(self):
+        return max(self.max_seconds - self.used, 0.0)
+
+    def add(self, seconds):
+        if seconds <= 0:
+            return
+        with self._lock:
+            data = self._read()
+            data[self.today()] = round(float(data.get(self.today(), 0.0)) + seconds, 3)
+            _write_json(self.ledger, data)

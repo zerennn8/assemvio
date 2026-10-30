@@ -106,6 +106,23 @@ class TestVoiceCap(unittest.TestCase):
             env.write_text("META_API_KEY=x\nMAX_API_CALLS=30\nASSEMVIO_VOICE_MAX=lots\n")
             self.assertEqual(load_config(env).max_api_calls, 0)       # unreadable: no budget, no calls
 
+    def test_voice_open_minutes_cap(self):
+        # ASSEMVIO_VOICE_MAX_MIN: open-socket minutes per day for the Listener. Default 10 (stated by the
+        # builder); an unreadable value is no budget, so 0.
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from assemvio.voice.config import load_config
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=True):
+            env = Path(d) / ".env"
+            env.write_text("META_API_KEY=x\n")
+            self.assertEqual(load_config(env).max_open_minutes, 10)
+            env.write_text("META_API_KEY=x\nASSEMVIO_VOICE_MAX_MIN=2.5\n")
+            self.assertEqual(load_config(env).max_open_minutes, 2.5)
+            env.write_text("META_API_KEY=x\nASSEMVIO_VOICE_MAX_MIN=lots\n")
+            self.assertEqual(load_config(env).max_open_minutes, 0)
+
     def test_a_variable_already_set_beats_the_file(self):
         import os
         import tempfile

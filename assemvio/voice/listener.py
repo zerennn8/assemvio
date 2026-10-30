@@ -27,6 +27,14 @@ rate-limit rejection (1013 / HTTP 429), are refunded, like the file client's 429
 the 60-minute cap, and each new session spends a call. Note that pricing is per hour of audio, not per call:
 an always-on session costs $0.18/hour even when the room is quiet.
 
+Open time (ASSEMVIO_VOICE_MAX_MIN, default 10): the socket's open time is added to a second ledger beside the
+call ledger (budget.DailySeconds, {date: seconds}, same lock + atomic replace), flushed every 5 s and at close.
+When today's total reaches the cap the session ends and the Listener stops with status "minutes". After
+IDLE_CLOSE_S (60 s) with no voiced frame the session ends and the Listener goes "dormant": the mic keeps
+running, nothing is sent, and a local level gate (WAKE_FRAMES voiced frames in a row) reopens a session.
+The last PRE_ROLL_S of audio is sent first, so the words that woke it are transcribed too. Each reopen is a
+new session, so it also spends a call from ASSEMVIO_VOICE_MAX.
+
 Mute: while speak() talks (mic_state.mic_muted(), the same flag push-to-talk uses), each mic frame is replaced
 by zeros before it is sent. The stream stays real-time, as the docs require, and the reply never reaches the
 server, so it can't come back as a transcript.
@@ -44,7 +52,7 @@ from typing import Callable
 
 import numpy as np
 
-from ..budget import BudgetExceeded, DailyBudget
+from ..budget import BudgetExceeded, DailyBudget, DailySeconds
 from . import intents, mic_state
 from .config import VoiceConfig, load_config
 
@@ -60,6 +68,10 @@ RETRY_DELAYS = (1.0, 2.0, 4.0)  # backoff between failed sessions: at most 3 ret
 SHORT_SESSION_S = 5.0           # a session the server ends sooner than this counts as a failure (no hot loop)
 QUEUE_S = 5.0                   # the docs forbid sending more than 5 s ahead; drop older audio past that
 ENCODINGS = {24_000: "PCM_24KHZ", 16_000: "PCM_16KHZ"}
+IDLE_CLOSE_S = 60.0             # builder's call (Oct 29): close the socket after 60 s with no voiced frame
+WAKE_FRAMES = 2                 # proposal: 2 voiced 80 ms frames in a row (160 ms) reopen; a single click doesn't
+PRE_ROLL_S = 1.5                # audio kept while dormant, sent first on reopen (docs allow up to 5 s ahead)
+MINUTES_FLUSH_S = 5.0           # open time reaches the ledger at least this often, so other processes see it
 
 # websockets logs every frame at DEBUG, the handshake (with the key) included. Its own logger, held at
 # WARNING, keeps those lines out even when the app logs at DEBUG.
@@ -200,14 +212,22 @@ class Timeline:
 
 
 class Listener:
-    """See the module docstring. status: idle, running, stopped, budget, no_key, mic_error, failed."""
+    """See the module docstring. status: idle (not started), running, dormant (socket closed, waiting for
+    speech), stopped, budget, minutes, no_key, mic_error, failed.
+    clock drives session timing only (idle close, minute cap, rollover); tests pass a fake one. Latency
+    and end-of-speech times stay on time.monotonic(), the mic's clock."""
 
     def __init__(self, on_intent: Callable, *, config: VoiceConfig | None = None, connect=None, open_mic=None,
-                 budget: DailyBudget | None = None, parse=intents.parse, retry_delays=RETRY_DELAYS,
-                 max_session_s=MAX_SESSION_S):
+                 budget: DailyBudget | None = None, minutes: DailySeconds | None = None, parse=intents.parse,
+                 retry_delays=RETRY_DELAYS, max_session_s=MAX_SESSION_S, idle_close_s=IDLE_CLOSE_S,
+                 clock=time.monotonic):
         self.on_intent, self.parse = on_intent, parse
         self.config = config or load_config()
         self.budget = budget or DailyBudget(self.config.max_api_calls, self.config.ledger)
+        # Beside the call ledger (cache/sam/ in production, a temp dir in tests).
+        self.minutes = minutes or DailySeconds(self.config.max_open_minutes * 60,
+                                               self.config.ledger.parent / "voice_seconds.json")
+        self.clock, self.idle_close_s = clock, idle_close_s
         self.connect = connect or (lambda handshake: WsSession.open(REALTIME_URL, handshake))
         self.open_mic = open_mic or sounddevice_mic
         self.retry_delays, self.max_session_s = tuple(retry_delays), max_session_s
@@ -240,7 +260,7 @@ class Listener:
                 except Exception:
                     pass
                 self._thread.join(timeout)
-        if self.status == "running":
+        if self.status in ("running", "dormant"):
             self.status = "stopped"
 
     def join(self, timeout=None):
@@ -319,11 +339,16 @@ class Listener:
                 pass
 
     def _sessions_loop(self):
-        failures = 0
+        failures, preroll = 0, None
         while not self._stop.is_set():
             if not self.config.api_key:
                 log.error("listener: META_API_KEY missing from .env; not connecting")
                 self.status = "no_key"
+                return
+            if self.minutes.remaining <= 0:
+                log.error("listener: ASSEMVIO_VOICE_MAX_MIN=%g reached today (%.0f s open); not connecting",
+                          self.config.max_open_minutes, self.minutes.used)
+                self.status = "minutes"
                 return
             try:
                 self.budget.spend("voice realtime session")
@@ -332,9 +357,21 @@ class Listener:
                 self.status = "budget"
                 return
             self.sessions += 1
-            outcome = self._one_session()
+            outcome = self._one_session(preroll)
+            preroll = None
             if outcome == "stopped":
                 return
+            if outcome == "minutes":
+                log.error("listener: ASSEMVIO_VOICE_MAX_MIN=%g reached today; session closed",
+                          self.config.max_open_minutes)
+                self.status = "minutes"
+                return
+            if outcome == "idle":
+                failures = 0
+                preroll = self._wait_for_speech()
+                if preroll is None:             # stopped while dormant
+                    return
+                continue
             if outcome == "rollover":
                 failures = 0
                 continue
@@ -354,6 +391,27 @@ class Listener:
             if self._stop.wait(delay):
                 return
 
+    def _wait_for_speech(self):
+        """Dormant: no socket, no network. Keep the last PRE_ROLL_S of mic frames; return them once
+        WAKE_FRAMES voiced frames arrive in a row (muted frames are zeros, so speak() never wakes it).
+        None if stopped meanwhile."""
+        self.status = "dormant"
+        log.info("listener: %.0f s without speech; socket closed, waiting for speech", self.idle_close_s)
+        ring = collections.deque(maxlen=max(int(PRE_ROLL_S / FRAME_S), 1))
+        run = 0
+        while not self._stop.is_set():
+            try:
+                item = self._frames.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            ring.append(item)
+            run = run + 1 if item[2] else 0
+            if run >= WAKE_FRAMES:
+                self.status = "running"
+                log.info("listener: speech heard; reopening")
+                return list(ring)
+        return None
+
     def _drain(self):
         while True:
             try:
@@ -361,9 +419,27 @@ class Listener:
             except queue.Empty:
                 return
 
-    def _one_session(self):
-        """Run one session. Returns stopped / rollover / ok / retry / fatal."""
-        self._drain()   # audio from before we started connecting is stale; audio during connect is kept
+    def _one_session(self, preroll=None):
+        """Run one session. Returns stopped / rollover / idle / minutes / ok / retry / fatal.
+        Its open time, connect included, goes to the minutes ledger, whatever the outcome."""
+        if preroll is None:
+            self._drain()   # audio from before we started connecting is stale; audio during connect is kept
+        acct = {"t": self.clock()}
+        acct_lock = threading.Lock()
+
+        def account():      # add open time since the last flush to today's ledger
+            with acct_lock:
+                now = self.clock()
+                self.minutes.add(now - acct["t"])
+                acct["t"] = now
+
+        used_at_open = self.minutes.used
+        try:
+            return self._run_session(preroll or [], used_at_open, acct["t"], account)
+        finally:
+            account()
+
+    def _run_session(self, preroll, used_at_open, t_open, account):
         try:
             session = self.connect(self._handshake())
         except SessionError as exc:
@@ -382,11 +458,13 @@ class Listener:
         self._session = session
         started = time.monotonic()
         timeline = Timeline(self.rate)
-        flags = {"rollover": False}
+        flags = {"reason": None}
         done = threading.Event()            # set when the receiver is finished: the sender must stop too
-        log.info("listener: session %d open (%s Hz, ledger %d/%d today)",
-                 self.sessions, self.rate, self.budget.used, self.budget.max_calls)
-        sender = threading.Thread(target=self._send_loop, args=(session, timeline, started, flags, done),
+        log.info("listener: session %d open (%s Hz, ledger %d/%d calls, %.0f/%.0f s open today)",
+                 self.sessions, self.rate, self.budget.used, self.budget.max_calls, used_at_open,
+                 self.minutes.max_seconds)
+        sender = threading.Thread(target=self._send_loop,
+                                  args=(session, timeline, t_open, used_at_open, flags, done, preroll, account),
                                   name="assemvio-listener-send", daemon=True)
         sender.start()
         try:
@@ -405,9 +483,11 @@ class Listener:
         code = session.close_code
         if self._stop.is_set():
             return "stopped"
-        if flags["rollover"]:
+        if flags["reason"] == "rollover":
             log.info("listener: session reached %.0f min; reconnecting", self.max_session_s / 60)
             return "rollover"
+        if flags["reason"] in ("idle", "minutes"):
+            return flags["reason"]
         lasted = time.monotonic() - started
         log.warning("listener: server closed the session (code %s) after %.1f s", code, lasted)
         if code == 1013:
@@ -418,27 +498,51 @@ class Listener:
             return "ok"
         return "retry"
 
-    def _send_loop(self, session, timeline, started, flags, done):
-        """Mic frames out at the mic's own (real-time) pace; endStream on stop or rollover. Nothing after it."""
+    def _send_loop(self, session, timeline, t_open, used_at_open, flags, done, preroll, account):
+        """Mic frames out at the mic's own (real-time) pace, the pre-roll first. Ends the stream (endStream,
+        nothing after it) on stop, rollover, the daily minute cap, or IDLE_CLOSE_S without a voiced frame."""
+        state = {"voiced": t_open, "flush": t_open}   # the idle timer starts when the socket opens
+
+        def send(item):
+            pcm, t, voiced = item
+            session.send_audio(pcm)
+            timeline.add(len(pcm) // 2, t, voiced)
+            if voiced:
+                state["voiced"] = self.clock()
+
         try:
+            for item in preroll:
+                send(item)
             while not done.is_set():
-                if self._stop.is_set() or time.monotonic() - started > self.max_session_s:
-                    flags["rollover"] = not self._stop.is_set()
-                    while True:                 # drain what the mic already captured, then end
-                        try:
-                            pcm, t, voiced = self._frames.get_nowait()
-                        except queue.Empty:
-                            break
-                        session.send_audio(pcm)
-                        timeline.add(len(pcm) // 2, t, voiced)
+                now = self.clock()
+                if self._stop.is_set():
+                    reason = "stopped"
+                elif now - t_open > self.max_session_s:
+                    reason = "rollover"
+                elif used_at_open + (now - t_open) >= self.minutes.max_seconds:
+                    reason = "minutes"
+                elif now - state["voiced"] > self.idle_close_s:
+                    reason = "idle"
+                else:
+                    reason = None
+                if reason is not None:
+                    flags["reason"] = reason
+                    if reason in ("stopped", "rollover"):
+                        while True:             # drain what the mic already captured, then end
+                            try:
+                                send(self._frames.get_nowait())
+                            except queue.Empty:
+                                break
                     session.end()
                     return
+                if now - state["flush"] >= MINUTES_FLUSH_S:
+                    account()
+                    state["flush"] = now
                 try:
-                    pcm, t, voiced = self._frames.get(timeout=0.1)
+                    item = self._frames.get(timeout=0.1)
                 except queue.Empty:
                     continue
-                session.send_audio(pcm)
-                timeline.add(len(pcm) // 2, t, voiced)
+                send(item)
         except Exception as exc:                # the socket closed under us; the receiver sees why
             log.debug("listener: send stopped (%s)", type(exc).__name__)
 
