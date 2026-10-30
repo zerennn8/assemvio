@@ -161,6 +161,34 @@ class AssignTests(unittest.TestCase):
         self.assertIsNone(assign(last + pose.u * 0.6 * BLOCK.pitch_mm + pose.n * 5, pose, BLOCK, 15)[0])
 
 
+class EndpointGateTests(unittest.TestCase):
+    """P2-7: a wire end is assigned only if its signed normal distance from the block face is in
+    [-2.0, +15.0] mm and its position along u is in [0, body_length_mm + latch_mm]."""
+
+    def at(self, normal_mm, i=3, along_shift=0.0):
+        pose = pose_at()
+        return assign(hole(pose, i) + pose.n * normal_mm + pose.u * along_shift, pose, BLOCK, reach_mm=15.0)[0]
+
+    def test_rejected_normals(self):
+        for d in (-10.0, -2.1, 15.1):
+            self.assertIsNone(self.at(d), d)
+
+    def test_accepted_normals(self):
+        for d in (-1.9, 14.9):
+            self.assertEqual(self.at(d), "T3", d)
+
+    def test_along_u_outside_the_body_and_latch_is_rejected(self):
+        # A wider pitch puts hole 8 past body + latch (43 + 5 mm): the half-pitch test alone would take it.
+        from dataclasses import replace
+        wide = replace(BLOCK, pitch_mm=6.5)
+        pose = pose_at()
+        last = pose.p0 + (wide.hole1_mm + 7 * wide.pitch_mm) * pose.u     # 48.76 mm along u
+        self.assertGreater(wide.hole1_mm + 7 * wide.pitch_mm, BLOCK.body_length_mm + BLOCK.latch_mm)
+        self.assertIsNone(assign(last + pose.n * 5, pose, wide, 15.0)[0])
+        inside = pose.p0 + (wide.hole1_mm + 6 * wide.pitch_mm) * pose.u    # 42.26 mm: inside
+        self.assertEqual(assign(inside + pose.n * 5, pose, wide, 15.0)[0], "T7")
+
+
 class RealPhotoTests(unittest.TestCase):
     """Wire ends are SAM 3.1's, recorded from the cached Oct 28 responses (insulation end nearest the block)."""
 
