@@ -38,7 +38,7 @@ class ColourABTests(unittest.TestCase):
                                    usage={"prompt_tokens": 600 if image is not None else 300})
 
         crop = object()
-        rows = spark_check.colour_ab({"step": {"place": {}}, "expected_after_step": {}, "observed": None,
+        rows = spark_check.colour_ab({"step": {"place": {}}, "expected": {}, "observed": None,
                                       "verdict": None}, crop, ask)
         self.assertEqual([r["label"] for r in rows], ["with image", "without image"])
         self.assertIs(calls[0][1], crop)
