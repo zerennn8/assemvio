@@ -13,3 +13,5 @@ voices/
 debug/
 *.egg-info/
 build/
+
+config/plan_learned.json
