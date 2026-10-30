@@ -76,7 +76,8 @@ def _canonical(d):
 def compile_plan(narration, board, ask=None):
     """Plan dict for the narration, or CompileError / PlanError if the model's answer doesn't hold up."""
     if ask is None:
-        from .spark import ask
+        from .glimmer import compiler_ask
+        ask = compiler_ask()   # KNOWFORGE_COMPILER=glimmer|spark, default spark
     slots = ", ".join(sorted(board.slots, key=lambda s: (len(s), s)))
     user = f"Board slots: {slots}.\nNarration: {narration}"
     reply = ask([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
