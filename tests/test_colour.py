@@ -120,8 +120,8 @@ class RealPhotoTests(unittest.TestCase):
         from assemvio.normalize import normalize_paper, warp_board
         from assemvio.vision.rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
-        _, H = _fit(_gray(img), BOARD)
-        norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
+        _, H_board2img = _fit(_gray(img), BOARD)
+        norm, _, _ = normalize_paper(warp_board(img, H_board2img, BOARD, PX), PX)
         obs, _ = colour_observation(norm, find_block(norm, PX, BOARD, BLOCK), BLOCK, PX)
         return {s: o.part for s, o in obs.occupied.items()}
 
@@ -163,8 +163,8 @@ class RealPhotoTests(unittest.TestCase):
         from assemvio.observe import Observation, Seen
         from assemvio.vision.rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / "oct29_144847.png"), cv2.IMREAD_COLOR)
-        _, H = _fit(_gray(img), BOARD)
-        norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
+        _, H_board2img = _fit(_gray(img), BOARD)
+        norm, _, _ = normalize_paper(warp_board(img, H_board2img, BOARD, PX), PX)
         pose = find_block(norm, PX, BOARD, BLOCK)
         sam = Observation({assign(np.array(e), pose, BLOCK, 15)[0]: Seen(p, 0)
                            for e, p in [((75.5, 118.4), "red wire"), ((82.4, 110.5), "blue wire")]}, set())
@@ -203,8 +203,8 @@ class RealPhotoTests(unittest.TestCase):
         for name in self.BLURRED:
             with self.subTest(name=name):
                 img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
-                _, H = _fit(_gray(img), BOARD)
-                norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
+                _, H_board2img = _fit(_gray(img), BOARD)
+                norm, _, _ = normalize_paper(warp_board(img, H_board2img, BOARD, PX), PX)
                 pose = find_block(norm, PX, BOARD, BLOCK)
                 sam = Observation({assign(np.array(e), pose, BLOCK, 15)[0]: Seen(p, 0)
                                    for e, p in self.SAM_ENDS[name]}, set())

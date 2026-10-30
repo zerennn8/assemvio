@@ -128,8 +128,8 @@ def page_frame(block_at=(59, 74), angle_deg=0.0, body=43.0, latch=5.0):
 
 def board_px(frame, x_mm, y_mm):
     """Image px of a board-mm point in a rendered page frame (markers only are needed)."""
-    _, H = find_board(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), BOARD)
-    p = H @ np.array([x_mm, y_mm, 1.0])
+    _, H_board2img = find_board(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), BOARD)
+    p = H_board2img @ np.array([x_mm, y_mm, 1.0])
     return int(p[0] / p[2]), int(p[1] / p[2])
 
 
@@ -171,7 +171,7 @@ class ViewGateTests(unittest.TestCase):
         clock = Clock()
         view = ViewGate(BOARD, clock=clock).assess(page_frame())
         self.assertFalse(view.ready)                       # still settling...
-        self.assertIsNotNone(view.H)                       # ...but the markers and the block are already known
+        self.assertIsNotNone(view.H_board2img)                       # ...but the markers and the block are already known
         self.assertTrue(view.pose.ok, view.pose.anchor)
 
     def test_ready_only_after_a_second_still(self):

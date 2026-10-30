@@ -21,9 +21,9 @@ class Segmenter(Protocol):
 
 
 class CheckLoop:
-    def __init__(self, gate, segmenter, verifier, board, H, clock=time.monotonic,
+    def __init__(self, gate, segmenter, verifier, board, H_img2board, clock=time.monotonic,
                  recheck_s=1.0, max_rechecks=5):
-        self.gate, self.segmenter, self.board, self.H = gate, segmenter, board, H
+        self.gate, self.segmenter, self.board, self.H_img2board = gate, segmenter, board, H_img2board
         self.clock, self.recheck_s, self.max_rechecks = clock, recheck_s, max_rechecks
         self.set_step(verifier)
 
@@ -49,13 +49,13 @@ class CheckLoop:
         return self.check(frame)
 
     def check(self, frame):
-        obs = observe(self.segmenter.segment(frame), self.H, self.board)
+        obs = observe(self.segmenter.segment(frame), self.H_img2board, self.board)
         self.last = self.verifier.update(obs, crop_for=lambda slot: self.crop(frame, slot))
         self.last_check = self.clock()
         return self.last
 
     def crop(self, frame, slot):
         """The slot's rectangle, cut from the frame after warping it to board mm (what the judge sees)."""
-        flat = cv2.warpPerspective(frame, self.H, (self.board.width_mm, self.board.height_mm))
+        flat = cv2.warpPerspective(frame, self.H_img2board, (self.board.width_mm, self.board.height_mm))
         x0, y0, x1, y1 = (int(round(v)) for v in self.board.slots[slot])
         return flat[y0:y1, x0:x1]

@@ -168,8 +168,8 @@ class RealPhotoTests(unittest.TestCase):
         from assemvio.normalize import normalize_paper, warp_board
         from assemvio.vision.rig import _fit, _gray
         img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
-        _, H = _fit(_gray(img), BOARD)
-        norm, _, _ = normalize_paper(warp_board(img, H, BOARD, PX), PX)
+        _, H_board2img = _fit(_gray(img), BOARD)
+        norm, _, _ = normalize_paper(warp_board(img, H_board2img, BOARD, PX), PX)
         return find_block(norm, PX, BOARD, BLOCK)
 
     def test_baseline_red_t2_blue_t3(self):

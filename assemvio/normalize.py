@@ -18,10 +18,10 @@ MAX_PATCH_STD = 12.0
 MIN_PAPER_MEAN = 60.0
 
 
-def warp_board(frame, H, board, px_per_mm):
-    """The frame resampled to a top-down view of the board, px_per_mm pixels per mm. H maps board mm -> image px."""
+def warp_board(frame, H_board2img, board, px_per_mm):
+    """The frame resampled to a top-down view of the board, px_per_mm pixels per mm. H_board2img maps board mm -> image px."""
     S = np.diag([px_per_mm, px_per_mm, 1.0])
-    return cv2.warpPerspective(frame, S @ np.linalg.inv(H),
+    return cv2.warpPerspective(frame, S @ np.linalg.inv(H_board2img),
                                (round(board.width_mm * px_per_mm), round(board.height_mm * px_per_mm)))
 
 

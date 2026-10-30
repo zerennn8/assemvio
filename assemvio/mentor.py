@@ -135,21 +135,21 @@ def say_instruction(step, verdict=None):
 class View:
     ready: bool
     reason: str
-    H: object = None      # board mm -> camera px, when all markers were seen (for the live overlay)
+    H_board2img: object = None      # board mm -> camera px, when all markers were seen (for the live overlay)
     pose: object = None   # the block's BlockPose at gate resolution, when found (for the live overlay)
 
 
 def find_board(gray, board):
-    """(markers found, H) with H mapping board mm -> image px, or H None unless every board marker is seen."""
+    """(markers found, H_board2img) with H_board2img mapping board mm -> image px, or H_board2img None unless every board marker is seen."""
     corners, ids, _ = cv2.aruco.ArucoDetector(_dictionary()).detectMarkers(gray)
     found = {} if ids is None else {int(i): c.reshape(4, 2) for c, i in zip(corners, ids.ravel())
                                     if int(i) in board.markers}
     if len(found) < len(board.markers):
         return len(found), None
     ids = sorted(found)
-    H, _ = cv2.findHomography(np.concatenate([board.marker_corners(k) for k in ids]),
+    H_board2img, _ = cv2.findHomography(np.concatenate([board.marker_corners(k) for k in ids]),
                               np.concatenate([found[k] for k in ids]), cv2.RANSAC, 3.0)
-    return len(found), H
+    return len(found), H_board2img
 
 
 class Stillness:
@@ -225,16 +225,16 @@ class ViewGate:
         draws the hole labels from them); the hand check only runs once the view has settled."""
         still = self.stillness.update(frame)
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        n, H = find_board(gray, self.board)
+        n, H_board2img = find_board(gray, self.board)
         norm = pose = why = None
-        if H is not None:
-            norm, _, why = normalize_paper(warp_board(frame, H, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
+        if H_board2img is not None:
+            norm, _, why = normalize_paper(warp_board(frame, H_board2img, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
             if norm is not None:
                 pose = find_block(norm, GATE_PX_PER_MM, self.board, self.block)
-        view = lambda ready, reason: View(ready, reason, H, pose)
+        view = lambda ready, reason: View(ready, reason, H_board2img, pose)
         if still < self.still_s:
             return view(False, f"settling ({still:.1f} s still)")
-        if H is None:
+        if H_board2img is None:
             return view(False, f"markers {n}/{len(self.board.markers)} visible")
         if norm is None:
             return view(False, why)

@@ -41,20 +41,20 @@ def _find_markers(gray):
 
 
 def _fit(gray, board):
-    """(found markers, H) with H mapping board mm -> image px. Every board marker must be visible."""
+    """(found markers, H_board2img) with H_board2img mapping board mm -> image px. Every board marker must be visible."""
     found = _find_markers(gray)
     missing = sorted(set(board.markers) - set(found))
     if missing:
         raise RigError(f"marker(s) not found: {missing}")
     ids = sorted(board.markers)
-    H, _ = cv2.findHomography(np.concatenate([board.marker_corners(k) for k in ids]),
+    H_board2img, _ = cv2.findHomography(np.concatenate([board.marker_corners(k) for k in ids]),
                               np.concatenate([found[k] for k in ids]), cv2.RANSAC, 3.0)
-    if H is None:
+    if H_board2img is None:
         raise RigError("could not fit a homography to the markers")
-    return found, H
+    return found, H_board2img
 
 
-def _rho(board, H):
+def _rho(board, H_board2img):
     if not board.ruler:
         raise RigError("config has no ruler")
     r = board.ruler
@@ -62,19 +62,19 @@ def _rho(board, H):
     length, tol = float(r["length_mm"]), float(r.get("tol_mm", 1))
     if abs(np.linalg.norm(b - a) - length) > tol:
         raise RigError(f"ruler end points are {np.linalg.norm(b - a):.1f} mm apart, config says {length:g} +- {tol:g}")
-    pts = board_to_image(np.array([[a, b]], np.float32), H)[0]   # board mm -> image px
+    pts = board_to_image(np.array([[a, b]], np.float32), H_board2img)[0]   # board mm -> image px
     return float(np.linalg.norm(pts[1] - pts[0]) / length)
 
 
 def rig_rho(image, board):
-    """Camera px per board mm along the ruler: |H(to) - H(from)| / length_mm, H = board mm -> image px.
+    """Camera px per board mm along the ruler: |H(to) - H(from)| / length_mm, H = H_board2img.
 
     The ruler is checked before the image is touched, so a config without one fails even on a bad frame.
     """
     if not board.ruler:
         raise RigError("config has no ruler")
-    _, H = _fit(_gray(image), board)
-    return _rho(board, H)
+    _, H_board2img = _fit(_gray(image), board)
+    return _rho(board, H_board2img)
 
 
 def _rise_width(p, step):
@@ -140,7 +140,7 @@ def rig_report(image, board, baseline_w=None, hcache=None):
     the board can still be drawn; it is still an error with no rho, so it never passes."""
     gray = _gray(image)
     lap = cv2.Laplacian(gray, cv2.CV_64F)
-    report = {"ids": [], "corners": {}, "H": None, "rho": None, "w": None, "rho_eff": None, "error": None,
+    report = {"ids": [], "corners": {}, "H_board2img": None, "rho": None, "w": None, "rho_eff": None, "error": None,
               "baseline_w": baseline_w, "sharpness": float(lap.var()), "brightness": float(gray.mean()),
               "h_cached": False, "h_shift_mm": None, "h_warning": None}
     try:
@@ -150,15 +150,15 @@ def rig_report(image, board, baseline_w=None, hcache=None):
         report["ids"] = sorted(set(found) & set(board.markers))
         report["corners"] = found
         report["w"] = edge_width(gray, {k: found[k] for k in report["ids"]})[0]
-        found, H = _fit(gray, board)
-        report["H"], report["rho"] = H, _rho(board, H)
+        found, H_board2img = _fit(gray, board)
+        report["H_board2img"], report["rho"] = H_board2img, _rho(board, H_board2img)
         if baseline_w and report["w"]:
             report["rho_eff"] = report["rho"] * baseline_w / report["w"]
     except RigError as e:
         report["error"] = str(e)
     if hcache is not None:
-        s = hcache.update(report["H"])
-        report["H"], report["h_cached"], report["h_shift_mm"], report["h_warning"] = s
+        s = hcache.update(report["H_board2img"])
+        report["H_board2img"], report["h_cached"], report["h_shift_mm"], report["h_warning"] = s
     return report
 
 
@@ -177,8 +177,8 @@ def render_overlay(frame, board, report, normalizer=None):
         cv2.polylines(raw, [np.round(c * scale).astype(np.int32)], True, GREEN, 2)
 
     why = None
-    if report["H"] is not None:
-        panel = warp_board(frame, report["H"], board, PANEL_PX_PER_MM)
+    if report["H_board2img"] is not None:
+        panel = warp_board(frame, report["H_board2img"], board, PANEL_PX_PER_MM)
         norm, gains, why = normalizer(panel, PANEL_PX_PER_MM)   # on the clean warp, before anything is drawn
         if norm is None:
             norm = np.full_like(panel, 40)   # skipped frame: a dark placeholder, never a half-trusted image
