@@ -10,6 +10,7 @@ from assemvio.normalize import normalize_paper, warp_board
 from assemvio.observe import (Observation, Seen, axis_projection, classify_color, is_wire,
                                orientation_deg, wire_ends)
 from assemvio.perceive import segment
+from assemvio.plan import ALLOWED_COLOURS
 from assemvio.camera import RigError
 from assemvio.vision.rig import _fit, _gray
 
@@ -88,7 +89,10 @@ def perceive(image, board, prompts, px_per_mm=SEG_PX_PER_MM, block=None):
         t = wire_terminal(d.mask, pose, block, px_per_mm)
         zone = t["terminal"]
         color, hsv = wire_color(norm, d.mask, px_per_mm)
-        part = f"{color} wire" if color else "wire"
+        # A query that names a colour ("yellow wire") keeps it: its own pixels may read nothing, or the lamp's
+        # colour, and the colour witness is the independent check on that (crosscheck). Only a bare "wire"
+        # query takes the pixel colour.
+        part = d.label if d.label.split()[:1] and d.label.split()[0] in ALLOWED_COLOURS and d.label.endswith(" wire")             else f"{color} wire" if color else "wire"
         rows.append(dict(t, score=d.score, zone=zone, part=part, hsv=hsv))
         if zone and (zone not in claims or d.score > claims[zone][0]):    # two wires in one zone: higher score
             claims[zone] = (d.score, Seen(part, orientation_deg(d.mask)))
