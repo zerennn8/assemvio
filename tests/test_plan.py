@@ -109,8 +109,14 @@ class ValidatePlanTests(unittest.TestCase):
     def test_rejects_colours_outside_the_allowed_set(self):
         for part in ("purple wire", "white wire", "orange wire", "wire"):
             self.assertTrue(self.v(with_(("steps", 0, "place", 0, "part"), part)), part)
-        for part in ("red wire", "black wire", "blue wire", "green wire", "yellow wire", "diode"):
+        for part in ("red wire", "blue wire", "yellow wire", "diode"):
             self.assertEqual(self.v(with_(("steps", 0, "place", 0, "part"), part)), [], part)
+
+    def test_black_and_green_cannot_be_verified_on_this_rig(self):
+        for colour in ("black", "green"):
+            errs = self.v(with_(("steps", 0, "place", 0, "part"), f"{colour} wire"))
+            self.assertEqual(len(errs), 1, colour)
+            self.assertIn(f"Colour {colour} can't be verified on this rig.", errs[0])
 
     def test_every_error_is_listed_not_just_the_first(self):
         bad = with_(("steps", 0, "place", 0, "part"), "", with_(("steps", 1, "id"), 1))

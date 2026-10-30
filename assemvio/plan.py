@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from . import hardware
 
 VERIFICATIONS = {"visual", "human"}
-# Wire colours a plan may name (CLAUDE.md workpiece). Any other colour word in a part name is refused.
-ALLOWED_COLOURS = ("red", "black", "blue", "green", "yellow")
-COLOUR_WORDS = ALLOWED_COLOURS + ("white", "orange", "brown", "grey", "gray", "purple", "violet", "pink", "cyan")
+# Wire colours a plan may name. Black and green are on the workpiece but this rig can't verify them (black
+# shroud reads as shadow, green sits on the green block), so they get their own error; other colours are refused.
+ALLOWED_COLOURS = ("red", "blue", "yellow")
+UNVERIFIABLE_COLOURS = ("black", "green")
+COLOUR_WORDS = ALLOWED_COLOURS + UNVERIFIABLE_COLOURS + ("white", "orange", "brown", "grey", "gray", "purple", "violet", "pink", "cyan")
 ANGLES = ("orientation_deg", "polarity_deg")
 
 
@@ -57,7 +59,10 @@ def validate_plan(plan, terminals=None):
             else:
                 words = part.lower().split()
                 bad = [w for w in words if w in COLOUR_WORDS and w not in ALLOWED_COLOURS]
-                if bad:
+                unverifiable = [w for w in bad if w in UNVERIFIABLE_COLOURS]
+                if unverifiable:
+                    errors.append(f"{where}: Colour {unverifiable[0]} can't be verified on this rig.")
+                elif bad:
                     errors.append(f"{where}: colour {bad[0]!r} is not one of {list(ALLOWED_COLOURS)}")
                 elif "wire" in words and not any(w in ALLOWED_COLOURS for w in words):
                     errors.append(f"{where}: a wire needs a colour from {list(ALLOWED_COLOURS)}")
