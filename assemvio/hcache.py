@@ -6,8 +6,9 @@ zone corner through the old H and back through the new one. H maps board mm -> i
 """
 from collections import namedtuple
 
-import cv2
 import numpy as np
+
+from .geometry import board_to_image, image_to_board
 
 # A zone is 8 x 8 mm; a wire end 1 mm off is still well inside it. More than that and the cached frames were
 # observed against a board that wasn't where H said. Builder's call to tune.
@@ -29,7 +30,7 @@ def zone_shift_mm(board, H_old, H_new):
     rects = board.zones or board.slots
     names = [k for k, r in rects.items() for _ in range(4)]
     pts = np.array([c for r in rects.values() for c in _corners(r)], np.float64).reshape(1, -1, 2)
-    back = cv2.perspectiveTransform(cv2.perspectiveTransform(pts, H_old), np.linalg.inv(H_new))
+    back = image_to_board(board_to_image(pts, H_old), H_new)
     d = np.linalg.norm(back[0] - pts[0], axis=1)
     i = int(np.argmax(d))
     return float(d[i]), names[i]
