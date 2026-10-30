@@ -31,7 +31,7 @@ from assemvio.perceive import PROMPTS, PerceiveError, save_overlay  # noqa: E402
 from assemvio.budget import BudgetExceeded  # noqa: E402
 from assemvio.camera import RigError  # noqa: E402
 from assemvio.vision.photo import SEG_PX_PER_MM, TRUTH, _draw_block, draw_terminal_debug, perceive  # noqa: E402
-from assemvio.vision.rig import DEFAULT_CONFIG  # noqa: E402
+from assemvio.vision.rig import DEBUG_DIR, DEFAULT_CONFIG  # noqa: E402
 
 
 def main(argv):
@@ -40,8 +40,8 @@ def main(argv):
     ap.add_argument("--config", default=str(DEFAULT_CONFIG), help="board config (default config/board_paper.json)")
     ap.add_argument("--prompts", nargs="+", default=list(PROMPTS), help="one paid call each (default: all four)")
     ap.add_argument("--truth", default=str(TRUTH))
-    ap.add_argument("--out", help="mask overlay PNG (default frames/<photo>_sam.png)")
-    ap.add_argument("--debug-out", help="wire ends vs terminal columns PNG (default frames/<photo>_ends.png)")
+    ap.add_argument("--out", help="mask overlay PNG (default debug/<photo>_sam.png)")
+    ap.add_argument("--debug-out", help="wire ends vs terminal columns PNG (default debug/<photo>_ends.png)")
     args = ap.parse_args(argv[1:])
 
     name = Path(args.image).name
@@ -66,10 +66,10 @@ def main(argv):
                  f"end ({r['end_mm'][0]:.1f}, {r['end_mm'][1]:.1f}) mm, {r['dist_mm']:.1f} mm from the front edge")
         print(f"  {r['part']} (score {r['score']:.2f}): terminal {r['zone'] or 'none'}, {where}, median HSV {hsv}")
     stem = Path(name).stem
-    out = Path(args.out) if args.out else ROOT / "frames" / f"{stem}_sam.png"
+    out = Path(args.out) if args.out else DEBUG_DIR / f"{stem}_sam.png"
     save_overlay(_draw_block(norm, pose, block, SEG_PX_PER_MM), dets, out)
     print(f"overlay: {out}")
-    debug = Path(args.debug_out) if args.debug_out else ROOT / "frames" / f"{stem}_ends.png"
+    debug = Path(args.debug_out) if args.debug_out else DEBUG_DIR / f"{stem}_ends.png"
     debug.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(debug), draw_terminal_debug(norm, pose, block, rows, SEG_PX_PER_MM))
     print(f"debug: {debug}")

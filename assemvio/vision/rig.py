@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULT_CONFIG = ROOT / "config" / "board_paper.json"
 PHOTO_DIR = ROOT / "frames"   # gitignored; test_photos/ is only for hand-copied photos
+DEBUG_DIR = ROOT / "debug"    # gitignored; generated debug images (masks, wire ends), never inputs
 # Effective px per board mm the rig needs (fail below); raw rho is never gated. Builder's call, Oct 28: 3.3, so
 # camera 1 at ~320 mm and zoom 250 (rho_eff 3.39-3.55, docs/HARDWARE.md) passes.
 MIN_RHO_EFF = 3.3
