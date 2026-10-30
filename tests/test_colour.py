@@ -183,6 +183,7 @@ class RealPhotoTests(unittest.TestCase):
 
     @unittest.expectedFailure
     def test_colour_alone_reads_truth_on_the_blurred_frames(self):
+        """oct29_144845 and oct29_145611. Known open bug: red blob ~4–6 mm left of wire."""
         # KNOWN BUG, not fixed here: colour reads red in T2 on both (blob at x ~71 mm, 4-6 mm from the wire SAM
         # sees), with a margin of 2 mm to the hole boundary, so the error isn't a near miss. Remove the
         # expectedFailure when colour stops reading the smear.
