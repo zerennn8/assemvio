@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assemvio"
+version = "0.1.0"
+description = "Show it once, and your new hire builds it right: a camera-checked, voice-guided assembly mentor."
+readme = "README.md"
+requires-python = ">=3.12"
+# Same pins as requirements.txt (tests/test_packaging.py keeps them equal); comments on each live there.
+dependencies = [
+    "numpy==2.5.4",
+    "opencv-contrib-python==5.0.0.93",
+    "python-dotenv==1.2.4",
+    "requests==2.34.2",
+    "meta-sam-parser==0.1.0",
+    "sounddevice==0.5.6",
+    "pynput==1.8.2",
+    "pyttsx3==2.99",
+    "piper-tts==1.8.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+assemvio-mentor = "scripts.mentor_demo:main"
+
+[tool.setuptools.packages.find]
+# scripts/ ships too, so the assemvio-mentor entry point can import scripts.mentor_demo
+include = ["assemvio*", "scripts"]
+namespaces = true
