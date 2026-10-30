@@ -37,3 +37,52 @@ def observed_map(look):
 
 def unsure_message(unsure):
     return f"Not sure about terminal {_number(unsure[0])}. Fix it and press L again."
+
+
+def _instruction(slot, part):
+    return f"{part[:1].upper()}{part[1:]} into terminal {_number(slot)}."
+
+
+def merge(observed, compiled):
+    """(plan dict, warnings). Terminals and colours come from observed; step order, human steps and each step's
+    "why" from compiled (compile_plan's answer to the narration). Instructions are rewritten from what was seen,
+    since the model's words may name the wrong terminal. Rules, all in code:
+      - a narrated placement that matches observed exactly keeps its terminal (claimed before anything else);
+      - else the same part at another unclaimed terminal (first in terminal order): "You said T4, I saw T3.";
+      - else something else at the narrated terminal: the seen part, with a warning;
+      - else nothing seen for it: left out, with a warning;
+      - observed wires the narration never placed: appended in terminal order."""
+    steps, warnings = [], []
+    used = {p["slot"] for s in compiled["steps"] for p in s["place"] if observed.get(p["slot"]) == p["part"]}
+    for s in compiled["steps"]:
+        why = s.get("why", "")
+        if not s["place"]:   # a human step (tighten, test): the camera has nothing to say about it
+            steps.append({"instruction": s["instruction"], "place": [], "verification": s["verification"], "why": why})
+            continue
+        slots = []
+        for p in s["place"]:
+            slot, part = p["slot"], p["part"]
+            if observed.get(slot) == part:
+                slots.append(slot)
+                continue
+            alt = next((t for t in sorted(observed, key=_order) if t not in used and observed[t] == part), None)
+            if alt is not None:
+                warnings.append(f"You said {slot}, I saw {alt}. Using {alt}.")
+            elif slot in observed and slot not in used:
+                alt = slot
+                warnings.append(f"You said {part} in {slot}, I saw {observed[slot]}. Using {observed[slot]}.")
+            else:
+                warnings.append(f"You said {part} in {slot}, I didn't see it. Leaving it out.")
+                continue
+            used.add(alt)
+            slots.append(alt)
+        if slots:
+            steps.append({"instruction": " ".join(_instruction(t, observed[t]) for t in slots),
+                          "place": [{"slot": t, "part": observed[t]} for t in slots],
+                          "verification": "visual", "why": why})
+    for t in sorted(observed, key=_order):
+        if t not in used:
+            steps.append({"instruction": _instruction(t, observed[t]), "place": [{"slot": t, "part": observed[t]}],
+                          "verification": "visual", "why": ""})
+            warnings.append(f"You didn't mention the {observed[t]} in {t}. Added it as step {len(steps)}.")
+    return {"steps": [{"id": i, **s} for i, s in enumerate(steps, 1)]}, warnings
