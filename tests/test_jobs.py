@@ -661,3 +661,42 @@ class CoalesceTests(unittest.TestCase):
         m._out("Blue wire into terminal 3.")
         self.finish()
         self.assertEqual(self.said, ["Step 1 done.", "Blue wire into terminal 3."])
+
+    def test_lx4_a_line_identical_to_the_one_being_said_is_skipped(self):
+        m = self.mentor()
+        m.start()
+        self.speech.drain(2.0)
+        self.said.clear()
+        m.message = ""
+        started = threading.Event()
+        m.speech.submit("speak", lambda: (started.set(), self.hold.wait(2.0)), data=[("Not sure about terminal 3.", False, 1)])
+        started.wait(1.0)
+        m._out("Not sure about terminal 3.")
+        self.finish()
+        self.assertEqual(self.said, [])             # nothing queued behind it
+        self.assertEqual(m.message, "")             # the screen is not rewritten either
+
+    def test_lx4_a_different_line_is_still_queued_behind_the_one_being_said(self):
+        m = self.mentor()
+        m.start()
+        self.speech.drain(2.0)
+        self.said.clear()
+        m.message = ""
+        started = threading.Event()
+        m.speech.submit("speak", lambda: (started.set(), self.hold.wait(2.0)), data=[("Step 1 done.", False, 1)])
+        started.wait(1.0)
+        m._out("Step 2 done.")
+        self.finish()
+        self.assertEqual(self.said, ["Step 2 done."])
+
+    def test_lx4_the_same_line_is_said_again_once_the_first_is_finished(self):
+        m = self.mentor()
+        m.start()
+        self.speech.drain(2.0)
+        self.said.clear()
+        m.message = ""
+        m._out("Press n.")
+        self.speech.drain(2.0)
+        m._out("Press n.")
+        self.speech.drain(2.0)
+        self.assertEqual(self.said, ["Press n.", "Press n."])

@@ -73,7 +73,7 @@ class MergeTests(unittest.TestCase):
     def test_wrong_colour_in_the_narration_observed_wins_with_a_warning(self):
         plan, warnings = merge({"T3": "red wire"}, {"steps": [step("T3", "blue wire")]})
         self.assertEqual(plan["steps"][0]["place"], [{"slot": "T3", "part": "red wire"}])
-        self.assertEqual(warnings, ["You said blue wire in T3, I saw red wire. Using red wire."])
+        self.assertEqual(warnings, ["T3 has red wire, not blue wire."])
 
     def test_an_exact_match_keeps_its_terminal_from_an_earlier_contradiction(self):
         # "red into 4" (wrong) comes first, "red into 2" (right) later: T2 stays with the right step.
@@ -87,8 +87,7 @@ class MergeTests(unittest.TestCase):
                                {"steps": [step("T3", "red wire")]})
         self.assertEqual([s["place"][0]["slot"] for s in plan["steps"]], ["T3", "T1", "T6"])
         self.assertEqual([s["id"] for s in plan["steps"]], [1, 2, 3])
-        self.assertEqual(warnings, ["You didn't mention the blue wire in T1. Added it as step 2.",
-                                    "You didn't mention the yellow wire in T6. Added it as step 3."])
+        self.assertEqual(warnings, ["Added blue wire in T1 as step 2.", "Added yellow wire in T6 as step 3."])
 
     def test_a_narrated_wire_not_seen_is_left_out_and_human_steps_stay(self):
         compiled = {"steps": [step("T2", "red wire"), step(None, None, "So it can't pull out.", "human")]}
@@ -96,7 +95,7 @@ class MergeTests(unittest.TestCase):
         plan, warnings = merge({}, compiled)
         self.assertEqual(plan["steps"], [{"id": 1, "instruction": "Tighten both screws.", "place": [],
                                           "verification": "human", "why": "So it can't pull out."}])
-        self.assertEqual(warnings, ["You said red wire in T2, I didn't see it. Leaving it out."])
+        self.assertEqual(warnings, ["No red wire in T2. Left it out."])
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -256,7 +255,7 @@ class LearnerTests(unittest.TestCase):
                     {"id": 2, "instruction": "Blue wire into terminal 5.", "place": [{"slot": "T5", "part": "blue wire"}],
                      "verification": "visual", "why": ""}]})
                 self.assertEqual(json.loads(rig.path.read_text()), result.plan)
-                self.assertEqual(rig.said, ["Couldn't use narration. Learned 2 steps from the camera."])
+                self.assertEqual(rig.said, ["Camera only. Learned 2 steps."])
                 self.assertEqual(lr.showing[0], "Couldn't use narration. Learned 2 steps from the camera.")
                 self.assertEqual(result.warnings, [])
 
@@ -264,7 +263,7 @@ class LearnerTests(unittest.TestCase):
         rig = Rig(self.tmp.name, {"T3": "red wire"})
         rig.ask = lambda *a, **k: 1 / 0
         _, _, result = self.run_learn(rig, "Red into 3.")
-        self.assertEqual(rig.said, ["Couldn't use narration. Learned 1 step from the camera."])
+        self.assertEqual(rig.said, ["Camera only. Learned 1 step."])
         empty = tempfile.TemporaryDirectory()
         self.addCleanup(empty.cleanup)
         rig = Rig(empty.name, {})
@@ -287,7 +286,7 @@ class LearnerTests(unittest.TestCase):
         lr, started, _ = self.run_learn(rig, "Red into 2.", view=HAND)
         self.assertFalse(started)
         self.assertEqual(rig.sam_calls, 0)
-        self.assertEqual(rig.said, ["Can't look yet: hand in view. Press L again."])
+        self.assertEqual(rig.said, ["Can't look yet. Press L again."])
 
     def test_one_learn_is_at_most_three_sam_calls_and_one_compile_call(self):
         rig = Rig(self.tmp.name, {"T2": "red wire", "T5": "yellow wire"},
@@ -362,3 +361,62 @@ class Oct30FixtureTests(unittest.TestCase):
         done = lr.finish()
         self.assertEqual({p["slot"]: p["part"] for s in done.plan["steps"] for p in s["place"]},
                          {"T1": "red wire", "T3": "yellow wire", "T8": "blue wire"})
+
+
+class SpeechTests(unittest.TestCase):
+    """LX-4: spoken lines are at most 8 words; the plan and the long reasons are on screen only."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_the_plan_is_read_out_as_a_count_and_shown_in_full(self):
+        compiled = {"steps": [placed("T2", "red wire", "Red is +."), placed("T3", "blue wire", "Blue returns."),
+                              placed("T4", "yellow wire")]}
+        for i, st in enumerate(compiled["steps"], 1):
+            st["id"] = i
+        rig = Rig(self.tmp.name, {"T2": "red wire", "T3": "blue wire", "T4": "yellow wire"}, compiled=compiled)
+        lr = rig.learner()
+        lr.start(object(), CLEAR)
+        result = lr.finish("Red, blue, yellow.")
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(rig.said, ["Learned 3 steps."])
+        self.assertEqual(len(lr.showing), 3)
+        self.assertIn("Red wire into terminal 2.  Why: Red is +.", lr.showing[0])
+
+    def test_no_spoken_line_is_longer_than_eight_words(self):
+        def run(sam, narration, compiled=None, colour=None, view=CLEAR, ask=None):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            rig = Rig(tmp.name, sam, colour=colour, compiled=compiled)
+            lr = rig.learner()
+            if ask:
+                rig.ask = ask
+                lr = rig.learner()
+            if lr.start(object(), view):
+                lr.finish(narration)
+            return rig.said, lr
+        contradicting = {"steps": [step("T4", "blue wire"), step("T6", "yellow wire")]}
+        said = []
+        said += run({"T3": "red wire"}, "x", contradicting)[0]                       # wrong terminal, wrong colour, not seen
+        said += run({"T3": "red wire", "T5": "blue wire"}, "x", {"steps": [step("T3", "blue wire")]})[0]
+        said += run({"T2": "red wire"}, "", view=View(False, "paper patch occluded (std 20 > 12)"))[0]
+        said += run({"T2": "red wire"}, "x", ask=lambda *a, **k: 1 / 0)[0]           # camera-only
+        said += run({}, "")[0]                                                       # empty plan
+        self.assertGreaterEqual(len(said), 5)
+        for line in said:
+            self.assertLessEqual(len(line.split()), 8, line)
+
+    def test_a_long_reason_for_not_looking_is_on_screen_only(self):
+        rig = Rig(self.tmp.name, {"T2": "red wire"})
+        lr = rig.learner()
+        self.assertFalse(lr.start(object(), View(False, "paper patch occluded (std 20 > 12)")))
+        self.assertEqual(rig.said, ["Can't look yet. Press L again."])
+        self.assertEqual(lr.showing, ["Can't look yet: paper patch occluded (std 20 > 12)."])
+
+    def test_say_cuts_after_the_last_sentence_that_fits(self):
+        rig = Rig(self.tmp.name, {})
+        lr = rig.learner()
+        lr._say("One two three. Four five six seven. Eight nine ten.")
+        lr._say("a b c d e f g h i j")
+        self.assertEqual(rig.said, ["One two three. Four five six seven.", "a b c d e f g h"])

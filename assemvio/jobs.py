@@ -100,6 +100,11 @@ class Worker:
                 j.cancelled = True
         return taken
 
+    def running(self, kind):
+        """The job of this kind being run right now (started, not finished), or None."""
+        with self._lock:
+            return next((j for j in self._live if j.kind == kind and j.started), None)
+
     def cancel(self, job_id):
         """Mark a queued or running job cancelled. True if it was live and not cancelled already."""
         with self._lock:
