@@ -5,8 +5,6 @@ __pycache__/
 frames/
 eval/recordings/
 ASSEMVIO.md
-# old name of the local brief; keep ignored until the local file is renamed
-KNOWFORGE.md
 cache/
 AGENTS.md
 config/camera.json
