@@ -12,9 +12,12 @@ import numpy as np
 
 from assemvio.board import Board
 from scripts import check_rig
-from scripts.check_rig import (RigError, list_cameras, main, open_camera, render_overlay, rig_report,
-                               rig_rho, run_live)
-from scripts.make_paper_board import board_dict
+from assemvio import camera
+from assemvio.vision import rig
+from assemvio.camera import RigError, list_cameras, open_camera
+from scripts.check_rig import main
+from assemvio.vision.rig import render_overlay, rig_report, rig_rho, run_live
+from assemvio.vision.paper_board import board_dict
 from tests.test_check_rig import board_px, warped_page
 
 
@@ -48,19 +51,20 @@ class FakeCap:
 
 def setUpModule():
     # open_camera applies config/camera.json; keep a real one on this machine out of the fake-camera tests
+    # (open_camera reads camera.CAMERA_CONFIG; main() reads check_rig's own import of it)
     global _orig_config
-    _orig_config = check_rig.CAMERA_CONFIG
-    check_rig.CAMERA_CONFIG = Path("no-such-dir") / "camera.json"
+    _orig_config = camera.CAMERA_CONFIG, check_rig.CAMERA_CONFIG
+    camera.CAMERA_CONFIG = check_rig.CAMERA_CONFIG = Path("no-such-dir") / "camera.json"
 
 
 def tearDownModule():
-    check_rig.CAMERA_CONFIG = _orig_config
+    camera.CAMERA_CONFIG, check_rig.CAMERA_CONFIG = _orig_config
 
 
 def own_w(img):
     """Baseline = this image's own edge width, so rho_eff == rho: for tests about the rho threshold itself."""
     g = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    return check_rig.edge_width(g, check_rig._find_markers(g))[0]
+    return rig.edge_width(g, rig._find_markers(g))[0]
 
 
 def bgr(gray):
@@ -182,8 +186,8 @@ class HangingCap(FakeCap):
 class TimeoutTest(unittest.TestCase):
     def setUp(self):
         self.gate = threading.Event()
-        self.orig = check_rig.OPEN_TIMEOUT_S
-        check_rig.OPEN_TIMEOUT_S = 0.2
+        self.orig = camera.OPEN_TIMEOUT_S
+        camera.OPEN_TIMEOUT_S = 0.2
         self.addCleanup(self.gate.set)
         self.addCleanup(setattr, check_rig, "OPEN_TIMEOUT_S", self.orig)
 
@@ -354,7 +358,7 @@ class RunLiveTest(unittest.TestCase):
                     out_dir=Path(d), stamp=lambda: "x", baseline_w=own_w(frame), screen=(800, 600))
             saved = cv2.imread(str(Path(d) / "x_overlay.png"))
         h, w = shown[0].shape[:2]
-        mw, mh = 800 * check_rig.SCREEN_FILL, 600 * check_rig.SCREEN_FILL
+        mw, mh = 800 * rig.SCREEN_FILL, 600 * rig.SCREEN_FILL
         self.assertTrue(w <= mw + 0.5 and h <= mh + 0.5, (w, h))
         self.assertTrue(abs(w - mw) <= 1 or abs(h - mh) <= 1, (w, h))   # as big as fits, not smaller
         self.assertGreater(saved.shape[1], 800)
@@ -363,37 +367,37 @@ class RunLiveTest(unittest.TestCase):
     def test_report_is_refreshed_once_per_second_not_every_frame(self):
         frame = bgr(warped_page())
         calls, keys = [], iter([0, 0, 0, 0, 0, ord("q")])
-        real = check_rig.rig_report
-        check_rig.rig_report = lambda img, board, **k: calls.append(1) or real(img, board, **k)
+        real = rig.rig_report
+        rig.rig_report = lambda img, board, **k: calls.append(1) or real(img, board, **k)
         try:
             ticks = iter([0.0, 0.2, 0.4, 0.6, 1.1, 1.2, 1.3])   # reports at t=0 and t=1.1 only
             capture(run_live, FakeCap([frame]), Board.from_dict(board_dict()), show=lambda i: None,
                     key=lambda: next(keys), clock=lambda: next(ticks), out_dir=Path("."), stamp=lambda: "x")
         finally:
-            check_rig.rig_report = real
+            rig.rig_report = real
         self.assertEqual(len(calls), 2)
 
 
 class FitToScreenTest(unittest.TestCase):
     def test_a_wide_overlay_is_shrunk_to_fit_keeping_its_aspect(self):
-        out = check_rig.fit_to_screen(frame_of(3700, 1118), (1920, 1080))
-        want_w = 1920 * check_rig.SCREEN_FILL                    # width is the tight side
+        out = rig.fit_to_screen(frame_of(3700, 1118), (1920, 1080))
+        want_w = 1920 * rig.SCREEN_FILL                    # width is the tight side
         self.assertAlmostEqual(out.shape[1], want_w, delta=1)
         self.assertAlmostEqual(out.shape[0], 1118 * want_w / 3700, delta=1)
 
     def test_a_small_image_is_never_enlarged(self):
         img = frame_of(640, 480)
-        self.assertIs(check_rig.fit_to_screen(img, (1728, 972)), img)
+        self.assertIs(rig.fit_to_screen(img, (1728, 972)), img)
 
     def test_screen_size_is_positive_with_a_fallback(self):
-        w, h = check_rig.screen_size()
+        w, h = rig.screen_size()
         self.assertTrue(w > 0 and h > 0)
 
 
 class SaveLocationTest(unittest.TestCase):
     def test_default_save_dir_is_the_gitignored_frames_folder_not_test_photos(self):
         root = Path(check_rig.__file__).resolve().parent.parent
-        self.assertEqual(check_rig.PHOTO_DIR, root / "frames")
+        self.assertEqual(rig.PHOTO_DIR, root / "frames")
         ignored = (root / ".gitignore").read_text().splitlines()
         self.assertIn("frames/", ignored)
 

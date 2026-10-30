@@ -13,148 +13,17 @@ zoom merely read back at save time (often 100 = 1x) would otherwise reset a zoom
 Zoom here is always the camera's own CAP_PROP_ZOOM, never a software crop.
 """
 import argparse
-import json
 import sys
-import time
 from pathlib import Path
 
-import cv2
+from assemvio.camera import CAMERA_CONFIG, DEFAULT_SIZE, measure_baseline_w, save  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/camera_settings.py` finds the package
 
-CAMERA_CONFIG = ROOT / "config" / "camera.json"
-DEFAULT_SIZE = (1920, 1080)
-# Auto flags first: with auto exposure / white balance on, the driver ignores the manual values after them.
-PROPS = {"auto_exposure": cv2.CAP_PROP_AUTO_EXPOSURE, "auto_wb": cv2.CAP_PROP_AUTO_WB,
-         "exposure": cv2.CAP_PROP_EXPOSURE, "wb_temperature": cv2.CAP_PROP_WB_TEMPERATURE,
-         "brightness": cv2.CAP_PROP_BRIGHTNESS, "contrast": cv2.CAP_PROP_CONTRAST,
-         "saturation": cv2.CAP_PROP_SATURATION, "sharpness": cv2.CAP_PROP_SHARPNESS,
-         "zoom": cv2.CAP_PROP_ZOOM, "pan": cv2.CAP_PROP_PAN, "tilt": cv2.CAP_PROP_TILT}
-ZOOM_SETTLE_S = 3.0        # camera 1's zoom ramps for ~2-3 s after a change; no readings meanwhile
-BASELINE_FRAMES = 15
-TOLERANCE = 0.01   # read-back may differ from the set value by float noise only
-
-
-def read_settings(cap):
-    return {name: float(cap.get(prop)) for name, prop in PROPS.items()}
-
-
-def apply_settings(cap, props):
-    """Set each saved prop (auto flags first), read it back, warn on mismatch, print the applied zoom.
-
-    Returns the names that didn't read back as set. Props missing from `props` are left alone.
-    """
-    bad = []
-    for name, prop in PROPS.items():
-        if name not in props:
-            continue
-        want = float(props[name])
-        cap.set(prop, want)
-        got = float(cap.get(prop))
-        if abs(got - want) > TOLERANCE:
-            bad.append(name)
-            print(f"WARNING: camera setting {name}: set {want:g}, driver reads back {got:g}")
-    if "zoom" in props:
-        print(f"applied zoom {float(cap.get(PROPS['zoom'])):g}")
-    return bad
-
-
-def set_zoom(cap, value):
-    """Set CAP_PROP_ZOOM, read it back, warn if the driver didn't take it. Returns the read-back value."""
-    ok = cap.set(PROPS["zoom"], float(value))
-    got = float(cap.get(PROPS["zoom"]))
-    if abs(got - value) > TOLERANCE:
-        print(f"WARNING: zoom: asked {value:g}, driver reads back {got:g}" + ("" if ok else " (rejected)"))
-    else:
-        print(f"zoom {got:g}")
-    return got
-
-
-def load_camera_json(path):
-    path = Path(path) if path else None
-    return json.loads(path.read_text()) if path and path.is_file() else {}
-
-
-def measure_baseline_w(cap, board, path=CAMERA_CONFIG, settle_s=ZOOM_SETTLE_S, frames=BASELINE_FRAMES,
-                       clock=time.monotonic):
-    """Set zoom 100, let it settle, take the median edge width over `frames` frames, store it in camera.json
-    as edge_w_1x (rest of the file kept), and put the zoom back. RigError if no marker edges were measured."""
-    from scripts.check_rig import RigError, _find_markers, _gray, edge_width
-    z0 = float(cap.get(PROPS["zoom"]))
-    try:
-        set_zoom(cap, 100)
-        deadline = clock() + settle_s
-        while clock() < deadline:     # keep reading so the driver's buffer doesn't hand us a stale frame
-            cap.read()
-        ws = []
-        for _ in range(frames):
-            ok, f = cap.read()
-            if not ok or f is None:
-                continue
-            gray = _gray(f)
-            found = _find_markers(gray)
-            w = edge_width(gray, {k: found[k] for k in found if k in board.markers})[0]
-            if w is not None:
-                ws.append(w)
-        if not ws:
-            raise RigError("no marker edges measured at zoom 100; is the board in view and lit?")
-    finally:
-        cap.set(PROPS["zoom"], z0)
-    w = float(sorted(ws)[len(ws) // 2])
-    data = load_camera_json(path)
-    data["edge_w_1x"] = round(w, 4)
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n")
-    print(f"edge_w_1x = {w:.3f} px (median of {len(ws)} frames at zoom 100) -> {path}")
-    return w
-
-
-def apply_config(cap, path):
-    """apply_settings from a camera.json. A missing file is reported, not an error."""
-    if path is None:
-        return []
-    path = Path(path)
-    if not path.is_file():
-        print(f"no camera settings at {path.name}; driver defaults (run camera_settings.py save)")
-        return []
-    data = json.loads(path.read_text())
-    props = dict(data["props"])
-    if "zoom" in props and not data.get("zoom_explicit"):
-        del props["zoom"]
-        print(f"camera.json zoom not applied (not set with --zoom); zoom stays at {float(cap.get(PROPS['zoom'])):g}")
-    return apply_settings(cap, props)
-
-
-def save(index=1, size=DEFAULT_SIZE, path=CAMERA_CONFIG, factory=cv2.VideoCapture, zoom=None):
-    from scripts.check_rig import open_camera   # lazy: check_rig imports this module
-    # settings_path=None: read the camera as it is, don't re-apply an older file first
-    cap = open_camera(index, factory, size=size, settings_path=None)
-    try:
-        if zoom is not None:
-            set_zoom(cap, zoom)
-        props = read_settings(cap)
-        data = {"camera": index, "backend": "DSHOW", "size": list(size), "props": props}
-        if zoom is None:
-            del props["zoom"]             # read back, not chosen: don't let a later open reset it
-        else:
-            data["zoom_explicit"] = True  # props["zoom"] is the read-back value of the --zoom asked for
-    finally:
-        cap.release()
-    path = Path(path)
-    if "edge_w_1x" in load_camera_json(path):     # measured separately (baseline-w); a re-save keeps it
-        data["edge_w_1x"] = load_camera_json(path)["edge_w_1x"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n")
-    print(f"saved {path}")
-    for name, v in data["props"].items():
-        print(f"  {name} = {v:g}")
-    return data
-
 
 def main(argv):
-    from scripts.check_rig import _size_arg
+    from assemvio.camera import _size_arg
     ap = argparse.ArgumentParser(prog="camera_settings.py", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sp = sub.add_parser("save", help="read the camera's properties into config/camera.json")

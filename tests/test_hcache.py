@@ -7,9 +7,9 @@ import numpy as np
 
 from assemvio.board import Board
 from assemvio.hcache import MAX_ZONE_SHIFT_MM, HomographyCache, zone_shift_mm
-from scripts import check_rig
-from scripts.check_rig import render_overlay, rig_report, run_live
-from scripts.make_paper_board import board_dict
+from assemvio.vision import rig
+from assemvio.vision.rig import render_overlay, rig_report, run_live
+from assemvio.vision.paper_board import board_dict
 from tests.test_check_rig import board_px, warped_page
 from tests.test_check_rig_live import FakeCap, bgr, capture
 
@@ -157,7 +157,7 @@ class OverlayAndLiveTest(unittest.TestCase):
         self.assertFalse(has_orange(render_overlay(page, self.board, good)))
         out = render_overlay(frame, self.board, cached)
         self.assertTrue(has_orange(out))
-        side = round(self.board.height_mm * check_rig.PANEL_PX_PER_MM)
+        side = round(self.board.height_mm * rig.PANEL_PX_PER_MM)
         self.assertGreater(out[:, -2 * side:].mean(), 100)    # the warped board is still drawn, not black
 
     def test_run_live_keeps_h_through_a_dropout_and_prints_the_warning(self):
@@ -165,13 +165,13 @@ class OverlayAndLiveTest(unittest.TestCase):
         frames = [page, covered(page), moved(page, 15)]
         ticks = iter([0.0, 1.1, 2.2])     # one per frame, a second apart: a report on every frame
         keys = iter([0, 0, ord("q")])
-        seen, real = [], check_rig.rig_report
-        check_rig.rig_report = lambda img, board, **k: seen.append(real(img, board, **k)) or seen[-1]
+        seen, real = [], rig.rig_report
+        rig.rig_report = lambda img, board, **k: seen.append(real(img, board, **k)) or seen[-1]
         try:
             _, out = capture(run_live, FakeCap(frames), self.board, show=lambda i: None, key=lambda: next(keys),
                              clock=lambda: next(ticks), out_dir=Path("."), stamp=lambda: "x")
         finally:
-            check_rig.rig_report = real
+            rig.rig_report = real
         self.assertEqual([r["h_cached"] for r in seen], [False, True, False])
         self.assertIn("H cached", out)
         self.assertRegex(out, r"WARNING.*mm")

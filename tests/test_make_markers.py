@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from assemvio.board import ARUCO_DICT, Board
-from scripts.make_markers import DPI, build_page, write_pdf
+from assemvio.vision.markers import DPI, build_page, write_pdf
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "board.json"
 PX_PER_MM = DPI / 25.4
