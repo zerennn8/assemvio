@@ -196,16 +196,6 @@ class ViewGateTests(unittest.TestCase):
         first, _ = self.assess_still(small)
         self.assertEqual(first.reason, "Camera zoomed out: fix zoom")
 
-    def test_a_baseline_edge_width_turns_marker_scale_into_effective_scale(self):
-        # rho_eff = rho * baseline_w / w (rig.rig_report): a digital zoom adds pixels without detail.
-        from assemvio.vision.rig import edge_width, _find_markers
-        frame = page_frame()
-        w, _ = edge_width(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), _find_markers(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)))
-        clock = Clock()
-        gate = ViewGate(BOARD, clock=clock, baseline_w=w * 0.2)    # 11.8 px/mm * 0.2 = 2.35 effective
-        self.assertTrue(gate.assess(frame).zoomed_out)
-        self.assertFalse(ViewGate(BOARD, clock=Clock(), baseline_w=w).assess(frame).zoomed_out)
-
     def test_dim_paper_is_reported_but_does_not_block(self):
         # LX-5: paper reading ~75 needs a gain of 2.5 (limit 2.2): colour will abstain; the status bar says so.
         dim = (page_frame() * 0.3).astype(np.uint8)

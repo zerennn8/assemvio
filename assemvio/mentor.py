@@ -20,6 +20,7 @@ cost another call to say the same thing.
 """
 import hashlib
 import logging
+import os
 import time
 from dataclasses import dataclass, replace
 
@@ -230,16 +231,26 @@ def _edge_width(blob, e):
     return best
 
 
-# Effective px per board mm the camera must give (builder, Oct 28): rig.MIN_RHO_EFF, the same bar check_rig
-# holds the rig to. Copied, not imported: vision.rig pulls in the camera stack the tests don't need here.
-MIN_PX_PER_MM = 3.3
+# Apparent marker px per board mm the camera must give (Oct 30, from frames/, docs/PERF.md): zoomed-out frames
+# read 1.95 and correctly zoomed ones 4.90, so the bar is their midpoint. The old bar (3.3) was on the
+# edge-width-corrected value, which reads ~3.3 when the zoom is right: no headroom. ASSEMVIO_MIN_PX_PER_MM overrides.
+MIN_PX_PER_MM = 3.425   # (1.95 + 4.90) / 2
+MIN_PX_ENV = "ASSEMVIO_MIN_PX_PER_MM"
 ZOOMED_OUT = "Camera zoomed out: fix zoom"
 
 
+def _min_px_per_mm():
+    try:
+        return float(os.environ[MIN_PX_ENV])
+    except (KeyError, ValueError):
+        return MIN_PX_PER_MM
+
+
 def marker_px_per_mm(gray, found, board, baseline_w=None):
-    """Camera px per board mm from the markers' own size: mean side in px over marker_size_mm. With
-    baseline_w (edge width at zoom 100, camera.json's edge_w_1x) it is scaled by baseline_w / w, the
-    rig_report rho_eff: a digital zoom adds pixels without detail, and w grows with it."""
+    """Camera px per board mm from the markers' own size: mean side in px over marker_size_mm (apparent).
+    With baseline_w (edge width at zoom 100, camera.json's edge_w_1x) it is scaled by baseline_w / w, the
+    rig_report rho_eff: a digital zoom adds pixels without detail, and w grows with it. The gate does not use
+    that correction; scripts/zoom_report.py prints both."""
     sides = [np.linalg.norm(c[(i + 1) % 4] - c[i]) for c in found.values() for i in range(4)]
     rho = float(np.mean(sides)) / board.marker_size_mm
     if baseline_w:
@@ -254,10 +265,9 @@ class ViewGate:
     """Is this frame worth a SAM call? Still for still_s, all markers visible, paper patch readable, the
     terminal block found, no hand. The cheap test runs first: the rest only once the view has settled."""
 
-    def __init__(self, board, block=None, still_s=STILL_S, clock=time.monotonic, baseline_w=None,
-                 min_px_per_mm=MIN_PX_PER_MM):
+    def __init__(self, board, block=None, still_s=STILL_S, clock=time.monotonic, min_px_per_mm=None):
         self.board, self.block, self.still_s = board, block or Block.load(), still_s
-        self.baseline_w, self.min_px_per_mm = baseline_w, min_px_per_mm
+        self.min_px_per_mm = _min_px_per_mm() if min_px_per_mm is None else min_px_per_mm
         self.stillness = Stillness(clock=clock)
 
     def assess(self, frame):
@@ -267,7 +277,7 @@ class ViewGate:
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         markers = {}
         n, H_board2img = find_board(gray, self.board, markers)
-        px = marker_px_per_mm(gray, markers, self.board, self.baseline_w) if H_board2img is not None else None
+        px = marker_px_per_mm(gray, markers, self.board) if H_board2img is not None else None
         zoomed_out = px is not None and px < self.min_px_per_mm
         norm = pose = why = gains = None
         if H_board2img is not None:
