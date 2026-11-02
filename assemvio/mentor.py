@@ -27,6 +27,7 @@ import cv2
 import numpy as np
 
 from .answer import NOT_SURE, build_context
+from .events import log_event
 from .block import Block, BlockUnsure, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
@@ -332,6 +333,7 @@ class Mentor:
         line identical to one being said right now is dropped (LX-4)."""
         if self.speech is None:
             self.message = text
+            log_event("speak", self.step.id if hasattr(self, "k") else None, text=text)
             self.speak(text)
             return
         step_id = self.step.id
@@ -349,6 +351,7 @@ class Mentor:
             lines.append((text, instruction, step_id))
         said = " ".join(seen[0] for seen in lines)
         self.message = said   # on screen at once: what the worker is about to hear
+        log_event("speak", self.step.id if hasattr(self, "k") else None, text=text)
         # speak() mutes the mic itself (voice/mic_state), on whichever thread says it
         self.speech.submit("speak", lambda: self.speak(said), step_id=step_id, data=lines)
 
@@ -430,6 +433,7 @@ class Mentor:
     def key(self, ch):
         if self.done:
             return
+        log_event("key", self.step.id, key=ch)
         if ch == "c":
             self._confirm()
         elif ch == "n" and self.step.verification == "human":
@@ -479,6 +483,7 @@ class Mentor:
         self.wanted = False
         stamp = {"step_id": self.step.id, "frame_id": frame_id(frame), "t_monotonic": self.clock()}
         self.cue()   # returns at once; the tick plays while SAM runs
+        log_event("check", self.step.id, frame_id=stamp["frame_id"])
         if self.jobs is not None:
             frame = frame.copy()   # the camera may reuse its buffer while the worker reads this one
             self.status = f"step {self.step.id}: checking"
@@ -547,6 +552,7 @@ class Mentor:
         sam = {s: o.part for s, o in look.sam.occupied.items()}
         colour = {s: o.part for s, o in look.colour.occupied.items()}
         log.info("step %d check: %s (%s) SAM %s colour %s", self.step.id, v.state, v.reason, sam, colour)
+        log_event("verdict", self.step.id, state=v.state, reason=v.reason, errors=v.errors, missing=v.missing)
         self.status = f"step {self.step.id}: {v.state} ({v.reason})"
         if v.state in ("FAIL", "INCOMPLETE") and self._ahead(look, v):
             return v

@@ -18,9 +18,11 @@ Readers: `assemvio.shift_report.event_stats(read_events(path))` gives verdict co
 time per step, and mistakes caught, per `session_id`. `scripts/blind_eval.py summary eval/nov2.csv --events
 logs/events.jsonl` joins the human-labelled CSV to the log on step id and wall time.
 
-## Lines to add (not added yet)
+## Hook lines (added in WU-1)
 
-`mentor.py` and `scripts/mentor_demo.py` are off limits for this change. These are the exact lines to add.
+These lines are in. `scripts/mentor_demo.py` calls `events.start_session(ROOT / "logs")` instead of the
+single file below, so each run writes `logs/<session_id>.jsonl`. The ask-cancel line sits in the demo loop
+(`assemvio/vision/mentor_view.run`), where the Esc handler now lives.
 
 `scripts/mentor_demo.py`, once at startup, before `mentor.start()`:
 
