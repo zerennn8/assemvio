@@ -104,7 +104,6 @@ def draw_message(out, text):
 ENTER, ESC, BACKSPACE = (10, 13), 27, 8
 NO_KEY = (-1, 255)   # cv2.waitKey(1) & 0xFF is 255 with no key; fakes return -1
 
-
 def _step_id(mentor):
     """The current step's id, for tagging jobs; None for a mentor without a plan (tests' fakes)."""
     try:
@@ -118,13 +117,15 @@ def _step_id(mentor):
 VOICE_KEYS = {"CHECK": "n", "REPEAT": "r", "CONFIRM": "c", "QUIT": "q"}
 
 
-def heard_keys(intent, transcript, typing):
+def heard_keys(intent, transcript, typing, learning=False):
     """The keys one heard utterance presses, given what is being typed now. While a question, narration or
     answer is being typed, the transcript is text, like typed letters: a spoken "check" is not a command
     then. A key is an int; ("text", s) appends s to what is being typed, and is dropped if nothing is."""
+    kind = getattr(intent.kind, "value", intent.kind)
+    if kind == "DONE_TEACHING":   # ends the narration like Enter; anywhere else it is ignored (PL-2)
+        return [ENTER[0]] if typing is not None and learning else []
     if typing is not None:   # learn narration (and a question or answer) takes the words, as it takes keys
         return [("text", transcript)]
-    kind = getattr(intent.kind, "value", intent.kind)
     if kind in VOICE_KEYS:
         return [ord(VOICE_KEYS[kind])]
     if kind == "LEARN":   # L, then the words after "learn" start the narration; Enter still ends it
@@ -209,7 +210,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             if not voiced:
                 heard = voice.take()
                 if heard is not None:
-                    voiced.extend(heard_keys(*heard, typing))
+                    voiced.extend(heard_keys(*heard, typing, learning))
             if voiced:
                 k = voiced.pop(0)
         if isinstance(k, tuple):   # heard text: into whatever is being typed, else nowhere
@@ -251,6 +252,9 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             mentor.cancel()   # Esc during a job cancels it (P4-3); Esc with nothing running quits
             if jobs.cancel_kinds(("learn_look", "learn_compile")) and learner is not None:
                 learner.cancel()
+            continue
+        if k == ESC and getattr(mentor, "wanted", False) and hasattr(mentor, "cancel"):
+            mentor.cancel()   # PL-1: an n press still waiting for a clear view; the next Esc quits
             continue
         if k in (ord("q"), ESC):
             return 0

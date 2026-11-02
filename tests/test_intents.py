@@ -100,7 +100,7 @@ class TestParse(unittest.TestCase):
     def test_kind_names_are_stable_strings(self):
         # The mentor and logs compare these as strings; renaming one is an interface change.
         self.assertEqual([k.value for k in Kind],
-                         ["CHECK", "REPEAT", "CONFIRM", "LEARN", "QUESTION", "NONE"])
+                         ["CHECK", "REPEAT", "CONFIRM", "DONE_TEACHING", "LEARN", "QUESTION", "NONE"])
 
     def test_intent_is_hashable_and_defaults_to_empty_text(self):
         self.assertEqual(Intent(CHECK), Intent(CHECK, ""))

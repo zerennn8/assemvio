@@ -3,6 +3,8 @@
     CHECK     the whole utterance is "check", "done" or "check it"
     REPEAT    the whole utterance is "repeat" or "say that again"
     CONFIRM   the whole utterance is "confirm" or "confirmed"
+    DONE_TEACHING  the whole utterance is "done teaching": ends learn narration like Enter (PL-2); the frame
+              loop ignores it anywhere else
     LEARN     the first word is "learn"; text = everything after it (the narration), as spoken
     QUESTION  the first word is what/why/how/where/which/is/does, or it ends with "?"; text = the transcript
     NONE      anything else
@@ -23,6 +25,7 @@ class Kind(str, Enum):
     CHECK = "CHECK"
     REPEAT = "REPEAT"
     CONFIRM = "CONFIRM"
+    DONE_TEACHING = "DONE_TEACHING"
     LEARN = "LEARN"
     QUESTION = "QUESTION"
     NONE = "NONE"
@@ -42,6 +45,7 @@ COMMANDS = {
     ("say", "that", "again"): Kind.REPEAT,
     ("confirm",): Kind.CONFIRM,
     ("confirmed",): Kind.CONFIRM,
+    ("done", "teaching"): Kind.DONE_TEACHING,
 }
 QUESTION_WORDS = {"what", "why", "how", "where", "which", "is", "does"}
 

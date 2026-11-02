@@ -526,6 +526,8 @@ class SpeechLaneTests(unittest.TestCase):
         m.key("n")
         m.frame(FRAME, READY)
         self.assertTrue(sam_started.wait(1.0))
+        self.speech.drain(2.0)   # PL-1: n says "Checking." first
+        spoke.clear()
         t0 = time.perf_counter()
         m.key("r")   # repeat the instruction while SAM is busy
         deadline = time.perf_counter() + 1.0
