@@ -66,6 +66,9 @@ verdict states, plan schema and validation, learn mode (look + narration to plan
 the two-lane worker so the camera window never waits on a model, the budget ledger and response caches, the
 event log and shift report, the blind-eval scorer, and the offline test suite.
 
+The event log is wired into the demo: each run of `scripts/mentor_demo.py` writes `logs/<session_id>.jsonl`
+(format and hook points in [docs/EVENTS.md](docs/EVENTS.md)).
+
 ## Setup (Windows, PowerShell)
 
 ```powershell
