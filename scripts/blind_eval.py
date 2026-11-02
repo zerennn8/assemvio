@@ -17,6 +17,7 @@ These are the judge's measured rates for verifier.py's r_judge / a_judge placeho
 Rows hold steps and parts only, never who built.
 """
 import argparse
+import csv
 import sys
 from pathlib import Path
 
@@ -24,6 +25,43 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # so `python s
 from assemvio.blind_eval import EvalLog, join_events, read_log, report, summarize  # noqa: E402
 from assemvio.events import read_events  # noqa: E402
 from assemvio.shift_report import event_stats, format_event_stats  # noqa: E402
+
+
+def read_template(path):
+    """Rows (read_log's shape) from eval/blind_eval_template.csv once it is being filled in.
+
+    The template has one row per placement the novice made: round, step, planted (Y/N), mistake_type,
+    placed_terminal, placed_colour, verdict_on_screen, t_wall, notes. It has no "truth" column, so truth is
+    derived: a correct row (planted N) is its own truth; a planted row's truth is what the novice then placed
+    in the same round and step (the correct redo). Rows with no t_wall and no verdict are not run yet and are
+    left out. t_wall is the wall-clock time of the placement (ISO), the join key for --events. time_s is 0:
+    the template doesn't time placements (the event log does)."""
+    with open(path, newline="") as f:
+        raw = list(csv.DictReader(f))
+    placed = lambda r: f"{r['placed_colour'].strip().lower()} wire@{r['placed_terminal'].strip().upper()}"
+    rows = []
+    for i, r in enumerate(raw):
+        if not (r["t_wall"].strip() or r["verdict_on_screen"].strip()):
+            continue
+        truth = placed(r)
+        if r["planted"].strip().upper() == "Y":
+            redo = next((placed(q) for q in raw[i + 1:] if (q["round"], q["step"]) == (r["round"], r["step"])
+                         and q["planted"].strip().upper() == "N"), None)
+            if redo is None:
+                print(f"warning: round {r['round']} step {r['step']}: a planted row with no correct redo after it; "
+                      "its truth is unknown, row left out")
+                continue
+            truth = redo
+        rows.append({"timestamp": r["t_wall"].strip(), "step": int(r["step"]), "placed": placed(r), "truth": truth,
+                     "verdict": r["verdict_on_screen"].strip().upper(), "time_s": 0.0})
+    return rows
+
+
+def read_rows(path):
+    """read_log for the one-row-per-placement CSV `log` writes, read_template for the Nov 2 template."""
+    with open(path, newline="") as f:
+        header = next(csv.reader(f), [])
+    return read_template(path) if "planted" in header else read_log(path)
 
 
 def main(argv=None):
@@ -45,12 +83,12 @@ def main(argv=None):
     elif args.events:
         events = read_events(args.events)
         print(format_event_stats(event_stats(events)))
-        rows, unmatched = join_events(read_log(args.path), events)
+        rows, unmatched = join_events(read_rows(args.path), events)
         for r in unmatched:
             print(f"no logged verdict: step {r['step']} at {r['timestamp']}")
         print(report(summarize(rows)))
     else:
-        print(report(summarize(read_log(args.path))))
+        print(report(summarize(read_rows(args.path))))
     return 0
 
 
