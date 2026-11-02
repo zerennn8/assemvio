@@ -107,7 +107,7 @@ Pre-rename names still work with a deprecation warning (`assemvio/config_env.py`
 ## Tests (offline)
 
 ```powershell
-python -m unittest discover -v
+python -m pytest -q
 ```
 
 No camera, microphone, network or paid calls: tests are synthetic or replay cached responses.

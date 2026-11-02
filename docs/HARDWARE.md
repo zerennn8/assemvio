@@ -62,13 +62,38 @@ grows 1.8x. The sensor has more detail than the 1080-row output carries.
 margin. Only 250 is within 5% of its own 3.55. The margin shrinks by about 87 px per 50 zoom steps, so 300
 would leave the markers about 17 px from the frame edge.
 
-**Gate.** rho_eff 3.4 to 3.55 was below the earlier 4.0, so the default `MIN_RHO_EFF` is now **3.3**
-(builder's call). The margin is thin: the 3.39 re-measure clears it by 3%.
+**Rig check (`check_rig.py`), Oct 28.** rho_eff 3.4 to 3.55 was below the earlier 4.0, so `MIN_RHO_EFF`
+in `assemvio/vision/rig.py` is **3.3** (builder's call). This is still the bar `check_rig.py` holds the rig to.
+It is **superseded as the live zoom gate** (see below): the edge-width-corrected value reads about 3.3 when the
+zoom is right, so it left no headroom.
 
-**Zoom gate threshold from data.** When RightSight reset the zoom, the board read about **1.95 px/mm**
-(zoomed out); at the correct zoom it reads about **4.9 px/mm**. The two cluster far apart, so a gate threshold
-anywhere well between them separates "zoom was reset" from "zoom is right". Where exactly to set it is the
-builder's call.
+## Zoom gate (`ViewGate`, `assemvio/mentor.py`)
+
+> **Pending merge.** The gate described here is on branch `yellow-witness` (commit `a14f100`), not on `main`
+> yet. On `main` today, `ViewGate` still uses `MIN_PX_PER_MM = 3.3` on the edge-width-corrected value when
+> given `baseline_w`, has no environment override, and nothing re-applies the zoom.
+
+- **What it measures:** apparent marker px per board mm, `marker_px_per_mm(gray, markers, board)`: the mean
+  marker side in px over `marker_size_mm`. The gate calls it **without** `baseline_w`, so no edge-width
+  correction. `scripts/zoom_report.py` prints both the raw and the corrected value.
+- **Data behind it** (Oct 30, `frames/`, table in `docs/PERF.md`): zoomed-out frames read about **1.95 px/mm**
+  and correctly zoomed ones about **4.9 px/mm**.
+- **Threshold, as defined in code:**
+
+  ```python
+  MIN_PX_PER_MM = 3.425   # (1.95 + 4.90) / 2
+  MIN_PX_ENV = "ASSEMVIO_MIN_PX_PER_MM"
+  ```
+
+- **Override:** set `ASSEMVIO_MIN_PX_PER_MM` to a number. If it is unset or not a number, `MIN_PX_PER_MM` is used.
+  A `min_px_per_mm` passed to `ViewGate(...)` wins over both.
+- **When tripped:** the view is not ready with reason `"Camera zoomed out: fix zoom"`. The gate checks this
+  first, since no wait will fix it. A "check" asked for while zoomed out is refused, not queued. The status bar
+  shows `zoom <px/mm>`, and every change of the gate's state is logged with the px/mm.
+- **Auto re-apply** (`assemvio/zoomfix.py`, `ZoomRecovery`): told every frame whether the gate is tripped,
+  it re-applies `camera.json`'s zoom at most once every `REAPPLY_S = 5.0` s. After `MAX_FAILED = 3`
+  re-applies that did not clear the gate, it stops and says `"Camera zoomed out: check Logi auto-framing"`
+  (at most every `SAY_S = 10.0` s). Once the gate clears, the counters reset.
 
 ## Light and color
 
