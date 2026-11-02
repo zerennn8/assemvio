@@ -10,6 +10,29 @@ Measured Oct 28, 2026 on the paper board (`config/board_paper.json`), lamp on, L
 - UVC settings live in `config/camera.json` (untracked, per machine). `open_camera` applies them and
   warns on any read-back mismatch; none at this calibration.
 
+## Logi MeetUp: stop RightSight resetting the zoom
+
+The camera is a Logi MeetUp. Its RightSight auto-framing resets the zoom, which undoes the chosen zoom
+mid-session. Closing the Logi Sync app is not enough; its background services keep running. Disable them
+for the event from an **admin** PowerShell:
+
+```powershell
+foreach ($s in 'LogiSyncHandler','LogiSyncMiddleware','LogiSyncProxy') {
+    Stop-Service -Name $s -Force
+    Set-Service  -Name $s -StartupType Disabled
+}
+```
+
+**Restore after the event** (check each service's original startup type first with
+`Get-Service LogiSync* | Select Name, StartType` and put it back if it differs from Automatic):
+
+```powershell
+foreach ($s in 'LogiSyncHandler','LogiSyncMiddleware','LogiSyncProxy') {
+    Set-Service   -Name $s -StartupType Automatic
+    Start-Service -Name $s
+}
+```
+
 ## Height
 
 The camera was lowered from roughly 61 cm to roughly 30 cm. Measured from the markers at zoom 100:
@@ -41,6 +64,11 @@ would leave the markers about 17 px from the frame edge.
 
 **Gate.** rho_eff 3.4 to 3.55 was below the earlier 4.0, so the default `MIN_RHO_EFF` is now **3.3**
 (builder's call). The margin is thin: the 3.39 re-measure clears it by 3%.
+
+**Zoom gate threshold from data.** When RightSight reset the zoom, the board read about **1.95 px/mm**
+(zoomed out); at the correct zoom it reads about **4.9 px/mm**. The two cluster far apart, so a gate threshold
+anywhere well between them separates "zoom was reset" from "zoom is right". Where exactly to set it is the
+builder's call.
 
 ## Light and color
 
