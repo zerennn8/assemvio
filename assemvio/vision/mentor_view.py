@@ -212,6 +212,9 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             if jobs.cancel_kinds(("learn_look", "learn_compile")) and learner is not None:
                 learner.cancel()
             continue
+        if k == ESC and getattr(mentor, "wanted", False) and hasattr(mentor, "cancel"):
+            mentor.cancel()   # PL-1: an n press still waiting for a clear view; the next Esc quits
+            continue
         if k in (ord("q"), ESC):
             return 0
         if k in (ord("?"), ord("/")):   # / is ? without shift

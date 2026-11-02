@@ -393,8 +393,9 @@ class MentorTests(unittest.TestCase):
         self.run_frames(m)
         self.assertEqual(self.perceive.calls, 1)
 
-    def test_a_tick_starts_every_sam_call_and_nothing_is_said(self):
-        # Builder, Oct 29: a short tick, played in parallel with the SAM call, replaces the spoken "Checking.".
+    def test_a_tick_starts_every_sam_call_and_checking_is_said_once_on_n(self):
+        # Builder, Oct 29: a short tick, played in parallel with the SAM call. PL-1 (Nov 2): n also says
+        # "Checking." once, at the press, not per SAM call.
         m = self.make(split({"T2": "red wire"}, {}), look(T2="red wire"))
         m.key("n")
         self.run_frames(m)
@@ -403,7 +404,8 @@ class MentorTests(unittest.TestCase):
         for i, e in enumerate(self.events):
             if e == "SAM":
                 self.assertEqual(self.events[i - 1], "TICK")
-        self.assertNotIn("Checking.", self.events)
+        self.assertEqual(self.events.count("Checking."), 1)
+        self.assertLess(self.events.index("Checking."), self.events.index("TICK"))
 
     def test_clean_step_passes_in_one_look_and_says_the_next_step(self):
         # Builder, Oct 29: one SAM look + the colour cross-check replaces pass_frames = 3.
