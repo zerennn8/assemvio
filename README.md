@@ -37,7 +37,7 @@ Paid calls go through a budget ledger (`assemvio/budget.py`). No budget in `.env
 flowchart LR
     CAM[Overhead camera] --> GATE[View gate<br/>still, 4 markers, no hand, px/mm]
     GATE -->|changed or recheck| SAM[SAM 3.1 masks<br/>perception lane]
-    GATE --> COL[Colour witness<br/>red / blue / yellow]
+    GATE --> COL[Colour witness<br/>red / blue; yellow pending]
     SAM --> OBS[Observe<br/>wire ends to terminals]
     COL --> XC[Cross-check<br/>SAM vs colour]
     OBS --> XC
@@ -125,6 +125,9 @@ All TODO. No number goes here until it is measured on the real rig.
 | UNSURE on a mistake / on a correct step | TODO |
 | Time per step, median | TODO |
 | Speech start latency, p95 (real rig) | TODO |
+| Camera frame rate, 1080p YUY2 (real rig) | ~5 fps (1268 frames in ~255 s) |
+| Glimmer offline compile, first run | 102 s, 6.2 tok/s, plan validated by `Plan.from_dict` |
+| Glimmer offline compile, tuned | TODO |
 
 Small N is preliminary and will be labelled so. Synthetic frame-loop timings are in [docs/PERF.md](docs/PERF.md).
 
@@ -132,11 +135,19 @@ Small N is preliminary and will be labelled so. Synthetic frame-loop timings are
 
 - **Colour witness has a known bug:** on two blurred frames it reads a red smear about 4 to 6 mm left of the
   wire as a wire in T2. Pinned as an expected failure in `tests/test_colour.py`, not fixed.
-- **Camera runs at about 5 fps** on the real rig at 1920×1080, so a check lags the hand.
+- **Camera runs at about 5 fps** on the real rig: 1268 frames in about 255 s at 1920×1080 YUY2. A check lags the hand.
 - **One block type:** a single green pluggable terminal block. Other blocks need a new geometry file.
-- Colour sees only red, blue and yellow; black and green wires rest on SAM alone.
+- **Yellow detection is pending merge** (branch `yellow-witness`). On `main` the colour witness sees red and blue only.
+- **Green and black wires are unsupported by the colour witness:** the block body is green and the shroud is
+  black, so those hues can't be told apart from the block. Those wires rest on SAM alone.
+- **LED polarity demo is optional:** it may not appear in the demo video.
 - Can't see seating, crimp or torque (the worker confirms those), parts under parts, or internal defects.
 - Tracks steps, never people.
+
+## Credits
+
+- **Zeren Dang:** vision pipeline, verifier, learn mode, async loop, mentor.
+- **robinwcms:** Muse Voice Transcribe listener, Piper TTS integration.
 
 ## AI tools
 
