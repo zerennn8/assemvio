@@ -47,7 +47,8 @@ def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", pla
     out = cv2.resize(frame, (SHOW_W, max(1, round(frame.shape[0] * scale))))
     if block is not None and view.pose is not None and view.H_board2img is not None:
         draw_block(out, view, block, scale)
-    lines = [mentor.status, f"view: {view.reason}" + ("   Light too dim" if getattr(view, "dim", False) else ""),
+    lines = [mentor.status, f"view: {view.reason}" + ("   Light too dim" if getattr(view, "dim", False) else "")
+             + (f"   zoom {view.px_per_mm:.1f} px/mm" if getattr(view, "px_per_mm", None) is not None else ""),
              f"{status()}   n = check   c = confirm   r = repeat   ? = ask   L = learn   q = quit"]
     if question:
         lines.append(question)
@@ -135,7 +136,18 @@ def heard_keys(intent, transcript, typing, learning=False):
     return []
 
 
-def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, voice=None):
+def _log_gate(prev, view):
+    """Log the gate's state, with the zoom, whenever it changes. The countdown in "settling (0.4 s still)" is
+    not a change, so the reason is compared up to its bracket. Returns the new state."""
+    state = (bool(view.ready), bool(getattr(view, "zoomed_out", False)), view.reason.split(" (")[0])
+    if state != prev:
+        px = getattr(view, "px_per_mm", None)
+        log.info("gate: %s (%s)  zoom %s", "clear" if view.ready else "not ready", view.reason,
+                 "n/a" if px is None else f"{px:.2f} px/mm")
+    return state
+
+
+def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, voice=None, zoom=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
@@ -148,7 +160,10 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job.
 
     voice (voice/bridge.VoiceBridge, optional): on a frame with no key pressed, the next heard utterance
-    presses its keys (heard_keys), one per frame; a pressed key always goes first."""
+    presses its keys (heard_keys), one per frame; a pressed key always goes first.
+
+    zoom (zoomfix.ZoomRecovery, optional): told every frame whether the gate says zoomed out, it re-applies
+    camera.json's zoom. Every change of the gate's state is logged with the px/mm."""
     commands = {ord("n"): "n", ord("r"): "r", ord("c"): "c"}
     typing = None   # the question or narration so far, or None when not typing
     learning = False   # what is being typed: the narration (True) or a question (False)
@@ -157,6 +172,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     learn_no = []   # a learn look the worker didn't trust: this loop ends the narration it started on L
     learn_pending = []   # a finish that stopped for an answer: this loop starts asking
     voiced = []   # keys the last heard utterance still has to press
+    gate_state = None
 
     def looked(job):
         if job.error is not None or not job.result:
@@ -197,6 +213,9 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             learn_pending.clear()
             typing, learning, answering = "", False, True
         view = gate.assess(frame)
+        gate_state = _log_gate(gate_state, view)
+        if zoom is not None:
+            zoom.update(getattr(view, "zoomed_out", False))
         mentor.frame(frame, view)   # blocks while it speaks and SAM runs
         if typing is not None and on_typing:
             on_typing(typing)

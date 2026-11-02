@@ -38,9 +38,10 @@ from assemvio.jobs import Worker  # noqa: E402
 from assemvio.mentor import Mentor, ViewGate  # noqa: E402
 from assemvio.perf import TIMINGS  # noqa: E402
 from assemvio.plan import Plan  # noqa: E402
-from assemvio.camera import CAMERA_CONFIG, RigError, load_camera_json, open_camera  # noqa: E402
+from assemvio.camera import CAMERA_CONFIG, RigError, load_camera_json, open_camera, set_zoom  # noqa: E402
 from assemvio.vision.mentor_view import DEFAULT_PLAN, log, run  # noqa: E402
 from assemvio.vision.photo import SEG_PX_PER_MM, answer_crop, draw_terminal_debug, perceive  # noqa: E402
+from assemvio.zoomfix import ZoomRecovery  # noqa: E402
 from assemvio.vision.rig import DEBUG_DIR, DEFAULT_CONFIG, PHOTO_DIR  # noqa: E402
 
 
@@ -115,8 +116,13 @@ def main(argv=None):
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
     try:
-        return run(cap, ViewGate(board, block, baseline_w=load_camera_json(CAMERA_CONFIG).get("edge_w_1x")), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
-                   key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs, voice=voice)
+        zoom_saved = load_camera_json(CAMERA_CONFIG).get("props", {}).get("zoom")
+        recovery = None   # re-apply camera.json's zoom when the gate trips (at most once per 5 s)
+        if zoom_saved is not None:
+            recovery = ZoomRecovery(lambda: set_zoom(cap, zoom_saved), mentor._out)
+        return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
+                   key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs, voice=voice,
+                   zoom=recovery)
     finally:
         if listener is not None:
             listener.stop()
