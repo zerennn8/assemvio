@@ -334,20 +334,22 @@ class Oct30FixtureTests(unittest.TestCase):
         colour, _ = colour_observation(norm, pose, block, photo.SEG_PX_PER_MM)
         return Look(obs, colour)
 
-    def test_t3_is_unsure_and_never_red(self):
-        for path in FIXTURE_FRAMES:
+    def test_yellow_t3_is_read_by_both_witnesses(self):
+        # Nov 2: the colour witness's yellow range (H 20-35) missed this wire (H ~16), so T3 used to be UNSURE
+        # here. It now sees yellow at T3 and agrees with SAM. On the first frame colour also reads a red patch
+        # at T2 (SAM sees no wire there): that split stays UNSURE.
+        for path, unsure_expected in zip(FIXTURE_FRAMES, (["T2"], [])):
             with self.subTest(frame=path.name):
                 look = self.look_at(path)
                 self.assertEqual(look.sam.occupied["T3"].part, "yellow wire")   # the query's colour is kept
+                self.assertEqual(look.colour.occupied["T3"].part, "yellow wire")
                 observed, unsure = observed_map(look)
-                self.assertIn("T3", unsure)
-                self.assertNotIn("T3", observed)
-                self.assertNotEqual(observed.get("T3"), "red wire")
-                self.assertEqual({s: p for s, p in observed.items() if s in ("T1", "T8")},
-                                 {"T1": "red wire", "T8": "blue wire"})
+                self.assertEqual(unsure, unsure_expected)
+                self.assertEqual({s: p for s, p in observed.items() if s in ("T1", "T3", "T8")},
+                                 {"T1": "red wire", "T3": "yellow wire", "T8": "blue wire"})
 
-    def test_the_learner_asks_about_t3_and_saves_only_after_the_answer(self):
-        look = self.look_at(FIXTURE_FRAMES[1])
+    def test_the_learner_asks_about_the_split_t2_and_saves_only_after_the_answer(self):
+        look = self.look_at(FIXTURE_FRAMES[0])
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         said = []
@@ -355,9 +357,9 @@ class Oct30FixtureTests(unittest.TestCase):
                      path=Path(tmp.name) / "plan_learned.json")
         self.assertTrue(lr.start(object(), View(True, "clear")))
         self.assertTrue(lr.finish("").pending)
-        self.assertEqual(lr.question, "T3: I see a wire, not sure of colour. Type red/blue/yellow.")
+        self.assertEqual(lr.question, "T2: I see a wire, not sure of colour. Type red/blue/yellow.")
         self.assertFalse((Path(tmp.name) / "plan_learned.json").exists())
-        self.assertTrue(lr.answer("yellow"))
+        self.assertTrue(lr.answer("none"))
         done = lr.finish()
         self.assertEqual({p["slot"]: p["part"] for s in done.plan["steps"] for p in s["place"]},
                          {"T1": "red wire", "T3": "yellow wire", "T8": "blue wire"})
