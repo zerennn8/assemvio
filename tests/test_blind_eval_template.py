@@ -1,6 +1,7 @@
-"""eval/blind_eval_template.csv and its dry run through scripts/blind_eval.py summary --events.
+"""eval/blind_eval_template.csv and its dry run through scripts/blind_eval.py summary --round-logs.
 
-Synthetic events only: no camera, no SAM, no Spark. The synthetic log follows the Nov 2 schedule (rounds A-E)."""
+Synthetic events only: no camera, no SAM, no Spark. The synthetic logs follow the Nov 2 schedule (rounds A-E).
+A row joins the verdict event with the same position in its round's log file: order, not wall time."""
 import csv
 import io
 import json
@@ -33,34 +34,50 @@ VERDICTS = ["PASS", "FAIL", "PASS", "FAIL", "PASS", "PASS", "UNSURE", "PASS", "U
 START = datetime(2026, 11, 2, 10, 0, 0)
 
 
-def filled_rows():
-    """The template's rows with t_wall and verdict_on_screen filled in as the synthetic run."""
+def filled_rows(with_log_fields=False):
+    """The template's rows. By default exactly as the template has them (t_wall and verdict_on_screen blank: they
+    come from the log). with_log_fields=True also types in verdict_on_screen and t_wall, as an observer might."""
     with open(TEMPLATE, newline="") as f:
         rows = list(csv.DictReader(f))
-    for i, (r, v) in enumerate(zip(rows, VERDICTS)):
-        r["verdict_on_screen"] = v
-        r["t_wall"] = (START + timedelta(seconds=30 * i)).isoformat(timespec="milliseconds")
+    if with_log_fields:
+        for i, (r, v) in enumerate(zip(rows, VERDICTS)):
+            r["verdict_on_screen"] = v
+            r["t_wall"] = (START + timedelta(seconds=30 * i)).isoformat(timespec="milliseconds")
     return rows
 
 
-def write_csv(path, rows):
+def write_csv(path, rows, columns=COLUMNS):
     with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS)
+        w = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
 
 
-def write_events(path, rows, shift_s=0.4):
-    """A check then a verdict per row, in events.py's format, one session per round; verdict a little after t_wall."""
-    with open(path, "w") as f:
-        for i, r in enumerate(rows):
-            sid = f"session-{r['round']}"
-            t = datetime.fromisoformat(r["t_wall"]) + timedelta(seconds=shift_s)
-            for kind, dt, payload in (("check", -2.0, {"frame_id": f"f{i}"}),
-                                      ("verdict", 0.0, {"state": r["verdict_on_screen"], "errors": []})):
-                f.write(json.dumps({"t_wall": (t + timedelta(seconds=dt)).isoformat(timespec="milliseconds"),
-                                    "t_monotonic": 100.0 + 30 * i + dt, "session_id": sid, "step_id": int(r["step"]),
-                                    "kind": kind, "payload": payload}) + "\n")
+def event(kind, i, step, round_, payload, wall):
+    return json.dumps({"t_wall": wall.isoformat(timespec="milliseconds"), "t_monotonic": 100.0 + 30 * i,
+                       "session_id": f"session-{round_}", "step_id": step, "kind": kind, "payload": payload})
+
+
+def write_round_logs(directory, verdicts=VERDICTS, backwards=False):
+    """One JSONL per round (a check event, then a verdict event, per row of that round), as the mentor writes
+    them. Returns {round letter: path}. backwards writes each round's verdict times running backwards, so only
+    order can pair them with rows."""
+    per_round = {}
+    for i, ((letter, step, *_), v) in enumerate(zip(SCHEDULE, verdicts)):
+        per_round.setdefault(letter, []).append((i, step, v))
+    paths = {}
+    for letter, items in per_round.items():
+        paths[letter] = Path(directory) / f"round_{letter}.jsonl"
+        with open(paths[letter], "w") as f:
+            for n, (i, step, v) in enumerate(items):
+                wall = START + timedelta(seconds=(-30 * n if backwards else 30 * i))
+                f.write(event("check", i, step, letter, {"frame_id": f"f{i}"}, wall - timedelta(seconds=2)) + "\n")
+                f.write(event("verdict", i, step, letter, {"state": v, "errors": []}, wall) + "\n")
+    return paths
+
+
+def round_args(paths):
+    return ["--round-logs", *[f"{k}={v}" for k, v in paths.items()]]
 
 
 class TemplateTests(unittest.TestCase):
@@ -72,6 +89,7 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(len(rows), 16)
         self.assertEqual([(r["round"], int(r["step"]), r["planted"], r["mistake_type"], r["placed_terminal"],
                            r["placed_colour"]) for r in rows], SCHEDULE)
+        # verdict_on_screen and t_wall are optional: left blank, they are filled from the round's log
         self.assertTrue(all(r["verdict_on_screen"] == r["t_wall"] == r["notes"] == "" for r in rows))
         self.assertEqual(sum(r["planted"] == "Y" for r in rows), 6)
 
@@ -86,11 +104,11 @@ class TemplateTests(unittest.TestCase):
 
 
 class ReadTemplateTests(unittest.TestCase):
-    def filled(self):
+    def filled(self, with_log_fields=True, columns=COLUMNS):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         path = Path(d.name) / "filled.csv"
-        write_csv(path, filled_rows())
+        write_csv(path, filled_rows(with_log_fields), columns)
         return path
 
     def test_truth_is_the_plan_for_planted_rows_and_the_placement_for_correct_ones(self):
@@ -103,25 +121,33 @@ class ReadTemplateTests(unittest.TestCase):
         for r, (_, _, planted, *_rest) in zip(rows, SCHEDULE):
             self.assertEqual(r["placed"] != r["truth"], planted == "Y")
 
-    def test_unrun_rows_are_left_out(self):
+    def test_rows_with_neither_t_wall_nor_verdict_are_unrun_unless_all_are_asked_for(self):
         self.assertEqual(read_template(TEMPLATE), [])
+        every = read_template(TEMPLATE, include_unrun=True)
+        self.assertEqual(len(every), 16)
+        self.assertEqual([r["round"] for r in every], [c[0] for c in SCHEDULE])
+
+    def test_the_t_wall_and_verdict_columns_may_be_missing_altogether(self):
+        path = self.filled(False, columns=[c for c in COLUMNS if c not in ("t_wall", "verdict_on_screen")])
+        self.assertEqual(len(read_template(path, include_unrun=True)), 16)
 
 
-class DryRunTests(unittest.TestCase):
-    def run_summary(self):
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        csv_path, events = Path(d.name) / "run.csv", Path(d.name) / "events.jsonl"
-        rows = filled_rows()
-        write_csv(csv_path, rows)
-        write_events(events, rows)
+class RoundLogTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.csv = self.dir / "run.csv"
+        write_csv(self.csv, filled_rows())
+
+    def summary(self, *args):
         out = io.StringIO()
         with redirect_stdout(out):
-            code = main(["summary", str(csv_path), "--events", str(events)])
+            code = main(["summary", str(self.csv), *args])
         return code, out.getvalue()
 
-    def test_the_summary_prints_raw_counts_rates_and_unsure_apart_from_unknown(self):
-        code, text = self.run_summary()
+    def test_row_k_joins_the_kth_verdict_in_its_rounds_file(self):
+        code, text = self.summary(*round_args(write_round_logs(self.dir)))
         self.assertEqual(code, 0, text)
         self.assertIn("placements 16: real mistakes 6, correct 10", text)
         self.assertIn("caught 4, missed (PASS on a mistake) 1, false alarms 1", text)
@@ -129,7 +155,63 @@ class DryRunTests(unittest.TestCase):
         self.assertIn("UNSURE on a mistake 1, on a correct placement 1", text)
         self.assertIn("r_J = 4/6 = 0.667", text)
         self.assertIn("a_J = 1/10 = 0.100", text)
-        self.assertNotIn("no logged verdict", text)
+        self.assertNotIn("warning", text)
+
+    def test_order_joins_not_time(self):
+        # verdict times written backwards within each round: a time join would pair them wrongly
+        code, text = self.summary(*round_args(write_round_logs(self.dir, backwards=True)))
+        self.assertEqual(code, 0, text)
+        self.assertIn("r_J = 4/6 = 0.667", text)
+        self.assertIn("a_J = 1/10 = 0.100", text)
+
+    def test_the_log_wins_over_a_typed_verdict_and_the_difference_is_said(self):
+        rows = filled_rows(with_log_fields=True)
+        rows[1]["verdict_on_screen"] = "PASS"   # the log has FAIL there (row 2, A step 2)
+        write_csv(self.csv, rows)
+        code, text = self.summary(*round_args(write_round_logs(self.dir)))
+        self.assertIn("r_J = 4/6 = 0.667", text)
+        self.assertIn("warning: round A row 2: verdict_on_screen says PASS, the log says FAIL; using the log", text)
+
+    def test_a_round_whose_counts_differ_is_listed_side_by_side_and_skipped(self):
+        paths = write_round_logs(self.dir)
+        lines = paths["D"].read_text().splitlines()
+        paths["D"].write_text("\n".join(lines[:-2]) + "\n")   # D has 4 rows but only 3 verdicts now
+        code, text = self.summary(*round_args(paths))
+        self.assertEqual(code, 0, text)
+        self.assertIn("warning: round D: 4 rows but 3 verdicts; round skipped", text)
+        self.assertIn("1  step 1  red wire@T6", text)   # the side-by-side listing, row k on the left
+        self.assertIn("(no verdict)", text)
+        self.assertIn("placements 12: real mistakes 4, correct 8", text)   # D's 4 rows (2 mistakes) are out
+
+    def test_a_round_with_no_log_and_no_typed_verdicts_is_left_out(self):
+        paths = write_round_logs(self.dir)
+        del paths["E"]
+        code, text = self.summary(*round_args(paths))
+        self.assertIn("placements 13:", text)
+
+    def test_a_log_for_a_round_the_csv_does_not_have_is_said(self):
+        paths = write_round_logs(self.dir)
+        paths["Z"] = paths["A"]
+        _, text = self.summary(*round_args(paths))
+        self.assertIn("warning: --round-logs names round Z, which the CSV does not have", text)
+
+    def test_a_step_that_differs_from_the_events_step_is_said_but_still_joined(self):
+        paths = write_round_logs(self.dir)
+        lines = paths["A"].read_text().splitlines()
+        lines[1] = lines[1].replace('"step_id": 1', '"step_id": 9')   # A's first verdict
+        paths["A"].write_text("\n".join(lines) + "\n")
+        _, text = self.summary(*round_args(paths))
+        self.assertIn("warning: round A row 1: step 1 but the log's verdict is for step 9", text)
+        self.assertIn("placements 16:", text)
+
+    def test_a_template_with_events_and_no_round_logs_is_refused(self):
+        code, text = self.summary("--events", str(self.dir / "x.jsonl"))
+        self.assertEqual(code, 2)
+        self.assertIn("--round-logs", text)
+
+    def test_a_malformed_round_log_argument_is_refused(self):
+        with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
+            main(["summary", str(self.csv), "--round-logs", "A"])
 
     def test_the_blank_template_summarises_to_zero_without_crashing(self):
         out = io.StringIO()
