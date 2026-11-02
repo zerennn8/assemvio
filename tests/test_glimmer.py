@@ -32,6 +32,41 @@ class FakePost:
         return SimpleNamespace(status_code=self.status, text="model not found", json=lambda: body)
 
 
+class GlimmerThinkTests(unittest.TestCase):
+    """ASSEMVIO_GLIMMER_THINK -> Ollama's top-level `think` (docs.ollama.com/capabilities/thinking)."""
+    MSG = [{"role": "user", "content": "hi"}]
+
+    def sent(self, env=None, **kw):
+        post = FakePost("{}")
+        with mock.patch.dict(os.environ, env or {}, clear=False):
+            os.environ.pop("ASSEMVIO_GLIMMER_THINK", None) if env is None else None
+            glimmer.make_ask(post=post, **kw)(self.MSG)
+        return post.calls[0]["body"]
+
+    def test_the_default_is_low(self):
+        self.assertEqual(self.sent()["think"], "low")
+
+    def test_the_env_var_sets_the_level(self):
+        self.assertEqual(self.sent({"ASSEMVIO_GLIMMER_THINK": "high"})["think"], "high")
+
+    def test_true_and_false_are_booleans(self):
+        self.assertIs(self.sent({"ASSEMVIO_GLIMMER_THINK": "true"})["think"], True)
+        self.assertIs(self.sent({"ASSEMVIO_GLIMMER_THINK": "off"})["think"], False)
+
+    def test_default_sends_no_think_field_so_the_model_decides(self):
+        self.assertNotIn("think", self.sent({"ASSEMVIO_GLIMMER_THINK": "default"}))
+
+    def test_the_argument_beats_the_env_var(self):
+        self.assertEqual(self.sent({"ASSEMVIO_GLIMMER_THINK": "high"}, think="medium")["think"], "medium")
+
+    def test_an_argument_equal_to_the_default_still_beats_the_env_var(self):
+        self.assertEqual(self.sent({"ASSEMVIO_GLIMMER_THINK": "high"}, think="low")["think"], "low")
+
+    def test_a_think_field_is_a_request_option_not_a_model_option(self):
+        body = self.sent()
+        self.assertNotIn("think", body["options"])
+
+
 class GlimmerAskTests(unittest.TestCase):
     def test_compile_plan_through_glimmer_gives_the_demo_plan(self):
         post = FakePost(json.dumps(DEMO))
