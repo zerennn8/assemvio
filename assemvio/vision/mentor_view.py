@@ -2,12 +2,14 @@
 
 Moved verbatim from scripts/ in the Assemvio rename; bodies unchanged."""
 import logging
+from collections import deque
 from pathlib import Path
 import cv2
 import numpy as np
 from assemvio import hardware
 from assemvio.geometry import board_to_image
 from assemvio.perf import TIMINGS
+from assemvio.voice.intents import Kind
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -102,6 +104,26 @@ def draw_message(out, text):
 
 ENTER, ESC, BACKSPACE = (10, 13), 27, 8
 
+# Voice commands that act like a key, only when nothing is being typed (as n / r / c do).
+VOICE_KEYS = {Kind.CHECK: "n", Kind.REPEAT: "r", Kind.CONFIRM: "c"}
+
+
+class IntentInbox:
+    """Hands intents from the voice Listener's thread to the frame loop. Pass on_intent to Listener(...) and
+    the inbox to run(voice=...). A deque: append and popleft are thread-safe, so no lock."""
+
+    def __init__(self):
+        self._q = deque()
+
+    def on_intent(self, intent, transcript=None, t=None):
+        self._q.append(intent)
+
+    def drain(self):
+        out = []
+        while self._q:
+            out.append(self._q.popleft())
+        return out
+
 
 def _step_id(mentor):
     """The current step's id, for tagging jobs; None for a mentor without a plan (tests' fakes)."""
@@ -111,7 +133,7 @@ def _step_id(mentor):
         return None
 
 
-def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None):
+def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, voice=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
@@ -121,7 +143,11 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     Returns 0 on q / Esc (Esc while a job runs cancels it instead), 1 if the camera stops.
 
     jobs (assemvio/jobs.Worker, the mentor's too): learn's look and compile run on it, and each frame polls it
-    first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job."""
+    first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job.
+
+    voice (IntentInbox, optional): drained once per frame, before the key. "check" / "repeat" / "confirm"
+    act as n / r / c when nothing is being typed; "done teaching" ends the narration like Enter, only while
+    narrating; every other intent, and any of them while typing, is ignored here."""
     commands = {ord("n"): "n", ord("r"): "r", ord("c"): "c"}
     typing = None   # the question or narration so far, or None when not typing
     learning = False   # what is being typed: the narration (True) or a question (False)
@@ -177,6 +203,13 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                         prompt="Narration" if learning else "Answer" if answering else "Q",
                         plan_lines=learner.showing if learner else None,
                         question=getattr(learner, "question", None) if answering else None))
+        for intent in (voice.drain() if voice is not None else ()):
+            if intent.kind == Kind.DONE_TEACHING:
+                if typing is not None and learning:   # anywhere else: ignored (PL-2)
+                    compile_now(typing)
+                    typing, learning = None, False
+            elif typing is None and intent.kind in VOICE_KEYS:
+                mentor.key(VOICE_KEYS[intent.kind])
         k = key()
         if typing is not None:
             if k in ENTER:

@@ -27,6 +27,7 @@ PROMPTS = (   # cycled in order; the expected kind is what parse() should return
     ("confirmed", Kind.CONFIRM),
     ("what goes in terminal two?", Kind.QUESTION),
     ("learn red wire into terminal one", Kind.LEARN),
+    ("done teaching", Kind.DONE_TEACHING),
 )
 
 
