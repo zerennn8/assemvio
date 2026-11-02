@@ -65,6 +65,10 @@ HAND_MIN_MM2 = 400
 
 PROBLEMS = {"FAIL", "INCOMPLETE", "UNKNOWN", "UNSURE"}
 
+# PL-1: the moment n (or voice "check") is pressed, before the view settles or SAM starts, the worker sees and
+# hears that it was taken. Shown with an ellipsis (still going), said as a plain word (TTS reads "…" oddly).
+CHECKING_SHOWN, CHECKING_SAID = "Checking…", "Checking."
+
 
 # ---------------------------------------------------------------- words
 
@@ -328,7 +332,8 @@ class Mentor:
     def _out(self, text, instruction=False):
         """Say text. With a speech lane (P4b-3), lines still queued are never dropped: they and this one
         become one utterance, in order, each said once. The only line replaced is a queued instruction for
-        an older step: that step is over, so its instruction is stale. A line already being said finishes, and a
+        an older step: that step is over, so its instruction is stale (and a queued "Checking.", once any
+        other line follows it). A line already being said finishes, and a
         line identical to one being said right now is dropped (LX-4)."""
         if self.speech is None:
             self.message = text
@@ -343,6 +348,8 @@ class Mentor:
             for line, was_instruction, sid in job.data:
                 if was_instruction and sid != step_id:
                     continue
+                if line == CHECKING_SAID and text != CHECKING_SAID:
+                    continue   # PL-1: not said yet and the answer is here, so "Checking." is stale
                 if line not in (seen[0] for seen in lines):
                     lines.append((line, was_instruction, sid))
         if text not in (seen[0] for seen in lines):
@@ -437,6 +444,8 @@ class Mentor:
         elif ch == "n":
             self.wanted, self.rechecks = True, 0
             self.status = f"step {self.step.id}: waiting for a clear view"
+            self._out(CHECKING_SAID)
+            self.message = CHECKING_SHOWN   # until the verdict's words (or Esc) replace it
         elif ch == "r":
             # Repeat what matters now: the problem if the last check found one, else the instruction.
             self._out(self.say(self.step, self.last if self.last and self.last.state in PROBLEMS else None))
@@ -492,17 +501,19 @@ class Mentor:
         return self._stamped(look, stamp)
 
     def cancel(self):
-        """Esc during a job: the SAM check and any Spark answer in flight are cancelled and their results
-        discarded. Press n to check again. True if anything was cancelled."""
-        if self.jobs is None:
-            return False
-        hit = self.jobs.cancel_kinds(("sam", "spark"))
+        """Esc during a job, or while an n press still waits for a clear view: the SAM check and any Spark
+        answer in flight are cancelled and their results discarded, and "Checking…" leaves the screen. Press n
+        to check again. True if anything was cancelled."""
+        hit = self.jobs.cancel_kinds(("sam", "spark")) if self.jobs is not None else []
+        waiting = self.wanted
         self.pending = None
-        if hit:
+        if hit or waiting:
             self.wanted = False
             self.status = f"step {self.step.id}: check cancelled, press n"
-            log.info("cancelled jobs %s", hit)
-        return bool(hit)
+            if self.message == CHECKING_SHOWN:
+                self.message = ""
+            log.info("cancelled jobs %s%s", hit, " (and a check waiting for a clear view)" if waiting else "")
+        return bool(hit) or waiting
 
     def _looked(self, job, stamp):
         """on_done for a SAM job, on the camera loop's thread."""
