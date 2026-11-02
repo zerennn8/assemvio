@@ -1,22 +1,70 @@
 # Assemvio
 
-**Show it once, and your new hire builds it right.** An expert wires a job once while talking; Assemvio turns
-the narration into an approved, executable step plan. A new hire then builds with a voice in their ear while
-an overhead camera checks every wire: which terminal, which colour, whether the step is done. Code decides
-(slot membership, the per-slot belief tracker, PASS / FAIL / UNKNOWN / VERIFYING / INCOMPLETE); models only
-judge and explain (SAM 3.1 masks, Muse Spark wording and second opinions). When the evidence isn't good
-enough it says "not sure" instead of guessing, and a FAIL or UNKNOWN step can't be skipped with "next".
+**Show it once, and your new hire builds it right.**
 
-## Hardware
+An expert wires a terminal block once while talking. Assemvio turns that into a step plan. A new hire then
+builds it with a voice in their ear while an overhead camera checks every wire: which terminal, which colour,
+whether the step is done. When the evidence isn't good enough, it says "not sure" instead of guessing.
 
-- Overhead USB webcam, 1920×1080 (measured rig: camera index 1, DirectShow, ~32 cm up, zoom 250; see
-  [docs/HARDWARE.md](docs/HARDWARE.md))
-- Diffused desk lamp
-- The paper board: one Letter page printed at 100 % (`markers/paper_board.pdf`), taped flat
-- Green pluggable terminal block, 0.2 in pitch (`config/terminal_block.json`)
-- Coloured hook-up wire: red, black, blue, green, yellow
-- Earbuds or a headset with a mic (voice), set as the default devices
-- Optional: a 16 GB GPU to compile plans locally with Muse Glimmer ([docs/GLIMMER.md](docs/GLIMMER.md))
+![Demo GIF: TODO](docs/demo.gif)
+<!-- TODO: record the demo and save it as docs/demo.gif -->
+
+## The verifier decides, Spark explains
+
+Every PASS / FAIL / UNSURE comes from deterministic code: set differences against the plan's expected state,
+terminal membership from wire ends, a per-terminal belief tracker, and a cross-check between two witnesses
+(SAM 3.1 masks and a colour threshold). Same frame in, same verdict out.
+
+Muse Spark never sets a verdict. It compiles the expert's narration into a plan (which code then validates
+with `Plan.from_dict`) and answers the worker's questions about the last look. Nothing it says changes a
+verdict. Step instructions are code templates today (`say_instruction` in `assemvio/mentor.py`). A FAIL or UNSURE step can't be skipped with "next".
+
+## Models
+
+| Model | Provider | Used for | Where |
+|---|---|---|---|
+| SAM 3.1 | Meta (API) | Wire masks on a checked frame | `assemvio/perceive.py` |
+| Muse Spark | Meta (API) | Plan compile from narration, spoken answers | `assemvio/spark.py`, `assemvio/compile_text.py`, `assemvio/answer.py` |
+| Muse Voice Transcribe | Meta (API) | Worker's voice commands (realtime endpointing) | `assemvio/voice/listener.py` |
+| Muse Glimmer | Meta, open weights (Apache-2.0) | Optional local plan compiler via Ollama | `assemvio/glimmer.py`, [docs/GLIMMER.md](docs/GLIMMER.md) |
+| Piper TTS | Not Meta (open source, GPL-3.0) | Offline speech; default voice `en_US-ljspeech-medium` (public domain) | `assemvio/tts_piper.py` |
+
+Paid calls go through a budget ledger (`assemvio/budget.py`). No budget in `.env` means zero calls.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    CAM[Overhead camera] --> GATE[View gate<br/>still, 4 markers, no hand, px/mm]
+    GATE -->|changed or recheck| SAM[SAM 3.1 masks<br/>perception lane]
+    GATE --> COL[Colour witness<br/>red / blue / yellow]
+    SAM --> OBS[Observe<br/>wire ends to terminals]
+    COL --> XC[Cross-check<br/>SAM vs colour]
+    OBS --> XC
+    PLAN[Approved plan<br/>expected state E_k] --> XC
+    XC --> V{Verdict<br/>PASS / FAIL / UNSURE}
+    V --> SAY[Words<br/>code template]
+    SAY --> TTS[Piper TTS<br/>speech lane]
+    MIC[Mic] --> VT[Voice Transcribe] --> INT[Fixed keyword intents]
+    INT -->|check / repeat / confirm| V
+    INT -->|question| SPK[Muse Spark answer]
+    INT -->|learn| NAR
+    SPK --> TTS
+    NAR[Expert narration] --> CMP[Spark or Glimmer compile] --> VAL[Plan.from_dict] --> PLAN
+```
+
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## What I built vs what Meta provides
+
+**Meta provides:** SAM 3.1 (segmentation), Muse Spark (language and vision answers), Muse Voice Transcribe
+(speech to text), Muse Glimmer weights, and the `meta-sam-parser` package for SAM's response format.
+
+**I built:** everything that decides. The paper board and its ArUco homography, the terminal-block geometry,
+wire-end-to-terminal observation, the colour witness, the SAM/colour cross-check, the belief tracker and
+verdict states, plan schema and validation, learn mode (look + narration to plan), the keyword intent grammar,
+the two-lane worker so the camera window never waits on a model, the budget ledger and response caches, the
+event log and shift report, the blind-eval scorer, and the offline test suite.
 
 ## Setup (Windows, PowerShell)
 
@@ -26,30 +74,20 @@ py -3.12 -m venv .venv
 pip install -e .[dev]
 ```
 
-Put `META_API_KEY` and `MAX_API_CALLS` in `.env` (gitignored). No budget means `MAX_API_CALLS=0`: no paid calls.
+Put `META_API_KEY` and `MAX_API_CALLS` in `.env` (gitignored). `MAX_API_CALLS=0` or no value means no paid calls.
+
+Hardware: overhead USB webcam (1920×1080), diffused lamp, the paper board printed at 100 %, a green pluggable
+terminal block (0.2 in pitch), coloured hook-up wire, a headset. Rig numbers: [docs/HARDWARE.md](docs/HARDWARE.md).
 
 ## Run
 
 ```powershell
 python scripts/make_paper_board.py          # print markers/paper_board.pdf at 100 %; check the 150 mm ruler
-python scripts/check_rig.py --live --cam 1  # live overlay; s saves a frame, q quits; PASS needs rho_eff >= 3.3
+python scripts/check_rig.py --live --cam 1  # live overlay; s saves a frame, q quits
 python scripts/camera_settings.py save      # store the camera's UVC settings in config/camera.json
-python scripts/perceive_photo.py test_photos/01_baseline.png   # one photo vs test_photos/truth.json
-assemvio-mentor                             # the mentor: n = step done, r = repeat, ? = ask, q = quit
+assemvio-mentor                             # n = check step, c = confirm a human step, r = repeat, ? = ask, L = learn, q = quit
 python scripts/voice_demo.py                # hold SPACE, ask, hear the reply
 ```
-
-Frames go to `frames/`, debug images to `debug/`, API responses to `cache/` (all gitignored).
-Kept evaluation data lives in `test_photos/` and `eval/data/` (tracked).
-
-## Tests (offline)
-
-```powershell
-python -m unittest discover -v
-```
-
-Every test is synthetic or replays cached responses: no camera, no microphone, no network, no paid calls.
-`pytest` works too.
 
 ## Environment variables
 
@@ -59,16 +97,43 @@ Every test is synthetic or replays cached responses: no camera, no microphone, n
 | `ASSEMVIO_OLLAMA_URL` | Ollama server for the Glimmer compiler | `http://localhost:11434` |
 | `ASSEMVIO_GLIMMER_MODEL` | Ollama tag for Glimmer | `muse-glimmer:30b-q4_K_M` |
 | `ASSEMVIO_GLIMMER_GPU_LAYERS` | Layers Ollama puts on the GPU (`num_gpu`) | Ollama's choice |
-| `ASSEMVIO_PIPER_MODEL` | Piper `.onnx` voice for offline TTS | `voices/en_US-ljspeech-medium.onnx` (public domain) |
+| `ASSEMVIO_PIPER_MODEL` | Piper `.onnx` voice for offline TTS | `voices/en_US-ljspeech-medium.onnx` |
 
-The pre-rename names (old prefix, same suffix) still work for now and log a one-line deprecation warning
-(`assemvio/config_env.py`). Keys and budgets (`META_API_KEY`, `MAX_API_CALLS`, `VOICE_*`) are read from `.env`.
+Pre-rename names still work with a deprecation warning (`assemvio/config_env.py`).
 
-## Honest scope
+## Tests (offline)
 
-Catches missing, wrong-part, wrong-place, wrong-orientation and reversed-polarity errors. It can't see
-seating, crimp or torque (those steps go to the worker to confirm), parts hidden under parts, or internal
-defects. It tracks steps, never people.
+```powershell
+python -m unittest discover -v
+```
+
+No camera, microphone, network or paid calls: tests are synthetic or replay cached responses.
+
+## Results
+
+All TODO. No number goes here until it is measured on the real rig.
+
+| Measure | Value |
+|---|---|
+| Planted mistakes (N) | TODO |
+| Mistakes caught (recall) | TODO |
+| Precision | TODO |
+| False-positive rate on correct steps | TODO |
+| UNSURE on a mistake / on a correct step | TODO |
+| Time per step, median | TODO |
+| Speech start latency, p95 (real rig) | TODO |
+
+Small N is preliminary and will be labelled so. Synthetic frame-loop timings are in [docs/PERF.md](docs/PERF.md).
+
+## Limitations
+
+- **Colour witness has a known bug:** on two blurred frames it reads a red smear about 4 to 6 mm left of the
+  wire as a wire in T2. Pinned as an expected failure in `tests/test_colour.py`, not fixed.
+- **Camera runs at about 5 fps** on the real rig at 1920×1080, so a check lags the hand.
+- **One block type:** a single green pluggable terminal block. Other blocks need a new geometry file.
+- Colour sees only red, blue and yellow; black and green wires rest on SAM alone.
+- Can't see seating, crimp or torque (the worker confirms those), parts under parts, or internal defects.
+- Tracks steps, never people.
 
 ## AI tools
 
@@ -76,4 +141,4 @@ Built with Claude Code as the coding agent; the builder made the design calls an
 
 ---
 
-Built during the Meta hackathon, Oct 26–Nov 4, 2026.
+Built during the Meta Global AI Developer Hackathon, Oct 26 to Nov 4, 2026.
