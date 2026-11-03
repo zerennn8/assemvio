@@ -72,8 +72,8 @@ def classify_color(hsv, black_v=60, min_s=60):
         return None      # white, grey, or washed out by glare
     if h < 10 or h >= 165:
         return "red"     # red wraps around H = 0; from 165, not 170: under the lamp red read 168-169 (Oct 29)
-    if 20 <= h < 35:
-        return "yellow"
+    if 10 <= h < 35:
+        return "yellow"   # from 10, not 20: yellow insulation under the lamp read H 11-20 (Nov 1)
     if 35 <= h < 85:
         return "green"
     if 90 <= h < 130:

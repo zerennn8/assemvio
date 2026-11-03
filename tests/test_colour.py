@@ -251,3 +251,54 @@ class DimLightTests(unittest.TestCase):
         self.assertFalse(too_dim(np.array([2.2, 2.2, 2.2])))
         self.assertTrue(too_dim(np.array([1.0, 1.0, 2.2001])))
         self.assertFalse(too_dim(None))
+
+
+class YellowWitnessTests(unittest.TestCase):
+    """Nov 1 night: SAM saw the yellow wire (score 0.95) and colour never did. Real insulation under the lamp
+    reads H 11-20 (median 16, S ~150, V ~240 after paper normalization); the old range was H 20-35. Truth by
+    eye; SAM's terminals are from the cached responses on the original PNGs (docs/PERF.md has no part in this)."""
+    FRAMES = {   # fixture -> (truth, SAM's terminals from the cache)
+        "nov1_234824_yellow_t8.jpg": {"T1": "red wire", "T4": "blue wire", "T8": "yellow wire"},
+        "nov1_235050_yellow_t7.jpg": {"T1": "red wire", "T4": "blue wire", "T7": "yellow wire"},
+        "nov1_235101_yellow_t8.jpg": {"T1": "red wire", "T4": "blue wire", "T8": "yellow wire"},
+    }
+
+    def prepared(self, name):
+        from assemvio.normalize import normalize_paper, warp_board
+        from assemvio.vision.rig import _fit, _gray
+        img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
+        _, H_board2img = _fit(_gray(img), BOARD)
+        norm, gains, _ = normalize_paper(warp_board(img, H_board2img, BOARD, PX), PX)
+        return norm, find_block(norm, PX, BOARD, BLOCK), gains
+
+    def test_colour_reads_the_yellow_wire_where_the_truth_has_it(self):
+        for name, truth in self.FRAMES.items():
+            with self.subTest(name=name):
+                norm, pose, gains = self.prepared(name)
+                obs, _ = colour_observation(norm, pose, BLOCK, PX, gains=gains)
+                self.assertEqual({s: o.part for s, o in obs.occupied.items()}, truth)
+
+    def test_colour_agrees_with_sam_on_yellow_t8(self):
+        from assemvio.crosscheck import disagreements
+        from assemvio.observe import Observation, Seen
+        norm, pose, gains = self.prepared("nov1_234824_yellow_t8.jpg")
+        sam = Observation({"T1": Seen("red wire", 0), "T4": Seen("blue wire", 0), "T8": Seen("yellow wire", 0)}, set())
+        colour, _ = colour_observation(norm, pose, BLOCK, PX, gains=gains)
+        self.assertEqual(disagreements(sam, colour), [])
+
+    def test_yellow_insulation_pixels_are_yellow_not_red(self):
+        # measured on the three fixtures: yellow H 11-20, median 16; red H 0-3 or 174-179
+        px = lambda h: np.array([[[h, 150, 240]]], np.uint8)
+        for h in (10, 12, 16, 20, 24, 30):
+            with self.subTest(h=h):
+                self.assertTrue(colour_mask(px(h), "yellow")[0, 0])
+                self.assertFalse(colour_mask(px(h), "red")[0, 0])
+                self.assertEqual(classify_color(px(h)[0, 0]), "yellow")
+        for h in (0, 3, 9, 175):
+            with self.subTest(red=h):
+                self.assertFalse(colour_mask(np.array([[[h, 150, 200]]], np.uint8), "yellow")[0, 0])
+
+    def test_the_green_block_body_is_not_yellow(self):
+        # the block reads H 43-87 (1st-99th percentile over every saved frame)
+        for h in (43, 53, 72, 87):
+            self.assertFalse(colour_mask(np.array([[[h, 150, 110]]], np.uint8), "yellow")[0, 0])

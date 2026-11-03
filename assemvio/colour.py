@@ -19,11 +19,14 @@ from .normalize import too_dim
 from .observe import Observation, Seen, orientation_deg, tip_mean
 
 WIRE_COLOURS = ("red", "blue", "yellow")
-HUES = {"red": ((0, 10), (165, 180)), "blue": ((90, 130),), "yellow": ((20, 35),)}   # as classify_color
+HUES = {"red": ((0, 10), (165, 180)), "blue": ((90, 130),), "yellow": ((10, 35),)}   # as classify_color
 # (min S, min V) per colour, stricter than classify_color's (60, 60): under the cyan lamp the paper gains
 # boost red ~1.6x, so black shrouds and print read red or blue at S ~75-80, V ~80-90 (medians over the 10
 # Oct 28 frames). Insulation medians: red S 140 V 156, blue S 137 V 96. Blue V doesn't separate, so blue
-# relies on S. Yellow has no real frames yet: red's numbers. Tune on new light.
+# relies on S. Yellow (Nov 1, 3 real frames, SAM masks, after paper normalization): H 11-20 (median 16), S ~150,
+# V ~240 at the wire end; the old hue range 20-35 never matched. Hue starts at 10 where red (H < 10) stops,
+# so the two don't overlap; the green block is H 43-87. Floors are red's numbers, still under S's 5th percentile
+# (94) and V's minimum (127) of the yellow end pixels. Tune on new light.
 MIN_SV = {"red": (90, 100), "blue": (100, 60), "yellow": (90, 100)}
 BLOCK_GROW_MM = 1.0              # the block's anti-aliased edge and shadow are not wire
 BEHIND_MM = 2.0                  # the band starts this far behind the front edge (a wire end on the edge)
