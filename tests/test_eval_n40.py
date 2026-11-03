@@ -11,6 +11,8 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from assemvio.board import Board
+from assemvio.plan import Plan, validate_plan
 from scripts.blind_eval import main, read_template
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -169,6 +171,32 @@ class CardTests(unittest.TestCase):
             self.assertIn(f"Copy-Item config\\plan_learned.json eval\\plan_{letter}.json", text)
         for letter, p in plans(rows("blind_eval_template_n40.csv")).items():
             self.assertIn(f"red wire into terminal {num(p[0])}, then blue wire into terminal {num(p[1])}", text)
+
+
+class PlanFileTests(unittest.TestCase):
+    """eval/plan_<X>.json: written straight from the schedule, in the format learn mode saves."""
+    WHY = {"red": "power", "blue": "ground", "yellow": "signal"}
+
+    def test_each_round_plan_loads_validates_and_matches_its_schedule(self):
+        board = Board.load(ROOT / "config" / "board_paper.json")
+        every = {**plans(rows("blind_eval_template_n40.csv")), **plans(rows("rounds_yellow.csv"))}
+        self.assertEqual(sorted(every), list("ABCDEFGHIJKLMNOP"))
+        for letter, terminals in every.items():
+            path = EVAL / f"plan_{letter}.json"
+            d = json.loads(path.read_text())
+            self.assertEqual(validate_plan(d), [], letter)
+            plan = Plan.load(path, board)
+            self.assertEqual([list(s.place) for s in plan.steps], [[t] for t in terminals], letter)
+            for k, s in enumerate(d["steps"]):
+                colour = ("red", "blue", "yellow")[k]
+                self.assertEqual(s, {"id": k + 1, "instruction": f"{colour.capitalize()} wire into terminal "
+                                     f"{num(terminals[k])}.", "place": [{"slot": terminals[k],
+                                     "part": f"{colour} wire"}], "verification": "visual",
+                                     "why": self.WHY[colour]}, letter)
+
+    def test_plan_files_are_saved_as_learn_mode_saves_them(self):
+        d = json.loads((EVAL / "plan_A.json").read_text())
+        self.assertEqual((EVAL / "plan_A.json").read_text(), json.dumps(d, indent=1) + "\n")
 
 
 class DryRunTests(unittest.TestCase):

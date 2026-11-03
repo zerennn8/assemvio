@@ -1,0 +1,28 @@
+{
+ "steps": [
+  {
+   "id": 1,
+   "instruction": "Red wire into terminal 4.",
+   "place": [
+    {
+     "slot": "T4",
+     "part": "red wire"
+    }
+   ],
+   "verification": "visual",
+   "why": "power"
+  },
+  {
+   "id": 2,
+   "instruction": "Blue wire into terminal 2.",
+   "place": [
+    {
+     "slot": "T2",
+     "part": "blue wire"
+    }
+   ],
+   "verification": "visual",
+   "why": "ground"
+  }
+ ]
+}
