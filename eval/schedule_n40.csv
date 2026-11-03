@@ -1,0 +1,26 @@
+# seed=20261104, generator=eval/make_n40.py (python eval/make_n40.py rewrites every eval n40 file)
+round,step,colour,terminal,mistake_type,mistake_terminal,mistake_colour,note
+A,1,red,T6,none,,,
+A,2,blue,T3,adjacent,T2,blue,
+B,1,red,T4,adjacent,T3,red,
+B,2,blue,T2,swapped,T4,blue,red moved T4->T2 first
+C,1,red,T3,colour,T3,blue,
+C,2,blue,T6,far,T2,blue,
+D,1,red,T3,adjacent,T2,red,
+D,2,blue,T1,none,,,
+E,1,red,T2,adjacent,T1,red,
+E,2,blue,T4,none,,,
+F,1,red,T6,colour,T6,blue,
+F,2,blue,T5,swapped,T6,blue,red moved T6->T5 first
+G,1,red,T5,adjacent,T6,red,
+G,2,blue,T1,far,T4,blue,
+H,1,red,T2,adjacent,T3,red,
+H,2,blue,T5,none,,,
+I,1,red,T2,none,,,
+I,2,blue,T7,far,T1,blue,
+J,1,red,T5,colour,T5,blue,
+J,2,blue,T4,none,,,
+K,1,red,T7,adjacent,T6,red,
+K,2,blue,T4,none,,,
+L,1,red,T2,none,,,
+L,2,blue,T6,adjacent,T7,blue,
