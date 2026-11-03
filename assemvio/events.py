@@ -20,7 +20,7 @@ from .budget import REPLACE_TRIES, REPLACE_WAIT_S, _lock_for
 
 log = logging.getLogger("assemvio.events")
 
-KINDS = ("check", "verdict", "speak", "learn", "key", "cancel")
+KINDS = ("check", "verdict", "speak", "learn", "key", "cancel", "vote")
 FIELDS = ("t_wall", "t_monotonic", "session_id", "step_id", "kind", "payload")
 REDACTED = "[redacted]"
 # A key name that may carry a secret; its value is replaced whatever it is.

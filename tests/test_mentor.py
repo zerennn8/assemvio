@@ -336,17 +336,21 @@ class MentorTests(unittest.TestCase):
     def make(self, *results):
         self.events = []
         self.perceive = FakePerceive(self.events, *results)
-        m = Mentor(PLAN, perceive=self.perceive, speak=self.events.append, cue=lambda: self.events.append("TICK"))
+        self.clock = Clock()   # a frame is 0.1 s: the vote's 0.3 s gap needs time to pass
+        m = Mentor(PLAN, perceive=self.perceive, speak=self.events.append, cue=lambda: self.events.append("TICK"),
+                   clock=self.clock)
         m.start()
         return m
 
     def run_frames(self, m, n=10, view=READY):
         for _ in range(n):
+            if hasattr(self, "clock"):
+                self.clock.t += 0.1
             m.frame("frame", view)
 
-    def press_n(self, m):
+    def press_n(self, m, n=10):
         m.key("n")
-        self.run_frames(m)
+        self.run_frames(m, n)
 
     def said(self):
         return [e for e in self.events if e not in ("SAM", "TICK")]
@@ -388,9 +392,9 @@ class MentorTests(unittest.TestCase):
         # "Checking." once, at the press, not per SAM call.
         m = self.make(split({"T2": "red wire"}, {}), look(T2="red wire"))
         m.key("n")
-        self.run_frames(m)
+        self.run_frames(m, 30)
         self.assertEqual(self.events.count("TICK"), self.events.count("SAM"))
-        self.assertEqual(self.events.count("SAM"), 2)
+        self.assertEqual(self.events.count("SAM"), 4)   # the look, then the vote's three fresh ones
         for i, e in enumerate(self.events):
             if e == "SAM":
                 self.assertEqual(self.events[i - 1], "TICK")
@@ -522,14 +526,16 @@ class MentorTests(unittest.TestCase):
         self.assertEqual(self.said()[-1], "Terminal 2 needs the red wire.")
         self.assertEqual(m.k, 0)
 
-    def test_disagreement_looks_again_once_per_press(self):
+    def test_a_disagreement_is_voted_on_with_three_fresh_looks_per_press(self):
+        # Replaces the single recheck (see tests/test_vote.py): a vote still split on T2 is UNSURE, and the
+        # next press starts again.
         m = self.make(split({"T2": "red wire"}, {"T2": "blue wire"}), split({"T2": "red wire"}, {}),
-                      split({"T2": "red wire"}, {}), look(T2="red wire"))
-        self.press_n(m)
-        self.assertEqual(self.perceive.calls, 2)   # look, disagree, look again, disagree: stop
+                      split({"T2": "red wire"}, {}), split({"T2": "red wire"}, {}), look(T2="red wire"))
+        self.press_n(m, 30)
+        self.assertEqual(self.perceive.calls, 4)   # look, disagree, three fresh looks, all split: stop
         self.assertEqual(self.said()[-1], "Not sure about terminal 2. Check it.")
-        self.press_n(m)
-        self.assertEqual(self.perceive.calls, 4)   # disagree, then agree
+        self.press_n(m, 30)
+        self.assertEqual(self.perceive.calls, 5)   # the next press: one agreeing look
         self.assertEqual(self.said()[-2:], ["Step 1 done.", "Blue wire into terminal 3."])
 
     def test_unsure_never_passes_in_the_mentor(self):

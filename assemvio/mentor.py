@@ -34,6 +34,8 @@ from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import normalize_paper, too_dim, warp_board
 from .crosscheck import DISAGREE, UNSURE_PREFIX, CrossCheckVerifier
+from .verifier import Verdict
+from .vote import Vote
 
 log = logging.getLogger("assemvio.mentor")
 
@@ -70,6 +72,11 @@ PROBLEMS = {"FAIL", "INCOMPLETE", "UNKNOWN", "UNSURE"}
 # PL-1: the moment n (or voice "check") is pressed, before the view settles or SAM starts, the worker sees and
 # hears that it was taken. Shown with an ellipsis (still going), said as a plain word (TTS reads "…" oddly).
 CHECKING_SHOWN, CHECKING_SAID = "Checking…", "Checking."
+# The vote (SAM and colour disagreed): the worker hears and sees once that it is looking again.
+AGAIN_SHOWN, AGAIN_SAID = "Checking again…", "Checking again."
+VOTE_FRAMES = 3       # fresh full looks per disagreement: at most this many extra SAM calls
+VOTE_GAP_S = 0.3      # each fresh frame at least this long after the previous capture
+VOTE_WAIT_S = 5.0     # all the time the vote may spend waiting for a clear view; then UNSURE
 
 
 # ---------------------------------------------------------------- words
@@ -328,12 +335,14 @@ class Mentor:
     Without it, speech shares jobs' lane."""
 
     def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
-                 make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic, jobs=None, speech=None):
+                 make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic, jobs=None, speech=None,
+                 vote=True):
         self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
         self.jobs, self.pending = jobs, None   # pending: the SAM job in flight, if any
         self.speech = speech if speech is not None else jobs
         self.clock = clock
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
+        self.vote, self.voting = vote, None   # voting: the Vote in progress after a disagreement, if any
         if answer is None:
             from .answer import answer
         self.answer = answer
@@ -442,7 +451,7 @@ class Mentor:
 
     def _begin(self, k):
         self.k, self.verifier = k, self.make_verifier(self.plan, k)
-        self.rechecks, self.wanted, self.last = 0, False, None
+        self.rechecks, self.wanted, self.last, self.voting = 0, False, None, None
         key = "c" if self.step.verification == "human" else "n"
         self.status = f"step {self.step.id}/{len(self.plan.steps)}: press {key} when done"
         self._out(self.say(self.step), instruction=True)
@@ -493,6 +502,8 @@ class Mentor:
             self.status = f"step {self.step.id}: {view.reason}"
             self._out(view.reason)
             return None
+        if self.voting is not None and not self.done:
+            return self._vote_frame(frame, view)
         if self.done or not self.wanted or not view.ready or self.step.verification == "human":
             return None
         if self.pending is not None and self.pending.polled:
@@ -500,9 +511,14 @@ class Mentor:
         if self.pending is not None:
             return None   # one SAM job at a time; this frame is only shown
         self.wanted = False
+        return self._look(frame)
+
+    def _look(self, frame, **logged):
+        """One full check of this frame (SAM + colour), on the jobs lane if there is one. Returns the Verdict
+        when it ran here, else None (the poll applies it)."""
         stamp = {"step_id": self.step.id, "frame_id": frame_id(frame), "t_monotonic": self.clock()}
         self.cue()   # returns at once; the tick plays while SAM runs
-        log_event("check", self.step.id, frame_id=stamp["frame_id"])
+        log_event("check", self.step.id, frame_id=stamp["frame_id"], **logged)
         if self.jobs is not None:
             frame = frame.copy()   # the camera may reuse its buffer while the worker reads this one
             self.status = f"step {self.step.id}: checking"
@@ -520,7 +536,8 @@ class Mentor:
         answer in flight are cancelled and their results discarded, and "Checking…" leaves the screen. Press n
         to check again. True if anything was cancelled."""
         hit = self.jobs.cancel_kinds(("sam", "spark")) if self.jobs is not None else []
-        waiting = self.wanted
+        waiting = self.wanted or self.voting is not None
+        self.voting = None
         self.pending = None
         if hit or waiting:
             self.wanted = False
@@ -543,7 +560,10 @@ class Mentor:
         return self.apply(replace(look, **{k: v for k, v in stamp.items() if getattr(look, k) is None}))
 
     def _check_failed(self, e):
-        """Why a look failed, said and logged; the demo carries on. Returns None."""
+        """Why a look failed, said and logged; the demo carries on. Returns None (in a vote, the UNSURE it
+        ends with: a refused or failed look is never a vote for PASS)."""
+        if self.voting is not None:
+            return self._vote_end("out of API calls" if isinstance(e, BudgetExceeded) else "a look failed")
         if isinstance(e, BlockUnsure):
             log.info("check refused: %s", e)
             self.status = "block ends not sure"
@@ -568,8 +588,14 @@ class Mentor:
                      look.step_id, look.frame_id, look.t_monotonic, self.step.id)
             return None
         self.last_look = look
+        if self.voting is not None:
+            return self._vote_look(look)
         v = self.last = (self.verifier.update(look, recheck=True) if self.rechecks
                          else self.verifier.update(look))
+        return self._settle(look, v)
+
+    def _settle(self, look, v):
+        """Log, say and act on the verdict for this step's look. Returns v."""
         sam = {s: o.part for s, o in look.sam.occupied.items()}
         colour = {s: o.part for s, o in look.colour.occupied.items()}
         log.info("step %d check: %s (%s) SAM %s colour %s", self.step.id, v.state, v.reason, sam, colour)
@@ -584,9 +610,67 @@ class Mentor:
             else:
                 self.done, self.status = True, "all steps done"
                 self._out("All steps done.")
+        elif v.state == "VERIFYING" and self._can_vote():
+            self._start_vote(look, v)
         elif v.state == "VERIFYING" and self.rechecks < self.max_rechecks:
             self.rechecks += 1
             self.wanted = True   # look again at the next clear frame, without being asked
         else:
             self._out(self.say(self.step, v))
         return v
+
+    # ------------------------------------------------------------ the vote
+
+    def _can_vote(self):
+        return self.vote and hasattr(self.verifier, "vote")
+
+    def _start_vote(self, look, v):
+        """SAM and colour disagreed: instead of one more look, three fresh ones (see _vote_frame)."""
+        split = v.reason[len(DISAGREE):].strip() if v.reason.startswith(DISAGREE) else ""
+        self.voting = Vote(self.clock(), look.t_monotonic, split=split)
+        self.status = f"step {self.step.id}: checking again"
+        self._out(AGAIN_SAID)
+        self.message = AGAIN_SHOWN   # until the vote's words replace it
+
+    def _vote_frame(self, frame, view):
+        """Take the next fresh frame of the vote when the view is clear and the gap since the last capture is
+        enough; time spent waiting for a clear view is added up, and past VOTE_WAIT_S the vote ends UNSURE."""
+        vote, now = self.voting, self.clock()
+        waited, vote.tick = now - vote.tick, now
+        if self.pending is not None and self.pending.polled:
+            self.pending = None
+        if self.pending is not None or vote.captured >= VOTE_FRAMES:
+            return None   # a look is in flight: nothing to wait for or capture
+        clear = view.ready and not getattr(view, "zoomed_out", False)
+        if not clear:
+            vote.waited += waited
+            return self._vote_end(f"no clear view in {VOTE_WAIT_S:g} s") if vote.waited >= VOTE_WAIT_S else None
+        if now - vote.last_capture < VOTE_GAP_S:
+            return None
+        vote.captured, vote.last_capture = vote.captured + 1, now
+        return self._look(frame, vote_frame=vote.captured)
+
+    def _vote_look(self, look):
+        vote = self.voting
+        vote.looks.append(look)
+        results = {s: r[0] for s, r in self.verifier.slot_results(look).items()}
+        log_event("vote", self.step.id, frame=len(vote.looks), frame_id=look.frame_id, results=results)
+        if len(vote.looks) < VOTE_FRAMES:
+            return None
+        self.voting = None
+        v, tally = self.verifier.vote(vote.looks)
+        log_event("vote", self.step.id, tally=tally, state=v.state)
+        log.info("step %d vote: %s", self.step.id, "; ".join(tally))
+        self.last = v
+        return self._settle(look, v)
+
+    def _vote_end(self, why):
+        """The vote can't finish (no clear view, budget refused, a look failed): UNSURE on the terminals that
+        disagreed, never a pass."""
+        vote, self.voting = self.voting, None
+        v = Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {vote.split or '?'} ({why}; {len(vote.looks)} of "
+                                     f"{VOTE_FRAMES} looks)",
+                    expected={s: e.part for s, e in self.verifier.expected.items()})
+        log_event("vote", self.step.id, tally=[], state=v.state, why=why)
+        self.last = v
+        return self._settle(self.last_look, v)

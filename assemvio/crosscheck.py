@@ -87,6 +87,66 @@ class CrossCheckVerifier:
     def confirm(self):
         self.confirmed = True
 
+    def slot_results(self, look):
+        """{slot: (state, error)} for one full look, one state per terminal that matters (expected, or holding
+        something either witness saw): PASS (both witnesses agree it is right), FAIL (they agree it is wrong;
+        error is the structured mismatch), UNSURE (they disagree, or SAM doubts its own mask), INCOMPLETE
+        (expected and empty), UNKNOWN (occluded, or a polarity mark not seen). A terminal is PASS only where the
+        witnesses agree, so neither one alone can pass it (colour abstains only where it cannot see at all)."""
+        obs = merged(look.sam, look.colour)
+        split = set(disagreements(obs, look.colour))
+        out = {}
+        slots = set(self.expected) | set(obs.occupied) | set(look.colour.occupied) | set(obs.occluded)
+        for slot in sorted(slots, key=lambda s: (len(s), s)):
+            if slot in obs.occluded:
+                out[slot] = ("UNKNOWN", None)
+            elif slot in split or (slot in obs.occupied
+                                   and look.sam.scores.get(slot, 1.0) < hardware.SAM_MIN_SCORE):
+                out[slot] = ("UNSURE", None)
+            else:
+                kind, err = self._step._evidence(slot, obs)
+                if kind == "mismatch":
+                    out[slot] = ("FAIL", err)
+                elif kind == "missing":
+                    out[slot] = ("INCOMPLETE", None)
+                elif kind == "unseen_mark":
+                    out[slot] = ("UNKNOWN", None)
+                elif slot in obs.occupied:
+                    out[slot] = ("PASS", None)
+        return out
+
+    def vote(self, looks):
+        """(Verdict, tally lines) from several full looks at the same step: each terminal goes by majority of
+        its states (more than half the looks; no majority is UNSURE), so a PASS needs at least 2 of 3 looks
+        agreeing on PASS. A terminal a look has nothing on (not expected, nobody saw a wire) counts as PASS
+        there: it is empty, as it should be. The step is FAIL > UNKNOWN > UNSURE > INCOMPLETE > PASS."""
+        expected = {s: e.part for s, e in self.expected.items()}
+        per = [self.slot_results(look) for look in looks]
+        final, tally = {}, []
+        for slot in sorted(set().union(*per), key=lambda s: (len(s), s)):
+            states = [r[slot][0] if slot in r else "PASS" for r in per]
+            counts = {st: states.count(st) for st in sorted(set(states))}
+            win = next((st for st, n in counts.items() if n * 2 > len(states)), "UNSURE")
+            final[slot] = win
+            shown = ", ".join(f"{st} {n}" for st, n in sorted(counts.items(), key=lambda c: (-c[1], c[0])))
+            tally.append(f"{slot}: {shown} → {win}")
+        of = lambda state: [s for s, st in final.items() if st == state]
+        if of("FAIL"):
+            errors = [next(r[s][1] for r in per if s in r and r[s][0] == "FAIL") for s in of("FAIL")]
+            return Verdict("FAIL", errors, of("INCOMPLETE"), reason="mistake seen by both (vote)",
+                           expected=expected), tally
+        if of("UNKNOWN"):
+            return Verdict("UNKNOWN", missing=of("INCOMPLETE"), reason=f"can't see: {', '.join(of('UNKNOWN'))}",
+                           expected=expected), tally
+        if of("UNSURE"):
+            return Verdict("UNSURE", missing=of("INCOMPLETE"),
+                           reason=f"{UNSURE_PREFIX} {', '.join(of('UNSURE'))} (vote: {'; '.join(tally)})",
+                           expected=expected), tally
+        if of("INCOMPLETE"):
+            return Verdict("INCOMPLETE", missing=of("INCOMPLETE"),
+                           reason=f"waiting for: {', '.join(of('INCOMPLETE'))}", expected=expected), tally
+        return Verdict("PASS", reason=f"step verified (vote of {len(looks)})", expected=expected), tally
+
     def update(self, look, recheck=False):
         """recheck: this look is the automatic second look after a VERIFYING one (mentor.MAX_RECHECKS)."""
         expected = {s: e.part for s, e in self.expected.items()}
