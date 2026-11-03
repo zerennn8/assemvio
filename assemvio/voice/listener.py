@@ -220,8 +220,9 @@ class Listener:
     def __init__(self, on_intent: Callable, *, config: VoiceConfig | None = None, connect=None, open_mic=None,
                  budget: DailyBudget | None = None, minutes: DailySeconds | None = None, parse=intents.parse,
                  retry_delays=RETRY_DELAYS, max_session_s=MAX_SESSION_S, idle_close_s=IDLE_CLOSE_S,
-                 clock=time.monotonic):
+                 clock=time.monotonic, private_none=False):
         self.on_intent, self.parse = on_intent, parse
+        self.private_none = private_none   # strict voice: a NONE transcript is never printed, only its word count
         self.config = config or load_config()
         self.budget = budget or DailyBudget(self.config.max_api_calls, self.config.ledger)
         # Beside the call ledger (cache/sam/ in production, a temp dir in tests).
@@ -570,8 +571,8 @@ class Listener:
         if t is None:
             t = time.monotonic()
         intent = self.parse(text)
-        log.info("listener: %s %r %.0f ms after end of speech",
-                 intent.kind.value, text, (time.monotonic() - t) * 1000)
+        shown = f"ignored ({len(text.split())} words)" if self.private_none and intent.kind is intents.Kind.NONE             else f"{intent.kind.value} {text!r}"
+        log.info("listener: %s %.0f ms after end of speech", shown, (time.monotonic() - t) * 1000)
         try:
             self.on_intent(intent, text, t)
         except Exception:
