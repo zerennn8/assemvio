@@ -7,6 +7,8 @@
   rounds_yellow.csv            optional rounds M-P: red, blue, yellow; 4 planted mistakes, scored separately
   cards.md                     one card per planted mistake, round order
   teach_plans.md               the expert's build per round + the Copy-Item line that saves its plan
+  plan_A.json ... plan_P.json  each round's plan written straight from the schedule, in the format learn mode
+                               saves (config/plan_learned.json), so a round can run with no paid SAM call
 
 Round A-L: step 1 red, step 2 blue, terminals T1-T7. 16 planted mistakes over the 24 steps:
   adjacent x8  the step's wire one terminal off (5.08 mm)
@@ -18,6 +20,7 @@ each step gets at least 6; no two rounds share a plan. Draws are re-rolled until
 """
 import csv
 import io
+import json
 import random
 from pathlib import Path
 
@@ -28,6 +31,7 @@ YELLOW_ROUNDS = "MNOP"
 MIX = ["adjacent"] * 8 + ["far"] * 3 + ["colour"] * 3 + ["swapped"] * 2
 YELLOW_MIX = ["adjacent", "adjacent", "far", "colour"]
 COLOURS = ("red", "blue", "yellow")
+WHY = {"red": "power", "blue": "ground", "yellow": "signal"}   # the one-word "why" each step's plan carries
 COLUMNS = ["round", "step", "planted", "mistake_type", "placed_terminal", "placed_colour", "verdict_on_screen",
            "t_wall", "notes"]
 OUT = Path(__file__).resolve().parent
@@ -124,6 +128,14 @@ def _teach(rounds):
     return lines
 
 
+def _plan_json(plan):
+    """The plan dict learn.merge builds (instruction as learn._instruction words it), dumped as learn saves it."""
+    steps = [{"id": k + 1, "instruction": f"{COLOURS[k].capitalize()} wire into terminal {t}.",
+              "place": [{"slot": f"T{t}", "part": f"{COLOURS[k]} wire"}], "verification": "visual",
+              "why": WHY[COLOURS[k]]} for k, t in enumerate(plan)]
+    return json.dumps({"steps": steps}, indent=1) + "\n"
+
+
 def build(seed=SEED):
     """{file name: text} for every file this module writes."""
     rng = random.Random(seed)
@@ -148,6 +160,9 @@ def build(seed=SEED):
              "For each round the expert builds the plan once, in learn mode (`python scripts/mentor_demo.py`), "
              "presses L, types the narration, and copies the saved plan. Run each round with "
              "`python scripts/mentor_demo.py --plan eval\\plan_<X>.json`.", "",
+             "Every eval\\plan_<X>.json is already written by `python eval/make_n40.py` straight from the "
+             "schedule (no paid call). Teaching a round is optional: its Copy-Item line replaces that file with "
+             "what learn mode saw.", "",
              "Rounds A-L: red + blue (the N = 40 numbers).", ""] + _teach(main) + \
             ["Rounds M-P (optional, yellow; scored on their own from eval/rounds_yellow.csv).", ""] + _teach(yellow)
     return {
@@ -157,6 +172,7 @@ def build(seed=SEED):
         "rounds_yellow.csv": _csv(_template(yellow), COLUMNS),
         "cards.md": "\n".join(cards),
         "teach_plans.md": "\n".join(teach),
+        **{f"plan_{letter}.json": _plan_json(plan) for letter, plan, _ in main + yellow},
     }
 
 
