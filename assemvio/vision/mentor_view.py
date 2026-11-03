@@ -39,7 +39,8 @@ def draw_block(out, view, block, scale):
         cv2.putText(out, "holes not sure", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
 
 
-def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", plan_lines=None, question=None):
+def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", plan_lines=None, question=None,
+           heard=None):
     """The frame at SHOW_W wide with the block's hole labels, and lines on top: the step, the gate, the budget,
     and the question (prompt "Q") or narration being typed. plan_lines: a just-learned plan, drawn big.
     question: what learn mode is asking the expert about an UNSURE terminal; they type the answer."""
@@ -52,6 +53,9 @@ def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", pla
              f"{status()}   n = check   c = confirm   r = repeat   ? = ask   L = learn   q = quit"]
     if question:
         lines.append(question)
+    if heard:   # the last transcript and what became of it, small, so a missed or wrong command is visible
+        cv2.putText(out, heard, (10, out.shape[0] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1,
+                    cv2.LINE_AA)
     if typing is not None:
         enter = {"Q": "ask", "Answer": "answer"}.get(prompt, "learn")
         lines.append(f"{prompt}: {typing}_   (Enter = {enter}, Esc = cancel)")
@@ -136,6 +140,17 @@ def heard_keys(intent, transcript, typing, learning=False):
     return []
 
 
+def heard_label(intent, transcript, keys, typing):
+    """(status line, intent label) for one utterance. NONE, and a command that pressed nothing here (DONE_TEACHING
+    outside narration), are "ignored"; while typing, words that went into the text are "text"."""
+    kind = getattr(intent.kind, "value", intent.kind)
+    if typing is not None and not (kind == "DONE_TEACHING" and keys):
+        label = "text"
+    else:
+        label = kind if kind != "NONE" and keys else "ignored"
+    return f'heard: "{transcript}" -> {label}', label
+
+
 def _log_gate(prev, view):
     """Log the gate's state, with the zoom, whenever it changes. The countdown in "settling (0.4 s still)" is
     not a change, so the reason is compared up to its bracket. Returns the new state."""
@@ -173,6 +188,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     learn_pending = []   # a finish that stopped for an answer: this loop starts asking
     voiced = []   # keys the last heard utterance still has to press
     gate_state = None
+    heard_line = None   # 'heard: "<text>" -> INTENT or ignored', drawn small on the status bar
 
     def looked(job):
         if job.error is not None or not job.result:
@@ -222,14 +238,18 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
         with TIMINGS.timed("render"):
             show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None),
                         prompt="Narration" if learning else "Answer" if answering else "Q",
-                        plan_lines=learner.showing if learner else None,
+                        plan_lines=learner.showing if learner else None, heard=heard_line,
                         question=getattr(learner, "question", None) if answering else None))
         k = key()
         if k in NO_KEY and voice is not None:
             if not voiced:
                 heard = voice.take()
                 if heard is not None:
-                    voiced.extend(heard_keys(*heard, typing, learning))
+                    keys = heard_keys(*heard, typing, learning)
+                    heard_line, label = heard_label(heard[0], heard[1], keys, typing)
+                    log.info("heard %r -> %s", heard[1], label)
+                    log_event("key", _step_id(mentor), source="voice", text=heard[1], intent=label)
+                    voiced.extend(keys)
             if voiced:
                 k = voiced.pop(0)
         if isinstance(k, tuple):   # heard text: into whatever is being typed, else nowhere
