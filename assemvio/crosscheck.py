@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from . import hardware
 from .colour import WIRE_COLOURS
 from .observe import Observation, Seen
+from . import stability
 from .verifier import StepVerifier, Verdict
 
 
@@ -22,6 +23,7 @@ from .verifier import StepVerifier, Verdict
 DISAGREE = "SAM and colour disagree:"   # Verdict.reason prefix; the slots follow, first one first
 # UNSURE (P2-8): Verdict.reason is UNSURE_PREFIX, the terminals (first one first), then why in brackets.
 UNSURE_PREFIX = "not sure about:"
+SCENE_CHANGED = "scene changed during check"   # a vote whose looks are not of the same scene
 
 
 @dataclass
@@ -34,6 +36,9 @@ class Look:
     step_id: int = None
     frame_id: str = None
     t_monotonic: float = None
+    # Every wire end either witness measured, in board mm: (witness "sam" | "colour", part, (x, y)). The vote
+    # compares them across looks (stability.py); None for a look that carries none.
+    ends: tuple = None
 
 
 def _colour_of(part):
@@ -115,12 +120,21 @@ class CrossCheckVerifier:
                     out[slot] = ("PASS", None)
         return out
 
-    def vote(self, looks):
+    def vote(self, looks, before=None):
         """(Verdict, tally lines) from several full looks at the same step: each terminal goes by majority of
         its states (more than half the looks; no majority is UNSURE), so a PASS needs at least 2 of 3 looks
         agreeing on PASS. A terminal a look has nothing on (not expected, nobody saw a wire) counts as PASS
-        there: it is empty, as it should be. The step is FAIL > UNKNOWN > UNSURE > INCOMPLETE > PASS."""
+        there: it is empty, as it should be. The step is FAIL > UNKNOWN > UNSURE > INCOMPLETE > PASS.
+
+        Two hard rules, before and after the majority. First the scene guard (stability.py) over `before` (the
+        look that disagreed) and the voting looks: if the scene changed, the vote is UNSURE, "scene changed
+        during check", and no majority is taken. Then a PASS also needs at least 2 looks that are wholly PASS
+        (every terminal, both witnesses agreeing), whatever the per-terminal majorities add up to."""
         expected = {s: e.part for s, e in self.expected.items()}
+        moved = stability.changed(([before] if before is not None else []) + list(looks))
+        if moved:
+            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(moved)} ({SCENE_CHANGED})",
+                           expected=expected), [SCENE_CHANGED]
         per = [self.slot_results(look) for look in looks]
         final, tally = {}, []
         for slot in sorted(set().union(*per), key=lambda s: (len(s), s)):
@@ -145,6 +159,10 @@ class CrossCheckVerifier:
         if of("INCOMPLETE"):
             return Verdict("INCOMPLETE", missing=of("INCOMPLETE"),
                            reason=f"waiting for: {', '.join(of('INCOMPLETE'))}", expected=expected), tally
+        whole = sum(1 for r in per if r and all(st == "PASS" for st, _ in r.values()))
+        if whole < 2:   # per-terminal majorities can pass while no two looks passed everything together
+            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(final) or '?'} (only {whole} of "
+                                            f"{len(looks)} looks passed on every terminal)", expected=expected), tally
         return Verdict("PASS", reason=f"step verified (vote of {len(looks)})", expected=expected), tally
 
     def update(self, look, recheck=False):

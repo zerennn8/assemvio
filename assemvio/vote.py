@@ -15,6 +15,7 @@ class Vote:
     captured: int = 0
     waited: float = 0.0    # seconds spent without a clear view
     looks: list = field(default_factory=list)
+    first: object = None   # the look that disagreed: part of the scene the looks must agree on
 
     def __post_init__(self):
         if self.last_capture is None:

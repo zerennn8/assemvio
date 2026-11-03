@@ -41,6 +41,7 @@ from assemvio.plan import Plan  # noqa: E402
 from assemvio.camera import CAMERA_CONFIG, RigError, load_camera_json, open_camera, set_zoom  # noqa: E402
 from assemvio.vision.mentor_view import DEFAULT_PLAN, log, run  # noqa: E402
 from assemvio.vision.photo import SEG_PX_PER_MM, answer_crop, draw_terminal_debug, perceive  # noqa: E402
+from assemvio.stability import wire_ends  # noqa: E402
 from assemvio.zoomfix import ZoomRecovery  # noqa: E402
 from assemvio.vision.rig import DEBUG_DIR, DEFAULT_CONFIG, PHOTO_DIR  # noqa: E402
 
@@ -100,7 +101,8 @@ def main(argv=None):
             log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
                      r["dist_mm"], r["area_mm2"])
         log.info("  saved frames/%s.png and debug/%s_ends.png; %s", stem, stem, status())
-        return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM))
+        return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM),
+                    ends=wire_ends(rows, colour_rows))   # the vote's scene guard compares them
 
     check = lambda frame: look_at(frame, args.prompts, f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}")
     learn_look = lambda frame, prompts: look_at(frame, prompts, f"learn_{time.strftime('%Y%m%d-%H%M%S')}")

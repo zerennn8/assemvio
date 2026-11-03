@@ -33,7 +33,7 @@ from .block import Block, BlockUnsure, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import normalize_paper, too_dim, warp_board
-from .crosscheck import DISAGREE, UNSURE_PREFIX, CrossCheckVerifier
+from .crosscheck import DISAGREE, SCENE_CHANGED, UNSURE_PREFIX, CrossCheckVerifier
 from .verifier import Verdict
 from .vote import Vote
 
@@ -134,6 +134,8 @@ def say_instruction(step, verdict=None):
         s = verdict.missing[0]
         part = verdict.expected.get(s) or (step.place[s].part if s in step.place else None)
         return f"{_cap(_terminal(s))} is empty: add {part}." if part else f"{_cap(_terminal(s))} is empty."
+    if verdict.state == "UNSURE" and SCENE_CHANGED in verdict.reason:   # a vote over looks of different scenes
+        return "Something moved during the check. Press n again."
     if verdict.state == "UNSURE":   # never a pass: name the terminal and let the worker look (P2-8)
         first = verdict.reason[len(UNSURE_PREFIX):].split("(")[0].split(",")[0].strip()
         return f"Not sure about {_terminal(first)}. Check it."
@@ -627,7 +629,7 @@ class Mentor:
     def _start_vote(self, look, v):
         """SAM and colour disagreed: instead of one more look, three fresh ones (see _vote_frame)."""
         split = v.reason[len(DISAGREE):].strip() if v.reason.startswith(DISAGREE) else ""
-        self.voting = Vote(self.clock(), look.t_monotonic, split=split)
+        self.voting = Vote(self.clock(), look.t_monotonic, split=split, first=look)
         self.status = f"step {self.step.id}: checking again"
         self._out(AGAIN_SAID)
         self.message = AGAIN_SHOWN   # until the vote's words replace it
@@ -658,8 +660,8 @@ class Mentor:
         if len(vote.looks) < VOTE_FRAMES:
             return None
         self.voting = None
-        v, tally = self.verifier.vote(vote.looks)
-        log_event("vote", self.step.id, tally=tally, state=v.state)
+        v, tally = self.verifier.vote(vote.looks, before=vote.first)
+        log_event("vote", self.step.id, tally=tally, state=v.state, reason=v.reason)
         log.info("step %d vote: %s", self.step.id, "; ".join(tally))
         self.last = v
         return self._settle(look, v)
