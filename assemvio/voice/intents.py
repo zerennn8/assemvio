@@ -75,3 +75,31 @@ def parse(transcript: str) -> Intent:
     if tokens[0] in QUESTION_WORDS or text.endswith(_QUESTION_MARKS):
         return Intent(Kind.QUESTION, text)
     return Intent(Kind.NONE)
+
+
+# Strict grammar (--voice's default): outside narration the mic is open all shift, so a stray sentence must
+# never do anything. Only three intents exist, and a command is a SHORT utterance: at most MAX_WORDS words,
+# containing a command word. No REPEAT, CONFIRM or QUESTION by voice (the keys r, c and ? still work).
+MAX_WORDS = 4
+STRICT_CHECK = {"check", "checked", "czech", "chek"}
+STRICT_LEARN = {"learn", "learning"}
+_NON_WORD = re.compile(r"[^a-z0-9]+")
+
+
+def parse_strict(transcript: str) -> Intent:
+    """Lowercase, apostrophes dropped, other punctuation to spaces; then the first rule that fits wins:
+    "done" (alone or as in "done teaching", "I'm done teaching") is DONE_TEACHING (the loop ignores it unless
+    narrating), a learn word is LEARN (text is empty: the narration is what is said next), a check word is CHECK.
+    More than MAX_WORDS words, or none of those words, is NONE. Never QUESTION."""
+    if not isinstance(transcript, str):
+        return Intent(Kind.NONE)
+    tokens = _NON_WORD.sub(" ", transcript.lower().replace("'", "").replace("’", "")).split()
+    if not tokens or len(tokens) > MAX_WORDS:
+        return Intent(Kind.NONE)
+    if "done" in tokens:
+        return Intent(Kind.DONE_TEACHING)
+    if STRICT_LEARN & set(tokens):
+        return Intent(Kind.LEARN)
+    if STRICT_CHECK & set(tokens):
+        return Intent(Kind.CHECK)
+    return Intent(Kind.NONE)

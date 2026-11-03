@@ -54,12 +54,22 @@ def parser():
     ap.add_argument("--voice", action="store_true",
                     help="listen too: spoken check / repeat / confirm / learn / questions press the same keys "
                          "(each realtime session is one paid call; off by default)")
+    ap.add_argument("--voice-loose", action="store_true",
+                    help="with --voice, the old grammar: repeat / confirm / spoken questions too, and a "
+                         "command may be a whole sentence form (default: strict, see voice/intents.parse_strict)")
     return ap
+
+
+def voice_parser(args):
+    """The transcript grammar the Listener uses: strict unless --voice-loose."""
+    from assemvio.voice import intents
+    return intents.parse if args.voice_loose else intents.parse_strict
 
 
 def main(argv=None):
     argv = sys.argv if argv is None else argv   # bare call from the assemvio-mentor console script
     args = parser().parse_args(argv[1:])
+    args.voice = args.voice or args.voice_loose   # --voice-loose alone still listens
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
     config_env.load()   # the same budget SamClient reads; shown in the window
@@ -111,7 +121,7 @@ def main(argv=None):
         from assemvio.voice.listener import Listener
         ears = Worker(name="assemvio-voice")   # its own lane: a spoken "repeat" never waits behind SAM
         voice = VoiceBridge(ears)
-        listener = Listener(voice.on_intent).start()
+        listener = Listener(voice.on_intent, parse=voice_parser(args)).start()
     log.info("event log: %s", events.start_session(ROOT / "logs").path)   # logs/<session>.jsonl, gitignored
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
