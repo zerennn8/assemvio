@@ -39,7 +39,7 @@ PROMPTS = ("wire", "battery holder", "resistor", "LED")
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CACHE = ROOT / "cache" / "sam"     # gitignored: responses and the daily call ledger
 JPEG_QUALITY = 95                          # the docs show PNG; JPEG is what we send (smaller upload)
-TIMEOUT_S = 120
+TIMEOUT_S = (5, 20)
 
 
 class PerceiveError(Exception):
