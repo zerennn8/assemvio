@@ -26,6 +26,7 @@ from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
 from assemvio.mentor import Mentor, View  # noqa: E402
 from assemvio.plan import Plan  # noqa: E402
+from assemvio.stability import wire_ends  # noqa: E402
 from assemvio.vision.photo import SEG_PX_PER_MM, perceive  # noqa: E402
 
 FRAMES = ROOT / "frames"
@@ -50,16 +51,20 @@ def seconds(path):
     return (int(t[0]) % 100) * 86400 + h * 3600 + m * 60 + s
 
 
+def step_of(path):
+    return int(path.stem.rsplit("step", 1)[1])
+
+
 def read_look(path, board, block):
     """The Look for one saved frame, or None if SAM has no cached answer (or the block can't be placed)."""
     info = {}
     try:
-        obs, _, norm, _, pose = perceive(cv2.imread(str(path), cv2.IMREAD_COLOR), board, ["wire"], block=block,
+        obs, rows, norm, _, pose = perceive(cv2.imread(str(path), cv2.IMREAD_COLOR), board, ["wire"], block=block,
                                          info=info)
     except Exception:
         return None
-    colour, _ = colour_observation(norm, pose, block, SEG_PX_PER_MM, gains=info.get("gains"))
-    return Look(obs, colour)
+    colour, colour_rows = colour_observation(norm, pose, block, SEG_PX_PER_MM, gains=info.get("gains"))
+    return Look(obs, colour, ends=wire_ends(rows, colour_rows))
 
 
 def run(plan, k, looks, vote):
