@@ -140,15 +140,19 @@ def heard_keys(intent, transcript, typing, learning=False):
     return []
 
 
-def heard_label(intent, transcript, keys, typing):
-    """(status line, intent label) for one utterance. NONE, and a command that pressed nothing here (DONE_TEACHING
-    outside narration), are "ignored"; while typing, words that went into the text are "text"."""
+def heard_label(intent, transcript, keys, typing, scrub_ignored=False):
+    """(status line, intent label, text to store) for one utterance. NONE, and a command that pressed nothing
+    here (DONE_TEACHING outside narration), are "ignored"; while typing, words that went into the text are
+    "text". With scrub_ignored (strict voice) an ignored utterance's words are never shown, logged or stored:
+    only "(N words)" is."""
     kind = getattr(intent.kind, "value", intent.kind)
     if typing is not None and not (kind == "DONE_TEACHING" and keys):
         label = "text"
     else:
         label = kind if kind != "NONE" and keys else "ignored"
-    return f'heard: "{transcript}" -> {label}', label
+    if scrub_ignored and label == "ignored":
+        return f"heard: ignored ({len(transcript.split())} words)", label, f"({len(transcript.split())} words)"
+    return f'heard: "{transcript}" -> {label}', label, transcript
 
 
 def _log_gate(prev, view):
@@ -162,7 +166,7 @@ def _log_gate(prev, view):
     return state
 
 
-def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, voice=None, zoom=None):
+def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, voice=None, zoom=None, scrub_ignored=True):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
@@ -246,9 +250,9 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                 heard = voice.take()
                 if heard is not None:
                     keys = heard_keys(*heard, typing, learning)
-                    heard_line, label = heard_label(heard[0], heard[1], keys, typing)
-                    log.info("heard %r -> %s", heard[1], label)
-                    log_event("key", _step_id(mentor), source="voice", text=heard[1], intent=label)
+                    heard_line, label, stored = heard_label(heard[0], heard[1], keys, typing, scrub_ignored)
+                    log.info("heard %s", heard_line[len("heard: "):])
+                    log_event("key", _step_id(mentor), source="voice", text=stored, intent=label)
                     voiced.extend(keys)
             if voiced:
                 k = voiced.pop(0)
