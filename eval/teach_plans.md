@@ -2,6 +2,8 @@
 
 For each round the expert builds the plan once, in learn mode (`python scripts/mentor_demo.py`), presses L, types the narration, and copies the saved plan. Run each round with `python scripts/mentor_demo.py --plan eval\plan_<X>.json`.
 
+Every eval\plan_<X>.json is already written by `python eval/make_n40.py` straight from the schedule (no paid call). Teaching a round is optional: its Copy-Item line replaces that file with what learn mode saw.
+
 Rounds A-L: red + blue (the N = 40 numbers).
 
 ## Round A
