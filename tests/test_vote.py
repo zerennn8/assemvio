@@ -166,5 +166,34 @@ class SlotResultTests(unittest.TestCase):
         self.assertEqual(got["T3"][1]["kind"], "wrong_part")
 
 
+FRAMES = Path(__file__).resolve().parent.parent / "frames"
+SAVED = {   # frame -> old result (PASS / FAIL / INCOMPLETE never disagreed, so the vote must not touch it)
+    "mentor_20261028-235636_step1.png": "PASS", "mentor_20261028-235641_step1.png": "PASS",
+    "mentor_20261029-144603_step1.png": "FAIL", "mentor_20261030-120439_step1.png": "FAIL",
+    "mentor_20261029-140556_step1.png": "INCOMPLETE",
+}
+
+
+@unittest.skipUnless((FRAMES / next(iter(SAVED))).exists(), "frames/ (gitignored) not on this machine")
+class SavedFrameRegressionTests(unittest.TestCase):
+    """Saved frames, SAM from cache/sam (budget forced to 0: a miss is refused), colour from the frame. Run
+    scripts/vote_regression.py for all of them and the count of disagreements the vote changed."""
+
+    def test_frames_that_never_disagreed_keep_their_verdict(self):
+        from unittest import mock
+        from scripts import vote_regression as vr
+        board, block = vr.Board.load(vr.ROOT / "config" / "board_paper.json"), vr.Block.load()
+        plan = vr.Plan.load(vr.ROOT / "config" / "plan_demo.json", board)
+        with mock.patch.dict("os.environ", {"MAX_API_CALLS": "0", "ASSEMVIO_SAM_MAX": "0"}):
+            for name, old in SAVED.items():
+                with self.subTest(name):
+                    look_ = vr.read_look(FRAMES / name, board, block)
+                    if look_ is None:
+                        self.skipTest("no cached SAM answer for this frame")
+                    k = int(name.rsplit("step", 1)[1][:-4]) - 1
+                    self.assertEqual(vr.run(plan, k, [look_], vote=False)[1], old)
+                    self.assertEqual(vr.run(plan, k, [look_], vote=True), (old, old, 0))   # no extra looks
+
+
 if __name__ == "__main__":
     unittest.main()
