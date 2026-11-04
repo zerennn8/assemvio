@@ -142,12 +142,4 @@ Small N is preliminary and will be labelled so. Synthetic frame-loop timings are
 
 - **Zeren Dang:** vision pipeline, verifier, learn mode, async loop, mentor.
 
-An early voice prototype by robinwcms was removed before submission; none of his code is included.
-
-## AI tools
-
-Built with Claude Code as the coding agent; the builder made the design calls and reviewed every change.
-
----
-
 Built during the Meta Global AI Developer Hackathon, Oct 26 to Nov 4, 2026.
