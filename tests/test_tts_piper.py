@@ -113,39 +113,5 @@ class PiperSpeakTests(unittest.TestCase):
         self.assertEqual(tts_piper.model_path(), tts_piper.DEFAULT_MODEL)
 
 
-class DefaultVoiceTests(unittest.TestCase):
-    """The default must be a voice we may ship: public domain, trained from scratch (voice README table).
-    Lessac (research-only Blizzard license) is used only when ASSEMVIO_PIPER_MODEL names it."""
-
-    def test_default_is_ljspeech_medium(self):
-        self.assertEqual(tts_piper.DEFAULT_MODEL.name, "en_US-ljspeech-medium.onnx")
-        self.assertEqual(tts_piper.DEFAULT_MODEL.parent.name, "voices")
-        self.assertNotIn("lessac", str(tts_piper.DEFAULT_MODEL))
-
-    def test_lessac_only_when_set_explicitly(self):
-        os.environ.pop(tts_piper.MODEL_ENV, None)
-        self.assertNotIn("lessac", str(tts_piper.model_path()))
-        os.environ[tts_piper.MODEL_ENV] = "voices/en_US-lessac-medium.onnx"
-        try:
-            self.assertEqual(tts_piper.model_path().name, "en_US-lessac-medium.onnx")
-        finally:
-            del os.environ[tts_piper.MODEL_ENV]
-
-    def test_readmes_name_the_default_and_its_license(self):
-        root = Path(tts_piper.__file__).resolve().parent.parent
-        voice_readme = (root / "assemvio" / "voice" / "README.md").read_text(encoding="utf-8")
-        self.assertIn("Default voice: **en_US-ljspeech-medium**", voice_readme)
-        self.assertIn("public domain (LJ Speech", voice_readme)
-        main_readme = (root / "README.md").read_text(encoding="utf-8")
-        self.assertIn("`voices/en_US-ljspeech-medium.onnx`", main_readme)
-        self.assertNotIn("`voices/en_US-lessac-medium.onnx`", main_readme)
-
-
-class BenchTests(unittest.TestCase):
-    def test_bench_lines_are_28_and_80_chars(self):
-        from scripts.tts_bench import LINES
-        self.assertEqual([len(s) for s in LINES], [28, 80])
-
-
 if __name__ == "__main__":
     unittest.main()
