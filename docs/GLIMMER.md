@@ -6,9 +6,10 @@
 gets the same schema check and board check (`Plan.from_dict`) as Spark's
 (`assemvio/glimmer.py`, `assemvio/compile_text.py`).
 
-**Not yet run on the real machine.** The sizes below come from Ollama's listing.
-Every speed figure here is an estimate from memory bandwidth, not a measurement.
-Replace them with your own numbers (step 6).
+**Measured:** Offline plan compile with Muse Glimmer 30B (Ollama, 4-bit, RTX 5070 Ti laptop): plan
+validated; 102 s and 92.9 s at ~6 tok/s (measured Nov 2 on branch glimmer-run, before merge).
+The sizes below come from Ollama's listing. The "Expected speed" row and the 16 GB figure are pre-run
+estimates from memory bandwidth, kept for comparison.
 
 ## The numbers
 
