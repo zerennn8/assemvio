@@ -1,7 +1,7 @@
 # Architecture
 
 How the mentor runs at the thread level: who owns which thread, what runs where, and what gets logged.
-The verifier logic itself (belief tracker, states) is described in `CLAUDE.md` §4.
+The verifier logic itself (belief tracker, states) is in `assemvio/verifier.py` and the README.
 
 ## Threads and lanes
 

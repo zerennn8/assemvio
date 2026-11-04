@@ -242,7 +242,7 @@ numbers, and no Wilson intervals.
 
 | Bug | Root cause | Fix | Source |
 |---|---|---|---|
-| Step stuck in VERIFYING | Change gate only fires on change; verifier needs several looks | Forced rechecks every 1.0 s, max 5 per step | `10921d1`, `CLAUDE.md` §8 |
+| Step stuck in VERIFYING | Change gate only fires on change; verifier needs several looks | Forced rechecks every 1.0 s, max 5 per step | `10921d1` |
 | Spark returned empty answers (4/4 live) | `max_completion_tokens=400` with reasoning used 398 of 400 | Cut-off reply raises, never cached; 2048 tokens, minimal reasoning | `7cf09fa`, `docs/archive/OVERNIGHT.md` |
 | Wire ends near hole boundary (0.77 mm margin) | `hole1_mm` = 8.2 offset | Minimax refit to 8.8 over 17 SAM ends (1.37 mm worst case) | `0d69bbf` |
 | Camera window froze up to ~3 s | `speak()` and SAM ran on the camera thread | Perception and speech worker lanes | `async-loop`, `docs/PERF.md` |
