@@ -18,3 +18,4 @@ config/plan_learned.json
 
 # event log: what workers did on a shift (docs/EVENTS.md)
 logs/
+.vscode/
