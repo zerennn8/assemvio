@@ -1,34 +1,57 @@
 # Assemvio: project report
 
-Written Nov 4, 2026 (submission day) from the repo at `main` = `d35a008` plus this file. Every number below
-carries its source. **UNVERIFIED** means the number is written in the repo but no log, cache file or command
-output behind it could be found today. No paid API call was made to write this report.
+Written Nov 4, 2026 (submission day), updated after the voice authorship audit, from `main` = `da218c4`
+plus this file. Every number carries its source. **UNVERIFIED** means the number is written in the repo but
+no log, cache file or command output behind it was found. No paid API call was made to write this report.
 
 ## Summary
 
-Assemvio is an assembly copilot for a terminal block with coloured wires. An expert wires the block once while
-narrating. Assemvio turns that into a validated step plan. A new hire then builds with a voice in their ear
-while an overhead camera checks each wire's terminal and colour, says FAIL with a one-line fix, and says
-"not sure" when the evidence isn't good enough. **Core principle: the verifier decides, Spark explains.**
-Deterministic code makes every PASS / FAIL / UNSURE: set differences against the plan's expected state, wire
-ends mapped to terminals through an ArUco homography, a SAM-vs-colour cross-check, and a 3-look vote when the
-two witnesses disagree. Muse Spark compiles narration into a plan that code validates (`Plan.from_dict`) and
-answers questions. It never sets a verdict (`README.md`, "The verifier decides, Spark explains").
+Assemvio is an assembly copilot for a terminal block with coloured wires. An expert wires the block once and
+types a short narration. Assemvio turns that into a validated step plan. A new hire then builds with spoken
+instructions in their ear while an overhead camera checks each wire's terminal and colour, says FAIL with a
+one-line fix, and says "not sure" when the evidence isn't good enough. **Core principle: the verifier
+decides, Spark explains.** Deterministic code makes every PASS / FAIL / UNSURE: set differences against the
+plan's expected state, wire ends mapped to terminals through an ArUco homography, a SAM-vs-colour
+cross-check, and a 3-look vote when the two witnesses disagree. Muse Spark compiles narration into a plan
+that code validates (`Plan.from_dict`) and answers typed questions. It never sets a verdict (`README.md`,
+"The verifier decides, Spark explains").
 
-**Authorship (from `git log --format='%an'` per path).** The git history contains **no commits authored by
-robinwcms** (0 of 217 on `main`; 0 across all refs). Authors on `main`: Zeren Dang 145, Claude 69 (Claude
-Code as the coding agent), zeren 3 (GitHub web: PR #1 merge and similar). On `assemvio/voice/` specifically:
-Claude 9, Zeren Dang 4. `README.md` "Credits" assigns the Muse Voice Transcribe listener and the Piper TTS
-integration to robinwcms. That split is **UNVERIFIED by git**: if robinwcms wrote that code, it landed under
-another author name. Zeren Dang is the author or merger of every merge commit and made the design calls
-(`CLAUDE.md` §3: "The builder owns design calls").
+**Team and authorship.** Built by Zeren Dang with Claude Code as the coding agent. Authors on `main` (from
+`git log --format='%an'`, before this report's commit): Zeren Dang 148, Claude 69, zeren 3 (GitHub web,
+including the PR #1 merge). robinwcms is **not on the submission team** and has no commits under his name.
+His early voice prototype entered the repo as one commit, `dc1e54f` ("replace module with teammate's
+version, verbatim from knowforge-voice.zip"). The authorship audit below shows how much of it survives.
+
+## Voice authorship audit (Nov 4)
+
+Method: `git blame -C -C -w main` on every voice file. A line counts as **his** if blame traces it to the zip
+import `dc1e54f`. The second column also counts the later voice commits named as his work (PR #1 and
+`voice-2`, all from one Claude Code session): `bd227a9`, `3196b3b`, `a07b369`, `f117856`, `64de059`,
+`f98224f` and `a78217c`. Lines are physical lines, as blame counts them.
+
+| Part | Files | Lines on `main` | Traceable: zip only | Traceable: zip + PR #1 / voice-2 | Rule (20%) | Action |
+|---|---|---:|---:|---:|---|---|
+| (a) Voice **input**: Muse Voice Transcribe listener, intent mapping | `listener`, `intents`, `client`, `api`, `audio`, `record`, `schema`, `config`, `bridge`, `mic_state`, `__init__` in `assemvio/voice/`; `scripts/voice_bench.py`, `scripts/voice_demo.py` | 1,816 | 901 (49%) | 1,678 (92%) | over | **Removed** (`da218c4`) |
+| (b) TTS **output**: Piper `speak()` | `assemvio/voice/tts.py`, `assemvio/tts_piper.py`, `assemvio/voice/cue.py`, `scripts/tts_bench.py` | 330 | 57 (17%) | 91 (27%) | under on the zip alone; over with PR #1 / voice-2 | **Kept unchanged, decision pending** (the builder's rule for this case is "stop and report") |
+| Doc: `assemvio/voice/README.md` | | 185 | 80 (43%) | 160 (86%) | | Rewritten to output only; the Piper voice-licence section kept as is |
+| Voice tests | 8 files | 2,111 | 295 (13%) | 1,265 (59%) | | Input tests removed with their code |
+
+Part (b) caveats: `mic_state.py` (34 lines, all from the zip) is counted under (a) but is still used by the
+TTS path. Counted under (b), the output share would be 91 + 34 = 125 of 364 lines (34%). Outside the voice
+files, his commits also trace to `budget.py` (28 lines, `DailySeconds`, removed with the listener) and to a
+few lines each in `spark.py`, `glimmer.py`, `tts_piper.py` and several tests.
+
+What the removal changed (`da218c4`): the listener, intents, bridge and Transcribe client modules are
+deleted, along with `voice_demo.py`, `voice_bench.py`, the `--voice` / `--voice-loose` flags, the heard-key
+path in `mentor_view.run`, `budget.DailySeconds` and the `websockets` and `pynput` dependencies. Keys (n, c,
+r, ?, L, q) are the only control path. `tests/test_no_voice_input.py` pins this. `scripts/scrub_logs.py`
+stays, because logs from before the removal still exist.
 
 ## Timeline
 
 Source: `git log main --format='%ad' --date=short | sort | uniq -c` (author dates).
 
-- First commit: 2026-10-27 23:50 (-04:00). Last commit before this report: 2026-11-04 00:42 (-05:00).
-- Commits on `main`: 217 (198 non-merge, 19 merge commits).
+- First commit 2026-10-27 23:50 (-04:00); 220 commits on `main` before this report's commit (201 non-merge, 19 merge).
 
 | Day | Commits |
 |---|---:|
@@ -40,9 +63,10 @@ Source: `git log main --format='%ad' --date=short | sort | uniq -c` (author date
 | Nov 1 | 3 |
 | Nov 2 | 20 |
 | Nov 3 | 2 |
-| Nov 4 | 5 |
+| Nov 4 | 8 |
 
-Branches merged into `main` (source: `git branch -a --merged main`; purpose from each branch's tip commit):
+Branches merged into `main` (source: `git branch -a --merged main`; purpose from each tip commit). Branches
+whose code was later removed are marked.
 
 | Branch | Tip date | Purpose |
 |---|---|---|
@@ -51,29 +75,30 @@ Branches merged into `main` (source: `git branch -a --merged main`; purpose from
 | `tts-piper` | Oct 29 | Piper behind `speak(text)`, pyttsx3 fallback |
 | `glimmer` | Oct 29 | Muse Glimmer via local Ollama as a plan-compile backend |
 | `overnight` | Oct 29 | Spark client, colour witness, cross-check, Oct 29 regression frames |
-| `voice-drop` | Oct 29 | 60 ms tick during each SAM call instead of spoken "Checking." |
-| `voice` / `pr-voice` (PR #1) | Oct 29 | Voice Transcribe client, Piper voice licences |
+| `voice-drop` | Oct 29 | Zip voice prototype + fixes; 60 ms check tick (input part removed Nov 4) |
+| `voice` / `pr-voice` (PR #1) | Oct 29 | Voice listener and intents (removed Nov 4); Piper voice licences |
 | `fixups`, `learn-fixups` | Oct 29 | `config_env.load()` once; ledger write retries on PermissionError |
 | `flaky-json` | Oct 30 | Budget ledger under a per-file lock, atomic temp-file replace |
-| `voice-2` | Oct 30 | Open-socket minutes/day cap; public-domain default Piper voice |
+| `voice-2` | Oct 30 | Listener minutes cap (removed Nov 4); public-domain default Piper voice |
 | `async-loop` | Oct 30 | Two worker lanes (perception, speech) so the camera loop never waits |
 | `event-log` | Oct 30 | Redacted JSONL event log and its readers |
 | `learn-mode`, `learn-fix` | Oct 30 | Key L: look + narration becomes the running plan |
 | `fix-correctness` | Oct 30 | Pin the colour-witness red-smear bug as an expected failure |
 | `rename-assemvio` | Oct 30 | Package rename knowforge to assemvio |
-| `wire-up` | Oct 30 | Voice intents into the mentor loop |
-| `integrate` | Nov 1 | Merge of wire-up and polish (done-teaching, "Checking…") |
+| `wire-up` | Oct 30 | Event-log hooks; voice intents into the loop (voice part removed Nov 4) |
+| `integrate` | Nov 1 | Merge of wire-up and polish ("Checking…") |
 | `zoom-gate` | Nov 1 | Gate on apparent marker px/mm (3.425), auto re-apply zoom |
 | `yellow-witness` | Nov 2 | Colour witness sees yellow (hue 10 to 35) |
-| `voice-strict` | Nov 2 | Strict 3-command voice grammar |
+| `voice-strict` | Nov 2 | Strict 3-command voice grammar (removed Nov 4) |
 | `vote-recheck` | Nov 2 | SAM/colour disagreement settled by a 3-look vote; refuses a changed scene |
 | `eval-prep` | Nov 2 | Blind-eval template joined to event logs by order |
 | `sam-timeout` | Nov 2 | SAM request timeout (5, 20) s instead of hanging 120 s |
-| `voice-privacy` | Nov 2 | Unmatched utterances stored only as "(N words)"; `scripts/scrub_logs.py` |
+| `voice-privacy` | Nov 2 | Unmatched utterances stored only as "(N words)"; `scripts/scrub_logs.py` (scrubber kept) |
 | `glimmer-run` | Nov 2 | `scripts/compile_once.py`; case-insensitive merge; Glimmer think level |
-| `docs-refresh` | Nov 2 | README/HARDWARE refresh, credits |
+| `docs-refresh` | Nov 2 | README/HARDWARE refresh |
 | `eval-n40` | Nov 3 | N=40 blind-eval schedule, cards, plans A to P |
-| `test-env-isolation` | Nov 4 | ConfigTests no longer read the real `.env` or shell caps |
+| `test-env-isolation` | Nov 4 | ConfigTests no longer read the real `.env` or shell caps (tests later removed with voice input) |
+| `remove-voice-input` | Nov 4 | Voice input out of the submission after the authorship audit |
 
 Also merged: four `claude/*` session branches. Not merged: `blur-gate`, `fix-spend`, `claude/jolly-turing-fox9u5`.
 
@@ -93,53 +118,52 @@ Source: `README.md` "Pipeline" and "Models", `docs/ARCHITECTURE.md`, model IDs f
    disagreement, 3 fresh looks vote per terminal, and PASS needs 2 wholly-PASS looks. A changed scene or no
    clear view gives UNSURE.
 6. **Verdict to words:** code templates (`say_instruction`), spoken by **Piper TTS** on its own speech lane
-   (not Meta; GPL-3.0; default voice `en_US-ljspeech-medium`).
-7. **Voice in:** **Muse Voice Transcribe** (`muse-voice-transcribe-1.0`, realtime endpointing,
-   `assemvio/voice/`) feeds a fixed keyword grammar (no LLM). Strict mode accepts LEARN, DONE_TEACHING and CHECK.
-8. **Learn mode:** the expert's narration is compiled into a plan by **Muse Spark** (`muse-spark-1.3`,
+   (not Meta; GPL-3.0; default voice `en_US-ljspeech-medium`, pyttsx3 fallback).
+7. **Control:** keys only (n check, c confirm, r repeat, ? type a question, L learn, q quit).
+8. **Learn mode:** the expert's typed narration is compiled into a plan by **Muse Spark** (`muse-spark-1.3`,
    `https://api.meta.ai/v1/chat/completions`), or offline by **Muse Glimmer** (`muse-glimmer:30b-q4_K_M`
    via local Ollama), then validated by `Plan.from_dict` and merged with the camera's look.
 9. **Threads:** main camera loop, perception lane (SAM, Spark, learn), speech lane. `submit()` never blocks
    (`docs/ARCHITECTURE.md`).
 10. **Budget:** every paid call goes through a shared daily ledger (`assemvio/budget.py`). No budget means 0 calls.
 
-## Engineering metrics (measured Nov 4)
+## Engineering metrics (measured Nov 4, after the voice-input removal)
 
 | Metric | Value | Source |
 |---|---|---|
-| Commits on `main` | 217 (198 non-merge, 19 merge) | `git rev-list --count [--merges\|--no-merges] main` |
-| Branches merged into `main` | 36 distinct names (16 local, 22 remote refs; includes 4 `claude/*` sessions) | `git branch -a --merged main` |
-| Python, source (`assemvio/`) | 7,375 lines in 55 files | `git ls-files 'assemvio/*.py' \| xargs cat \| wc -l` |
-| Python, scripts (`scripts/`, `eval/make_n40.py`) | 1,628 lines in 18 files + 182 lines | same, per folder |
-| Python, tests (`tests/`) | 11,417 lines in 63 files | same |
-| Test files (`tests/test_*.py`) | 60 | `git ls-files 'tests/test_*.py'` |
-| Final pytest | `930 passed, 1 xfailed, 161 subtests passed in 78.00s` | `python -m pytest -q`, env cleared |
+| Commits on `main` | 220 before this report's commit (201 non-merge, 19 merge) | `git rev-list --count [--merges\|--no-merges] main` |
+| Branches merged into `main` | 37 distinct names (incl. 4 `claude/*` sessions, `remove-voice-input`) | `git branch -a --merged main` |
+| Python, source (`assemvio/`) | 5,714 lines in 46 files | `git ls-files 'assemvio/*.py' \| xargs cat \| wc -l` |
+| Python, scripts (`scripts/`, `eval/make_n40.py`) | 1,407 lines in 16 files + 182 lines | same, per folder |
+| Python, tests (`tests/`) | 9,343 lines in 59 files | same |
+| Test files (`tests/test_*.py`) | 57 | `git ls-files 'tests/test_*.py'` |
+| Final pytest | `790 passed, 1 xfailed, 85 subtests passed in 65.59s (0:01:05)` | `python -m pytest -q`, env cleared; same result with `ASSEMVIO_VOICE_MAX=500`, `MAX_API_CALLS=100` set |
 
-Line counts are physical lines (comments and blank lines included), tracked files only, so `.venv` is excluded.
+Line counts are physical lines of tracked files (comments and blanks included), so `.venv` is excluded.
+Before the removal: 930 passed, 1 xfailed, with 7,375 source lines.
 
-Tests per module (source: `python -m pytest --collect-only -q`, grouped by file; 931 collected = 930 + 1 xfail):
+Tests per module (source: `python -m pytest --collect-only -q`, grouped by file; 791 collected = 790 + 1 xfail):
 
 | Module | Tests | Module | Tests | Module | Tests |
 |---|---:|---|---:|---|---:|
-| test_mentor | 63 | test_camera_settings | 20 | test_wire_up | 10 |
-| test_voice | 55 | test_perceive | 20 | test_judge | 10 |
-| test_check_rig_live | 44 | test_plan | 19 | test_hardware | 9 |
-| test_jobs | 43 | test_glimmer | 18 | test_voice_bench | 9 |
-| test_learn | 39 | test_edge_width | 18 | test_verifier | 9 |
-| test_listener | 35 | test_spark | 17 | test_compile_text | 8 |
-| test_colour | 32 | test_make_paper_board | 17 | test_events | 8 |
-| test_block | 27 | test_eval_n40 | 17 | test_loop | 7 |
-| test_vote | 26 | test_hcache | 16 | test_intents | 7 |
-| test_perceive_photo | 26 | test_blind_eval_template | 16 | test_make_markers | 6 |
-| test_voice_strict | 25 | test_zoom_gate | 14 | test_check_rig | 6 |
-| test_answer | 24 | test_config_env | 13 | test_spark_check | 6 |
-| test_mentor_demo | 23 | test_compile | 12 | test_compile_once | 5 |
-| test_normalize | 21 | test_polarity | 12 | test_done_teaching | 5 |
-| test_crosscheck | 20 | test_tts_piper | 12 | test_cue | 5 |
-| test_shift_report | 11 | test_blind_eval | 11 | test_budget | 11 |
-| test_observe_wires | 10 | test_geometry | 4 | test_observe | 4 |
-| test_tts_bench | 4 | test_event_readers | 4 | test_checking | 4 |
-| test_gate | 3 | test_packaging | 3 | test_perf | 3 |
+| test_mentor | 63 | test_glimmer | 18 | test_hardware | 9 |
+| test_check_rig_live | 44 | test_edge_width | 18 | test_events | 8 |
+| test_jobs | 43 | test_spark | 17 | test_compile_text | 8 |
+| test_learn | 39 | test_make_paper_board | 17 | test_loop | 7 |
+| test_colour | 32 | test_eval_n40 | 17 | test_spark_check | 6 |
+| test_block | 27 | test_hcache | 16 | test_make_markers | 6 |
+| test_vote | 26 | test_blind_eval_template | 16 | test_check_rig | 6 |
+| test_perceive_photo | 26 | test_zoom_gate | 14 | test_budget | 6 |
+| test_answer | 24 | test_tts_piper | 12 | test_cue | 5 |
+| test_mentor_demo | 23 | test_polarity | 12 | test_compile_once | 5 |
+| test_normalize | 21 | test_compile | 12 | test_tts_bench | 4 |
+| test_perceive | 20 | test_shift_report | 11 | test_tts | 4 |
+| test_crosscheck | 20 | test_blind_eval | 11 | test_observe | 4 |
+| test_camera_settings | 20 | test_observe_wires | 10 | test_no_voice_input | 4 |
+| test_plan | 19 | test_judge | 10 | test_geometry | 4 |
+| test_config_env | 10 | test_verifier | 9 | test_event_readers | 4 |
+| test_checking | 4 | test_wire_up | 3 | test_scrub_logs | 3 |
+| test_perf | 3 | test_packaging | 3 | test_gate | 3 |
 | test_score_frames | 2 | test_board | 2 | test_logger_names | 1 |
 
 ## Validation results
@@ -158,34 +182,32 @@ These were measured on frames the thresholds were tuned on, or on fakes. They ar
 | Zoom gate threshold | zoomed-out frames 1.94 to 1.95 px/mm (8), correct 4.90 (3); bar = midpoint 3.425 | `docs/PERF.md` (`scripts/zoom_report.py`) |
 | Frame loop, synchronous, fake 0.5 s SAM | 557 frames in 60 s; frame max 3130.4 ms | `docs/PERF.md` (headless Linux, fakes) |
 | Frame loop, two lanes, fake 3 s SAM | 1800 frames in 60 s (30 fps); frame p95 34.3 ms, max 58.0 ms; speech start p95 1373.2 ms | `docs/PERF.md` (headless Linux, fakes) |
-| Voice intent grammar | 55 table cases incl. near-misses | commit `bd227a9` message |
+| Offline plan compile, Muse Glimmer 30B (Ollama, 4-bit, RTX 5070 Ti laptop) | plan validated; 102 s and 92.9 s at ~6 tok/s | builder's measurement, Nov 2, branch `glimmer-run` before merge (`README.md`, `docs/GLIMMER.md`). No log saved in the repo |
 
-### (b) Live hardware tests
+### (b) Live hardware: development tests (mistakes planted by the builder)
 
-Real camera, real SAM/Spark/Voice calls, the builder at the rig. **These are development runs, not a blind
-evaluation:** there are no truth labels, so a FAIL below is a FAIL verdict, not a confirmed catch.
+Real camera and real SAM / Spark calls, with the builder at the rig planting the mistakes. These are not a
+blind evaluation and have no independent truth labels, so a FAIL below is a FAIL verdict, not a confirmed catch.
 
 | Result | Value | Source |
 |---|---|---|
 | Event-log sessions | 31 files, 16 with verdicts; t_wall Nov 1 23:14 to Nov 2 21:43 | `logs/*.jsonl`, read with `assemvio.events.read_events` |
 | Verdict events | 63: PASS 18, FAIL 21, UNSURE 12, VERIFYING 12 | same |
-| Other events | 70 checks, 296 speak, 103 key/voice, 17 learn, 2 vote | same |
-| Paid calls, SAM + voice shared ledger | 260 total: Oct 28: 15, Oct 29: 44, Oct 30: 37, Nov 1: 53, Nov 2: 111 | `cache/sam/calls.json` |
+| Other events | 70 checks, 296 speak, 103 key, 17 learn, 2 vote | same |
+| Paid calls on the shared SAM ledger | 260 total: Oct 28: 15, Oct 29: 44, Oct 30: 37, Nov 1: 53, Nov 2: 111 | `cache/sam/calls.json` (this ledger also counted the since-removed voice listener) |
 | Spark calls | 21 total: Oct 29: 13, Oct 30: 2, Nov 1: 2, Nov 2: 4 | `cache/spark/calls.json` |
-| Voice Transcribe open-socket seconds | 718.4 s (Nov 1), 837.6 s (Nov 2) | `cache/sam/voice_seconds.json` |
 | First 4 live Spark calls (Oct 29) | all 4 empty (`finish_reason: length`, 398 of 400 tokens reasoning); 2.20 to 3.45 s; ≈ $0.009 total | `docs/archive/OVERNIGHT.md` |
 | Colour witness on 19 overnight frames | 19/19 read T2 red, T3 blue (was 14/19 before close + area floor) | `docs/archive/OVERNIGHT.md` |
 | Yellow insulation hue on real frames | H 11 to 20, median 16 | commit `4bcf88a` message |
 | Camera zoom sweep, zoom 250 | rho 4.955 px/mm, rho_eff 3.550 (re-measured 3.392) | `docs/HARDWARE.md` |
 | Camera rate, 1080p YUY2 | ~5 fps (1268 frames in ~255 s) | `README.md`. **UNVERIFIED** (no log found) |
-| Glimmer offline compile, first run | 102 s, 6.2 tok/s, plan validated | `README.md`. **UNVERIFIED** (no log found; `docs/GLIMMER.md` still says "Not yet run") |
 
 ### (c) Blind evaluation
 
-**Not run.** `eval/blind_eval_template_n40.csv` (40 scheduled placements, 16 planted) has no verdicts filled
-in, and `eval/nov2.csv` does not exist. `python scripts/blind_eval.py summary eval/blind_eval_template_n40.csv`
-prints `placements 0 ... N = 0: preliminary, not a measured rate.` So there are no recall, precision or
-false-positive-rate numbers, and no Wilson intervals. The README "Results" rows stay TODO.
+**Not run.** `eval/blind_eval_template_n40.csv` (40 scheduled placements, 16 planted) has no verdicts, and
+`eval/nov2.csv` does not exist. `python scripts/blind_eval.py summary eval/blind_eval_template_n40.csv`
+prints `N = 0: preliminary, not a measured rate.` So there are no recall, precision or false-positive-rate
+numbers, and no Wilson intervals.
 
 ## Bugs found and root causes
 
@@ -201,50 +223,50 @@ false-positive-rate numbers, and no Wilson intervals. The README "Results" rows 
 | Corrupt or locked budget ledger | Concurrent writers; Windows PermissionError on replace | Per-file lock, temp file + `os.replace`, 5 retries | `daa5bec`, `c54c263` |
 | Vote could PASS a scene that moved between looks (frame 144601) | Looks compared per terminal only | Same terminals and ends within 1.5 mm across looks, else UNSURE | `1a4f7ad` |
 | SAM request hung 120 s | Default timeout | `TIMEOUT_S = (5, 20)` | `272eb56` |
-| Bystander speech stored in event log | Strict mode logged unmatched utterance text | Store only "(N words)"; `scrub_logs.py` rewrote 11 old entries on Nov 4 | `df0ca0b`; scrub run Nov 4 |
-| 3 ConfigTests failed in a full run | Real `.env` loaded into `os.environ` earlier in the run overrode the test's file | Tests clear the vars and point every `.env` lookup at a temp file | `1df3f6c` |
+| Bystander speech stored in event log | Strict voice mode logged unmatched utterance text | Store only "(N words)"; `scrub_logs.py` rewrote 11 old entries on Nov 4; voice input since removed | `df0ca0b`, `da218c4` |
+| 3 ConfigTests failed in a full run | Real `.env` loaded into `os.environ` earlier in the run overrode the test's file | Tests cleared the vars and used a temp `.env` (since removed with voice input) | `1df3f6c` |
 | Perf driver: 44 repeated speaks, missed L key | `done` never reset; key collision at 30 s | Fixed in the driver (not the demo) | `44ca892`, `docs/PERF.md` |
 | **Open:** colour witness reads a red smear 4 to 6 mm left of the wire as T2 | Not root-caused (blur suspected) | Pinned as `expectedFailure` (the 1 xfail) | `tests/test_colour.py`, `README.md` |
 
 ## Known limitations
 
-From `README.md` "Limitations" and `CLAUDE.md` §6, still true on `main`:
-
 - No blind evaluation yet: no measured recall, precision or false-positive rate.
-- The colour witness's red-smear misread (above) is open. Colour thresholds were tuned on the frames they
-  were scored on (`docs/archive/OVERNIGHT.md`).
+- No voice input: keys only. Spoken output stays, and its authorship (part b above) is pending a decision.
+- The colour witness's red-smear misread is open. Colour thresholds were tuned on the frames they were scored
+  on (`docs/archive/OVERNIGHT.md`).
 - Green and black wires rest on SAM alone: the block is green and the shroud is black.
-- One block type, one paper board; the camera runs at about 5 fps on the rig (UNVERIFIED, see above).
+- One block type, one paper board; camera about 5 fps on the rig (UNVERIFIED).
 - Can't see seating, crimp, torque, parts under parts or internal defects; the worker confirms those.
 - Placeholder judge rates (`r_judge`, `a_judge`) and `polarity_tol` are guesses.
-- Glimmer's documented speeds in `docs/GLIMMER.md` are estimates, not measurements.
 - Tracks steps, never people.
 
 ## Next steps
 
-1. Run the N = 40 blind eval (`eval/schedule_n40.csv`), score it with `scripts/blind_eval.py summary
+1. Decide on TTS output (part b): keep it with a credit, or rewrite `tts.py` / `mic_state.py` / `tts_bench.py`.
+2. Run the N = 40 blind eval (`eval/schedule_n40.csv`), score it with `scripts/blind_eval.py summary
    --round-logs`, and report counts with Wilson intervals.
-2. Save logs for the camera-fps and Glimmer-compile numbers, or remove them from the README.
-3. Root-cause the colour red-smear misread on blurred frames.
-4. Measure judge rates instead of using placeholders.
-5. Resolve the authorship credit in `README.md` against the git history.
+3. Save logs for the camera-fps and Glimmer numbers.
+4. Root-cause the colour red-smear misread on blurred frames.
+5. Measure judge rates instead of using placeholders.
 
 ## Resume facts
 
-Each one uses only numbers verified today:
+Each one uses only numbers verified today, except where a bullet says the number came from the builder:
 
-- Built a camera-checked assembly copilot on Meta models (SAM 3.1, Muse Spark and Muse Voice Transcribe used
-  live; Muse Glimmer integrated, fake-tested) in 9 days, 217 commits on `main` (source: `git log`, Oct 27 to Nov 4).
-- Wrote 7,375 lines of Python source with an 11,417-line offline test suite: 931 tests across 60 test
-  modules, 930 passing, 1 known failure pinned (source: `git ls-files | wc -l`, `pytest -q` Nov 4).
+- Built a camera-checked assembly copilot on Meta models (SAM 3.1 and Muse Spark live, Muse Glimmer offline)
+  in 9 days, 220 commits (source: `git log`, Oct 27 to Nov 4).
+- Wrote 5,714 lines of Python source with a 9,343-line offline test suite: 791 tests in 57 modules, 790
+  passing, 1 known failure pinned (source: `git ls-files | wc -l`, `pytest -q` Nov 4).
 - Made every verdict deterministic: SAM 3.1 masks are cross-checked against an independent HSV colour witness,
   and disagreements go to a 3-look vote that answers "not sure" rather than guess. On 129 cached real frames
   the vote changed no settled verdict (source: `scripts/vote_regression.py`, 0 API calls).
 - Cut the worst camera-loop stall from 3.1 s to 58 ms (557 to 1800 frames in 60 s, full 30 fps) by moving
-  model calls and speech onto worker lanes, even with the fake SAM call raised from 0.5 s to 3 s (source: `docs/PERF.md`, fake-model benchmark).
-- Ran live rig sessions with real API calls: 63 verdicts across 16 logged sessions, 260 metered SAM/voice
-  calls and 21 Spark calls under a hard daily budget ledger (source: `logs/`, `cache/*/calls.json`).
+  model calls and speech onto worker lanes, even with the fake SAM call raised from 0.5 s to 3 s
+  (source: `docs/PERF.md`, fake-model benchmark).
+- Ran development tests on the real rig (mistakes planted by the builder): 63 verdicts across 16 logged
+  sessions, 260 metered SAM-ledger calls and 21 Spark calls under a hard daily budget ledger
+  (source: `logs/`, `cache/*/calls.json`).
 - Diagnosed a zoom-gate false trip from frame data: correct frames read 4.90 px/mm vs 1.95 zoomed out, and
   set the bar at the midpoint, 3.425 (source: `docs/PERF.md`, 85 frames).
-- Built privacy into the voice path: speech that isn't a command is stored only as a word count. Found and
-  scrubbed 11 legacy log entries (source: `scripts/scrub_logs.py` output, Nov 4).
+- Compiled plans fully offline with Muse Glimmer 30B on a laptop GPU: plan validated, 102 s and 92.9 s at
+  ~6 tok/s (source: builder's measurement, Nov 2, not logged in the repo).
