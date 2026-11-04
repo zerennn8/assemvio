@@ -314,12 +314,12 @@ class FakePerceive:
         self.events, self.results, self.calls = events, list(results), 0
 
     def __call__(self, frame):
-        self.calls += 1
         self.events.append("SAM")
-        item = self.results.pop(0) if len(self.results) > 1 else self.results[0]
-        if isinstance(item, Exception):
-            raise item
-        return item
+        self.calls += 1
+        nxt = self.results[0] if len(self.results) == 1 else self.results.pop(0)   # the last one repeats
+        if isinstance(nxt, BaseException):
+            raise nxt
+        return nxt
 
 
 def look(**slots):

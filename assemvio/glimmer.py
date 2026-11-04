@@ -9,8 +9,8 @@ json_schema goes to Ollama's `format`, which constrains decoding to that schema.
 Text only: the compiler sends no image, and an image is refused rather than silently dropped.
 """
 import json
-import time
 from dataclasses import dataclass
+from time import perf_counter
 
 import requests
 
@@ -71,7 +71,7 @@ class OllamaAsk:
         if json_schema is not None:
             body["format"] = json_schema["schema"]
         post = self.post or requests.post
-        started = time.perf_counter()
+        started = perf_counter()
         try:
             r = post(self.url, json=body, timeout=self.timeout)
         except requests.ConnectionError as e:
@@ -89,7 +89,7 @@ class OllamaAsk:
             except ValueError:
                 data = None   # compile_plan re-parses the text and raises CompileError with it
         ns = out.get("eval_duration") or 0
-        return Reply(text, data, time.perf_counter() - started, out.get("eval_count", 0) / (ns / 1e9) if ns else 0.0)
+        return Reply(text, data, perf_counter() - started, out.get("eval_count", 0) / (ns / 1e9) if ns else 0.0)
 
 
 def make_ask(**kw):

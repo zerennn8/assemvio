@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
+from numpy import array, eye, uint8, zeros
 
 from assemvio import hardware
 
@@ -37,7 +37,7 @@ class TerminalsTests(unittest.TestCase):
     def test_perception(self):
         from assemvio.block import Block, BlockPose, assign
         block = Block.load()
-        pose = BlockPose(np.zeros(2), np.array([1.0, 0.0]), np.array([0.0, 1.0]), 43.0, 18.0, 0.0, None)
+        pose = BlockPose(zeros(2), array([1.0, 0.0]), array([0.0, 1.0]), 43.0, 18.0, 0.0, None)
         hole7 = (block.hole1_mm + 6 * block.pitch_mm, 3.0)
         self.assertEqual(assign(hole7, pose, block, 15.0)[0], "T7")
         with five():
@@ -51,7 +51,7 @@ class TerminalsTests(unittest.TestCase):
             except ImportError as e:
                 self.skipTest(f"vision.photo needs {e.name}")
         from assemvio.vision import mentor_view
-        pose = BlockPose(np.array([20.0, 20.0]), np.array([1.0, 0.0]), np.array([0.0, 1.0]), 43.0, 18.0, 0.0, None)
+        pose = BlockPose(array([20.0, 20.0]), array([1.0, 0.0]), array([0.0, 1.0]), 43.0, 18.0, 0.0, None)
         block = Block.load()
 
         def labels(draw):
@@ -60,8 +60,8 @@ class TerminalsTests(unittest.TestCase):
                 draw()
             return [t for t in got if re.fullmatch(r"T\d+", t)]
 
-        img = np.zeros((200, 200, 3), np.uint8)
-        view = mock.Mock(pose=pose, H_board2img=np.eye(3))
+        img = zeros((200, 200, 3), uint8)
+        view = mock.Mock(pose=pose, H_board2img=eye(3))
         draw = ((lambda: photo._draw_block(img, pose, block, 2)) if module == "photo"
                 else (lambda: mentor_view.draw_block(img, view, block, 1.0)))
         self.assertEqual(labels(draw), [f"T{i}" for i in range(1, 9)])

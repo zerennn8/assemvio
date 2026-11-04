@@ -24,8 +24,8 @@ import hashlib
 import json
 import logging
 import os
-import time
 from dataclasses import dataclass, field
+from time import monotonic
 from pathlib import Path
 
 import cv2
@@ -112,7 +112,7 @@ def _parts_summary(messages):
 
 class SparkClient:
     def __init__(self, post=None, env=None, cache_dir=DEFAULT_CACHE, max_calls=MAX_CALLS, today=None,
-                 clock=time.monotonic):
+                 clock=monotonic):
         if env is None:
             env = config_env.environment()     # the .env is loaded once, never over a set variable
         self._env, self._post, self.cache_dir, self.clock = env, post, Path(cache_dir), clock

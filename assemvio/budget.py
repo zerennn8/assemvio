@@ -84,17 +84,18 @@ class DailyBudget:
                 self._write(data)
 
     def _write(self, data):
-        _write_json(self.ledger, data)
+        _save_ledger(self.ledger, json.dumps(data, indent=1) + "\n")
 
 
-def _write_json(path, data):
-    """Write to a temp file beside path, then replace it atomically (readers never see half a file)."""
+def _save_ledger(path, text):
+    """Atomic save: the text goes to a sibling .tmp file, which then replaces path in one step, so a reader in
+    another process sees the old ledger or the new one, never half of one. A failed save leaves no .tmp behind."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, suffix=".tmp", delete=False) as tmp_file:
+        tmp_file.write(text)
+    tmp = Path(tmp_file.name)
     try:
-        with os.fdopen(fd, "w") as f:
-            f.write(json.dumps(data, indent=1) + "\n")
         _replace(tmp, path)
     except BaseException:
-        os.unlink(tmp)
+        tmp.unlink(missing_ok=True)
         raise
