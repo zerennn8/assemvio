@@ -73,6 +73,7 @@ about 14 GB fits on the GPU, and the estimate rises to roughly 15 to 25 tok/s.
 
 ## Notes
 
+- `ASSEMVIO_GLIMMER_THINK` (default `low`) goes to Ollama's `think` field: `low`, `medium` or `high` (a level the model lists in `ollama show`; an unknown one falls back to the model's default), `true`/`false`, or `default` to send nothing. Less thinking means fewer tokens before the plan. Not verified on Muse Glimmer.
 - Temperature is 0: the same narration gives the same plan.
 - `json_schema` goes to Ollama's `format`, so the model's output is constrained to
   the plan schema. compile_plan still validates it, since the schema doesn't know the board.

@@ -97,6 +97,11 @@ def _instruction(slot, part):
     return f"{part[:1].upper()}{part[1:]} into terminal {_number(slot)}."
 
 
+def _norm(part):
+    """A part name for comparing: the model may write "Red wire" where the camera says "red wire"."""
+    return " ".join(part.lower().split())
+
+
 def merge(observed, compiled):
     """(plan dict, warnings). Terminals and colours come from observed; step order, human steps and each step's
     "why" from compiled (compile_plan's answer to the narration). Instructions are rewritten from what was seen,
@@ -105,9 +110,11 @@ def merge(observed, compiled):
       - else the same part at another unclaimed terminal (first in terminal order): "You said T4, I saw T3.";
       - else something else at the narrated terminal: the seen part, with a warning;
       - else nothing seen for it: left out, with a warning;
-      - observed wires the narration never placed: appended in terminal order."""
+      - observed wires the narration never placed: appended in terminal order.
+    Part names are compared (and written) in lower case, whitespace-collapsed: "Red wire" is "red wire"."""
     steps, warnings = [], []
-    used = {p["slot"] for s in compiled["steps"] for p in s["place"] if observed.get(p["slot"]) == p["part"]}
+    observed = {slot: _norm(part) for slot, part in observed.items()}
+    used = {p["slot"] for s in compiled["steps"] for p in s["place"] if observed.get(p["slot"]) == _norm(p["part"])}
     for s in compiled["steps"]:
         why = s.get("why", "")
         if not s["place"]:   # a human step (tighten, test): the camera has nothing to say about it
@@ -115,7 +122,7 @@ def merge(observed, compiled):
             continue
         slots = []
         for p in s["place"]:
-            slot, part = p["slot"], p["part"]
+            slot, part = p["slot"], _norm(p["part"])
             if observed.get(slot) == part:
                 slots.append(slot)
                 continue

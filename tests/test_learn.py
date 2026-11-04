@@ -54,6 +54,23 @@ def step(slot, part, why="", verification="visual"):
 
 
 class MergeTests(unittest.TestCase):
+    def test_part_names_compare_case_insensitively(self):
+        # Glimmer wrote "Red wire"; the camera saw "red wire". Same part: no warning, nothing left out or added.
+        compiled = {"steps": [step("T2", "Red wire", "Red is +."), step("T3", " BLUE Wire ", "")]}
+        plan, warnings = merge({"T2": "red wire", "T3": "blue wire"}, compiled)
+        self.assertEqual(warnings, [])
+        self.assertEqual([(s["place"], s["instruction"]) for s in plan["steps"]],
+                         [([{"slot": "T2", "part": "red wire"}], "Red wire into terminal 2."),
+                          ([{"slot": "T3", "part": "blue wire"}], "Blue wire into terminal 3.")])
+
+    def test_a_different_colour_still_warns_whatever_the_case(self):
+        plan, warnings = merge({"T3": "red wire"}, {"steps": [step("T3", "Blue wire")]})
+        self.assertEqual(warnings, ["T3 has red wire, not blue wire."])
+
+    def test_a_moved_wire_is_found_whatever_the_case(self):
+        plan, warnings = merge({"T3": "red wire"}, {"steps": [step("T4", "RED WIRE", "why")]})
+        self.assertEqual(warnings, ["You said T4, I saw T3. Using T3."])
+
     def test_matching_narration_keeps_its_order_and_whys(self):
         compiled = {"steps": [step("T3", "blue wire", "Blue is the return."), step("T2", "red wire", "Red is +.")]}
         plan, warnings = merge({"T2": "red wire", "T3": "blue wire"}, compiled)

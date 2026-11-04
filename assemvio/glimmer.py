@@ -17,6 +17,8 @@ import requests
 from . import config_env
 
 COMPILER_ENV = "ASSEMVIO_COMPILER"
+THINK_ENV = "ASSEMVIO_GLIMMER_THINK"
+DEFAULT_THINK = "low"   # a compile is a short, constrained answer: little reasoning keeps the tok/s for the plan
 URL = config_env.get("ASSEMVIO_OLLAMA_URL", "http://localhost:11434") + "/api/chat"
 DEFAULT_MODEL = "muse-glimmer:30b-q4_K_M"   # Ollama library tag, ~17 GB (checked 2026-10-29)
 TIMEOUT_S = 600   # the first call loads 17 GB from disk, and a partly offloaded 30B writes a few tok/s
@@ -24,6 +26,20 @@ TIMEOUT_S = 600   # the first call loads 17 GB from disk, and a partly offloaded
 
 class GlimmerError(RuntimeError):
     pass
+
+
+def think_value(text):
+    """Ollama's `think` from a setting: low/medium/high stay strings (a level the model lists in /api/show),
+    true/on and false/off become booleans, "default" (or empty) is None: send nothing, the model decides.
+    Docs: docs.ollama.com/capabilities/thinking. A level the model doesn't have falls back to its default."""
+    word = str(text).strip().lower()
+    if word in ("", "default", "none", "null"):
+        return None
+    if word in ("true", "on", "yes"):
+        return True
+    if word in ("false", "off", "no"):
+        return False
+    return word
 
 
 @dataclass
@@ -35,11 +51,13 @@ class Reply:
 
 
 class OllamaAsk:
-    def __init__(self, model=None, url=URL, gpu_layers=None, post=None, timeout=TIMEOUT_S):
+    def __init__(self, model=None, url=URL, gpu_layers=None, post=None, timeout=TIMEOUT_S, think=None):
         self.model = model or config_env.get("ASSEMVIO_GLIMMER_MODEL", DEFAULT_MODEL)
         env_layers = config_env.get("ASSEMVIO_GLIMMER_GPU_LAYERS")
         self.gpu_layers = gpu_layers if gpu_layers is not None else (int(env_layers) if env_layers else None)
         self.url, self.post, self.timeout = url, post, timeout
+        # the argument wins over ASSEMVIO_GLIMMER_THINK, which wins over the default ("low"); "default" sends nothing
+        self.think = think_value(think if think is not None else config_env.get(THINK_ENV, DEFAULT_THINK))
 
     def __call__(self, messages, image=None, json_schema=None):
         if image is not None:
@@ -48,6 +66,8 @@ class OllamaAsk:
         if self.gpu_layers is not None:
             options["num_gpu"] = self.gpu_layers   # layers on the GPU; the rest run on the CPU (docs/GLIMMER.md)
         body = {"model": self.model, "messages": messages, "stream": False, "options": options}
+        if self.think is not None:
+            body["think"] = self.think   # a request field, not an entry of options
         if json_schema is not None:
             body["format"] = json_schema["schema"]
         post = self.post or requests.post
