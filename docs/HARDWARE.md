@@ -69,10 +69,6 @@ zoom is right, so it left no headroom.
 
 ## Zoom gate (`ViewGate`, `assemvio/mentor.py`)
 
-> **Pending merge.** The gate described here is on branch `yellow-witness` (commit `a14f100`), not on `main`
-> yet. On `main` today, `ViewGate` still uses `MIN_PX_PER_MM = 3.3` on the edge-width-corrected value when
-> given `baseline_w`, has no environment override, and nothing re-applies the zoom.
-
 - **What it measures:** apparent marker px per board mm, `marker_px_per_mm(gray, markers, board)`: the mean
   marker side in px over `marker_size_mm`. The gate calls it **without** `baseline_w`, so no edge-width
   correction. `scripts/zoom_report.py` prints both the raw and the corrected value.
