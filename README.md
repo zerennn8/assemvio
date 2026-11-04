@@ -6,9 +6,6 @@ An expert wires a terminal block once, then types a short narration. Assemvio tu
 builds it with a voice in their ear while an overhead camera checks every wire: which terminal, which colour,
 whether the step is done. When the evidence isn't good enough, it says "not sure" instead of guessing.
 
-![Demo GIF: TODO](docs/demo.gif)
-<!-- TODO: record the demo and save it as docs/demo.gif -->
-
 ## The verifier decides, Spark explains
 
 Every PASS / FAIL / UNSURE comes from deterministic code: set differences against the plan's expected state,
