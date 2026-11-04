@@ -65,7 +65,7 @@ The event log is wired into the demo: each run of `scripts/mentor_demo.py` write
 
 ## Setup (Windows, PowerShell)
 
-Python 3.12+ (tested on 3.12).
+Python 3.12+ (tested on 3.12; fresh clone also passes on 3.13).
 
 ```powershell
 py -3.12 -m venv .venv
@@ -109,17 +109,19 @@ No camera, network or paid calls: tests are synthetic or replay cached responses
 
 ## Results
 
-All TODO. No number goes here until it is measured on the real rig.
+Live development tests on the real rig, with mistakes planted by the builder. They are small, unblinded
+and preliminary: they show the loop works, not how often it is right. The blind evaluation has not been run.
 
 | Measure | Value |
 |---|---|
-| Planted mistakes (N) | TODO |
-| Mistakes caught (recall) | TODO |
-| Precision | TODO |
-| False-positive rate on correct steps | TODO |
-| UNSURE on a mistake / on a correct step | TODO |
-| Time per step, median | TODO |
-| Speech start latency, p95 (real rig) | TODO |
+| Planted wrong-terminal wires | 4 of 4 flagged FAIL; 0 wrong placements passed (live development tests, mistakes planted by the builder) |
+| Correct placements | 6 of 7 PASS; the 7th was UNSURE after a network timeout (live development tests) |
+| Learn mode | 3 of 3 (live development tests) |
+| Wrong FAIL on a correct placement | 0 of 7 (live development tests) |
+| UNSURE on a mistake / on a correct step | 0 of 4 / 1 of 7 (live development tests) |
+| Time per check | 2 to 3 s (live development tests) |
+| Speech start latency, p95 (real rig) | Not measured on the rig |
+| Blind eval (N = 40) | Not yet run (N = 40 schedule in eval/) |
 | Camera frame rate, 1080p YUY2 (real rig) | ~5 fps (1268 frames in ~255 s) |
 | Glimmer offline compile | Offline plan compile with Muse Glimmer 30B (Ollama, 4-bit, RTX 5070 Ti laptop): plan validated; 102 s and 92.9 s at ~6 tok/s (measured Nov 2 on branch glimmer-run, before merge) |
 
