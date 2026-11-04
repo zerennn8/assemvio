@@ -39,7 +39,7 @@ Read this whole file before doing anything. Everything here is decided unless it
 - **Before every push:** `git status`; confirm `.env`, `ASSEMVIO.md`, `frames/`, and `eval/recordings/` are not tracked.
 - **Check the official docs before writing any Meta API client.** Don't guess endpoints or model IDs.
 - **No paid API calls without a stated budget** (see Rules).
-- **Test-first.** Write the failing test, show it fail, then fix. `python -m unittest discover -v`.
+- **Test-first.** Write the failing test, show it fail, then fix. `python -m pytest -q`.
 - **Small commits, every day.** The public history is the proof it was built during the event.
 - **Explain non-obvious choices** in short comments; the builder must be able to defend every line.
 - **The builder owns design calls:** thresholds, zones, what counts as an error. Propose, don't decide.
