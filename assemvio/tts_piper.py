@@ -3,10 +3,15 @@
 Why: pyttsx3 took 3.3 s to the first sound on a 28-char line; the target is < 0.5 s. Piper synthesizes one
 chunk per sentence and we play each as soon as it's ready, so the first sound waits only for the first sentence.
 
+No model file (DEFAULT_MODEL, or the .onnx named by ASSEMVIO_PIPER_MODEL), no
 piper package, or a load error: every call goes to the old voice. A synthesis error says that line with the old
 voice. Same contract as assemvio.voice.speak: blocks until done, mutes the mic meanwhile, never raises.
-Check its license (MODEL_CARD) and fill the voice license field in assemvio/voice/README.md before a demo.
+
+Default voice: en_US-ljspeech-medium, trained from scratch on the LJ Speech dataset (public domain), per its
+MODEL_CARD in rhasspy/piper-voices. Any other voice: check its MODEL_CARD license before a demo.
+piper-tts itself is GPL-3.0-or-later; it is installed as a dependency, not copied into this repo.
 """
+import logging
 import threading
 import time
 from pathlib import Path
@@ -18,6 +23,7 @@ log = logging.getLogger("assemvio.voice")
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_ENV = "ASSEMVIO_PIPER_MODEL"
+DEFAULT_MODEL = ROOT / "voices" / "en_US-ljspeech-medium.onnx"   # its .onnx.json sits beside it; voices/ is gitignored
 
 
 def model_path():
@@ -53,7 +59,7 @@ def _fallback(text):
 
 
 class PiperSpeak:
-    """speak(text). first_audio_s / total_s: the last call's times, for scripts/tts_bench.py."""
+    """speak(text). first_audio_s / total_s: the last call's times, logged on every line."""
 
     def __init__(self, path, load=load_voice, play=play_chunks, fallback=_fallback):
         self.path, self.load, self.play, self.fallback = Path(path), load, play, fallback
@@ -73,6 +79,8 @@ class PiperSpeak:
         return self.voice
 
     def __call__(self, text):
+        if text is None or not str(text).strip():
+            return
         with self._lock:
             voice = self._voice()
             if voice is None:

@@ -112,6 +112,11 @@ class PiperSpeakTests(unittest.TestCase):
             del os.environ[tts_piper.MODEL_ENV]
         self.assertEqual(tts_piper.model_path(), tts_piper.DEFAULT_MODEL)
 
+    def test_the_default_voice_is_ljspeech_medium_under_voices(self):
+        # Public domain (LJ Speech), trained from scratch: the voice the demo ships with.
+        self.assertEqual(tts_piper.DEFAULT_MODEL.name, "en_US-ljspeech-medium.onnx")
+        self.assertEqual(tts_piper.DEFAULT_MODEL.parent, tts_piper.ROOT / "voices")
+
 
 if __name__ == "__main__":
     unittest.main()
