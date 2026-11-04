@@ -44,6 +44,21 @@ def _replace(src, dst):
             time.sleep(REPLACE_WAIT_S)
 
 
+def _save_ledger(path, text):
+    """Atomic save: the text goes to a sibling .tmp file, which then replaces path in one step, so a reader in
+    another process sees the old ledger or the new one, never half of one. A failed save leaves no .tmp behind."""
+    os.makedirs(path.parent, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, suffix=".tmp", delete=False) as tmp_file:
+        tmp_file.write(text)
+    tmp, saved = Path(tmp_file.name), False
+    try:
+        _replace(tmp, path)
+        saved = True
+    finally:
+        if not saved:   # any failure, Ctrl-C included
+            tmp.unlink(missing_ok=True)
+
+
 class BudgetExceeded(Exception):
     pass
 
@@ -85,17 +100,3 @@ class DailyBudget:
 
     def _write(self, data):
         _save_ledger(self.ledger, json.dumps(data, indent=1) + "\n")
-
-
-def _save_ledger(path, text):
-    """Atomic save: the text goes to a sibling .tmp file, which then replaces path in one step, so a reader in
-    another process sees the old ledger or the new one, never half of one. A failed save leaves no .tmp behind."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, suffix=".tmp", delete=False) as tmp_file:
-        tmp_file.write(text)
-    tmp = Path(tmp_file.name)
-    try:
-        _replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
