@@ -142,7 +142,8 @@ Small N is preliminary and will be labelled so. Synthetic frame-loop timings are
 ## Credits
 
 - **Zeren Dang:** vision pipeline, verifier, learn mode, async loop, mentor.
-- **robinwcms:** Muse Voice Transcribe listener, Piper TTS integration.
+
+An early voice prototype by robinwcms was removed before submission; none of his code is included.
 
 ## AI tools
 

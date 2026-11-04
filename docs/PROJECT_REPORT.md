@@ -20,7 +20,8 @@ that code validates (`Plan.from_dict`) and answers typed questions. It never set
 `git log --format='%an'`, before this report's commit): Zeren Dang 148, Claude 69, zeren 3 (GitHub web,
 including the PR #1 merge). robinwcms is **not on the submission team** and has no commits under his name.
 His early voice prototype entered the repo as one commit, `dc1e54f` ("replace module with teammate's
-version, verbatim from knowforge-voice.zip"). The authorship audit below shows how much of it survives.
+version, verbatim from knowforge-voice.zip"). After the audit below, all of it and everything built on it
+(PR #1, `voice-2`) was removed; **none of his code is on `main`** (re-audit: 0 lines, Nov 4).
 
 ## Voice authorship audit (Nov 4)
 
@@ -32,14 +33,40 @@ import `dc1e54f`. The second column also counts the later voice commits named as
 | Part | Files | Lines on `main` | Traceable: zip only | Traceable: zip + PR #1 / voice-2 | Rule (20%) | Action |
 |---|---|---:|---:|---:|---|---|
 | (a) Voice **input**: Muse Voice Transcribe listener, intent mapping | `listener`, `intents`, `client`, `api`, `audio`, `record`, `schema`, `config`, `bridge`, `mic_state`, `__init__` in `assemvio/voice/`; `scripts/voice_bench.py`, `scripts/voice_demo.py` | 1,816 | 901 (49%) | 1,678 (92%) | over | **Removed** (`da218c4`) |
-| (b) TTS **output**: Piper `speak()` | `assemvio/voice/tts.py`, `assemvio/tts_piper.py`, `assemvio/voice/cue.py`, `scripts/tts_bench.py` | 330 | 57 (17%) | 91 (27%) | under on the zip alone; over with PR #1 / voice-2 | **Kept unchanged, decision pending** (the builder's rule for this case is "stop and report") |
-| Doc: `assemvio/voice/README.md` | | 185 | 80 (43%) | 160 (86%) | | Rewritten to output only; the Piper voice-licence section kept as is |
+| (b) TTS **output**: Piper `speak()` | `assemvio/voice/tts.py`, `assemvio/tts_piper.py`, `assemvio/voice/cue.py`, `scripts/tts_bench.py` | 330 | 57 (17%) | 91 (27%) | under on the zip alone; over with PR #1 / voice-2 | **Removed and rebuilt** from the public interface (`b899d4c`, `0f461ef`); `tts_bench.py` deleted |
+| Doc: `assemvio/voice/README.md` | | 185 | 80 (43%) | 160 (86%) | | **Deleted and rewritten** from scratch (ljspeech public-domain note and Piper GPL note kept) |
 | Voice tests | 8 files | 2,111 | 295 (13%) | 1,265 (59%) | | Input tests removed with their code |
 
-Part (b) caveats: `mic_state.py` (34 lines, all from the zip) is counted under (a) but is still used by the
+Part (b) caveats, as measured before the rebuild below: `mic_state.py` (34 lines, all from the zip) is counted under (a) but is still used by the
 TTS path. Counted under (b), the output share would be 91 + 34 = 125 of 364 lines (34%). Outside the voice
 files, his commits also trace to `budget.py` (28 lines, `DailySeconds`, removed with the listener) and to a
 few lines each in `spark.py`, `glimmer.py`, `tts_piper.py` and several tests.
+
+### Part (b) decision (Nov 4): clean rebuild
+
+robinwcms is not a teammate, so no code traceable to his commits ships. Done in this order:
+
+1. `b899d4c`: deleted every file mostly traceable to the eight commits above (`voice/tts.py`,
+   `voice/mic_state.py`, `voice/README.md`, `scripts/tts_bench.py`, `tests/test_tts.py`,
+   `tests/test_tts_bench.py`), and stripped the traceable lines from `tts_piper.py`, `voice/__init__.py` and
+   `tests/test_tts_piper.py` by line number, without reading them.
+2. `faae3be`: `tests/test_speak_path.py`, a mentor wired to the real `tts_piper.speak` says "Checking." and
+   a FAIL message through it, on the Piper path and on the pyttsx3 fallback. Shown red first.
+3. `0f461ef`: rebuilt `mic_state`, `tts` and the `tts_piper` gaps from signatures, the mentor's call
+   sites, the tests and Piper's own docs only. New `tests/test_tts.py`. Green within the 30-minute box,
+   so the pyttsx3-only fallback plan wasn't needed.
+4. `e86559b`, `234f221`: the blame also matched a few generic lines outside the voice code (import blocks
+   in `glimmer.py`, `spark.py`, `test_hardware.py`; the ledger's temp-file save in `budget.py`;
+   `FakePerceive.__call__` in `test_mentor.py`). Rewritten anyway so the count is exactly 0.
+
+Re-audit after the rebuild, same method, every tracked file (190), the same eight commits:
+
+| Area | Files | Lines on `main` | Traceable to the eight commits |
+|---|---|---:|---:|
+| TTS output | `assemvio/tts_piper.py`, `assemvio/voice/{__init__,tts,mic_state,cue}.py` | 284 | **0** |
+| Voice tests | `tests/test_tts.py`, `test_tts_piper.py`, `test_speak_path.py`, `test_cue.py` | 392 | **0** |
+| Everything else | the other tracked files | | **0** |
+| **All tracked files** | 190 | | **0** |
 
 What the removal changed (`da218c4`): the listener, intents, bridge and Transcribe client modules are
 deleted, along with `voice_demo.py`, `voice_bench.py`, the `--voice` / `--voice-loose` flags, the heard-key
@@ -133,16 +160,16 @@ Source: `README.md` "Pipeline" and "Models", `docs/ARCHITECTURE.md`, model IDs f
 |---|---|---|
 | Commits on `main` | 220 before this report's commit (201 non-merge, 19 merge) | `git rev-list --count [--merges\|--no-merges] main` |
 | Branches merged into `main` | 37 distinct names (incl. 4 `claude/*` sessions, `remove-voice-input`) | `git branch -a --merged main` |
-| Python, source (`assemvio/`) | 5,714 lines in 46 files | `git ls-files 'assemvio/*.py' \| xargs cat \| wc -l` |
-| Python, scripts (`scripts/`, `eval/make_n40.py`) | 1,407 lines in 16 files + 182 lines | same, per folder |
-| Python, tests (`tests/`) | 9,343 lines in 59 files | same |
+| Python, source (`assemvio/`) | 5,700 lines in 46 files | `git ls-files 'assemvio/*.py' \| xargs cat \| wc -l` |
+| Python, scripts (`scripts/`, `eval/make_n40.py`) | 1,331 lines in 15 files + 182 lines | same, per folder |
+| Python, tests (`tests/`) | 9,391 lines in 59 files | same |
 | Test files (`tests/test_*.py`) | 57 | `git ls-files 'tests/test_*.py'` |
-| Final pytest | `790 passed, 1 xfailed, 85 subtests passed in 65.59s (0:01:05)` | `python -m pytest -q`, env cleared; same result with `ASSEMVIO_VOICE_MAX=500`, `MAX_API_CALLS=100` set |
+| Final pytest | `789 passed, 1 xfailed, 85 subtests passed in 58.57s` | `python -m pytest -q`, env cleared; same result with `ASSEMVIO_VOICE_MAX=500`, `MAX_API_CALLS=100` set |
 
 Line counts are physical lines of tracked files (comments and blanks included), so `.venv` is excluded.
 Before the removal: 930 passed, 1 xfailed, with 7,375 source lines.
 
-Tests per module (source: `python -m pytest --collect-only -q`, grouped by file; 791 collected = 790 + 1 xfail):
+Tests per module (source: `python -m pytest --collect-only -q`, grouped by file; 790 collected = 789 + 1 xfail):
 
 | Module | Tests | Module | Tests | Module | Tests |
 |---|---:|---|---:|---|---:|
@@ -154,10 +181,10 @@ Tests per module (source: `python -m pytest --collect-only -q`, grouped by file;
 | test_block | 27 | test_hcache | 16 | test_make_markers | 6 |
 | test_vote | 26 | test_blind_eval_template | 16 | test_check_rig | 6 |
 | test_perceive_photo | 26 | test_zoom_gate | 14 | test_budget | 6 |
-| test_answer | 24 | test_tts_piper | 12 | test_cue | 5 |
+| test_answer | 24 | test_tts_piper | 9 | test_cue | 5 |
 | test_mentor_demo | 23 | test_polarity | 12 | test_compile_once | 5 |
-| test_normalize | 21 | test_compile | 12 | test_tts_bench | 4 |
-| test_perceive | 20 | test_shift_report | 11 | test_tts | 4 |
+| test_normalize | 21 | test_compile | 12 | test_speak_path | 2 |
+| test_perceive | 20 | test_shift_report | 11 | test_tts | 8 |
 | test_crosscheck | 20 | test_blind_eval | 11 | test_observe | 4 |
 | test_camera_settings | 20 | test_observe_wires | 10 | test_no_voice_input | 4 |
 | test_plan | 19 | test_judge | 10 | test_geometry | 4 |
@@ -242,12 +269,11 @@ numbers, and no Wilson intervals.
 
 ## Next steps
 
-1. Decide on TTS output (part b): keep it with a credit, or rewrite `tts.py` / `mic_state.py` / `tts_bench.py`.
-2. Run the N = 40 blind eval (`eval/schedule_n40.csv`), score it with `scripts/blind_eval.py summary
+1. Run the N = 40 blind eval (`eval/schedule_n40.csv`), score it with `scripts/blind_eval.py summary
    --round-logs`, and report counts with Wilson intervals.
-3. Save logs for the camera-fps and Glimmer numbers.
-4. Root-cause the colour red-smear misread on blurred frames.
-5. Measure judge rates instead of using placeholders.
+2. Save logs for the camera-fps and Glimmer numbers.
+3. Root-cause the colour red-smear misread on blurred frames.
+4. Measure judge rates instead of using placeholders.
 
 ## Resume facts
 
