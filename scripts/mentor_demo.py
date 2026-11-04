@@ -123,7 +123,7 @@ def main(argv=None):
         from assemvio.voice.listener import Listener
         ears = Worker(name="assemvio-voice")   # its own lane: a spoken "repeat" never waits behind SAM
         voice = VoiceBridge(ears)
-        listener = Listener(voice.on_intent, parse=voice_parser(args)).start()
+        listener = Listener(voice.on_intent, parse=voice_parser(args), private_none=not args.voice_loose).start()
     log.info("event log: %s", events.start_session(ROOT / "logs").path)   # logs/<session>.jsonl, gitignored
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
@@ -134,7 +134,7 @@ def main(argv=None):
             recovery = ZoomRecovery(lambda: set_zoom(cap, zoom_saved), mentor._out)
         return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
                    key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs, voice=voice,
-                   zoom=recovery)
+                   zoom=recovery, scrub_ignored=not args.voice_loose)
     finally:
         if listener is not None:
             listener.stop()
