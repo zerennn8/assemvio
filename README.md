@@ -65,6 +65,8 @@ The event log is wired into the demo: each run of `scripts/mentor_demo.py` write
 
 ## Setup (Windows, PowerShell)
 
+Python 3.12+ (tested on 3.12).
+
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
