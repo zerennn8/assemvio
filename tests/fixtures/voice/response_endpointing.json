@@ -1,9 +1,0 @@
-{
-  "sessionId": "test-session-endpointing",
-  "transcript": "Take the red wire. Push it into slot three.",
-  "audioDurationMs": 3000,
-  "turns": [
-    {"turnId": "t1", "startMs": 40, "endMs": 1180, "transcript": "Take the red wire."},
-    {"turnId": "t2", "startMs": 1820, "endMs": 2960, "transcript": "Push it into slot three."}
-  ]
-}

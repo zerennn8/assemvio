@@ -1,23 +1,12 @@
-"""assemvio.voice: the ears and mouth of Assemvio.
+"""assemvio.voice: Assemvio's spoken output.
 
     from assemvio import voice
+    voice.speak("Next, slot three.")   # pyttsx3; assemvio.tts_piper.speak is the Piper voice in front of it
 
-    utt = voice.listen()            # hold SPACE, speak, release -> Utterance | None
-    voice.speak("Next, slot three.")
-    t = voice.transcribe_file("narration.wav")   # Transcript | None
-
-See docs/VOICE_SPEC.md for the contract and assemvio/voice/README.md for setup.
+tts.py says a line and mutes the mic meanwhile (mic_state.py); cue.py plays the short tick during a check.
+Voice input (Muse Voice Transcribe) was removed from the submission on Nov 4: keys are the only control path.
 """
 
-from .api import api_calls_used, listen, speak, transcribe_file, was_cancelled
-from .schema import Transcript, Utterance
+from .tts import speak
 
-__all__ = [
-    "listen",
-    "speak",
-    "transcribe_file",
-    "Utterance",
-    "Transcript",
-    "was_cancelled",
-    "api_calls_used",
-]
+__all__ = ["speak"]

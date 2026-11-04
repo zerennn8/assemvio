@@ -45,7 +45,7 @@ def redact(value):
 
 class EventLog:
     """Appends events to a JSONL file. The lock is budget's per-file lock, so threads (the SAM worker, the
-    voice listener, the UI loop) never interleave half-lines; each event is one write() of one full line."""
+    speech lane, the UI loop) never interleave half-lines; each event is one write() of one full line."""
 
     def __init__(self, path, session_id=None, wall=lambda: datetime.now().isoformat(timespec="milliseconds"),
                  monotonic=time.monotonic):

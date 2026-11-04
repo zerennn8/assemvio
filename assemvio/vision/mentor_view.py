@@ -39,8 +39,7 @@ def draw_block(out, view, block, scale):
         cv2.putText(out, "holes not sure", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
 
 
-def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", plan_lines=None, question=None,
-           heard=None):
+def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", plan_lines=None, question=None):
     """The frame at SHOW_W wide with the block's hole labels, and lines on top: the step, the gate, the budget,
     and the question (prompt "Q") or narration being typed. plan_lines: a just-learned plan, drawn big.
     question: what learn mode is asking the expert about an UNSURE terminal; they type the answer."""
@@ -53,9 +52,6 @@ def render(frame, view, mentor, status, typing=None, block=None, prompt="Q", pla
              f"{status()}   n = check   c = confirm   r = repeat   ? = ask   L = learn   q = quit"]
     if question:
         lines.append(question)
-    if heard:   # the last transcript and what became of it, small, so a missed or wrong command is visible
-        cv2.putText(out, heard, (10, out.shape[0] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 200), 1,
-                    cv2.LINE_AA)
     if typing is not None:
         enter = {"Q": "ask", "Answer": "answer"}.get(prompt, "learn")
         lines.append(f"{prompt}: {typing}_   (Enter = {enter}, Esc = cancel)")
@@ -117,44 +113,6 @@ def _step_id(mentor):
         return None
 
 
-# Spoken commands press the same keys (voice/intents.py). There is no QUIT in the grammar yet; if one is
-# added, it presses q like the rest.
-VOICE_KEYS = {"CHECK": "n", "REPEAT": "r", "CONFIRM": "c", "QUIT": "q"}
-
-
-def heard_keys(intent, transcript, typing, learning=False):
-    """The keys one heard utterance presses, given what is being typed now. While a question, narration or
-    answer is being typed, the transcript is text, like typed letters: a spoken "check" is not a command
-    then. A key is an int; ("text", s) appends s to what is being typed, and is dropped if nothing is."""
-    kind = getattr(intent.kind, "value", intent.kind)
-    if kind == "DONE_TEACHING":   # ends the narration like Enter; anywhere else it is ignored (PL-2)
-        return [ENTER[0]] if typing is not None and learning else []
-    if typing is not None:   # learn narration (and a question or answer) takes the words, as it takes keys
-        return [("text", transcript)]
-    if kind in VOICE_KEYS:
-        return [ord(VOICE_KEYS[kind])]
-    if kind == "LEARN":   # L, then the words after "learn" start the narration; Enter still ends it
-        return [ord("L"), ("text", intent.text)]
-    if kind == "QUESTION":
-        return [ord("?"), ("text", intent.text), ENTER[0]]
-    return []
-
-
-def heard_label(intent, transcript, keys, typing, scrub_ignored=False):
-    """(status line, intent label, text to store) for one utterance. NONE, and a command that pressed nothing
-    here (DONE_TEACHING outside narration), are "ignored"; while typing, words that went into the text are
-    "text". With scrub_ignored (strict voice) an ignored utterance's words are never shown, logged or stored:
-    only "(N words)" is."""
-    kind = getattr(intent.kind, "value", intent.kind)
-    if typing is not None and not (kind == "DONE_TEACHING" and keys):
-        label = "text"
-    else:
-        label = kind if kind != "NONE" and keys else "ignored"
-    if scrub_ignored and label == "ignored":
-        return f"heard: ignored ({len(transcript.split())} words)", label, f"({len(transcript.split())} words)"
-    return f'heard: "{transcript}" -> {label}', label, transcript
-
-
 def _log_gate(prev, view):
     """Log the gate's state, with the zoom, whenever it changes. The countdown in "settling (0.4 s still)" is
     not a change, so the reason is compared up to its bracket. Returns the new state."""
@@ -166,7 +124,7 @@ def _log_gate(prev, view):
     return state
 
 
-def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, voice=None, zoom=None, scrub_ignored=True):
+def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, zoom=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
@@ -178,8 +136,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     jobs (assemvio/jobs.Worker, the mentor's too): learn's look and compile run on it, and each frame polls it
     first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job.
 
-    voice (voice/bridge.VoiceBridge, optional): on a frame with no key pressed, the next heard utterance
-    presses its keys (heard_keys), one per frame; a pressed key always goes first.
+    Keys are the only control path: voice input was removed from the submission on Nov 4.
 
     zoom (zoomfix.ZoomRecovery, optional): told every frame whether the gate says zoomed out, it re-applies
     camera.json's zoom. Every change of the gate's state is logged with the px/mm."""
@@ -190,9 +147,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     answering = False   # typing the answer to a learn question about an UNSURE terminal
     learn_no = []   # a learn look the worker didn't trust: this loop ends the narration it started on L
     learn_pending = []   # a finish that stopped for an answer: this loop starts asking
-    voiced = []   # keys the last heard utterance still has to press
     gate_state = None
-    heard_line = None   # 'heard: "<text>" -> INTENT or ignored', drawn small on the status bar
 
     def looked(job):
         if job.error is not None or not job.result:
@@ -242,24 +197,9 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
         with TIMINGS.timed("render"):
             show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None),
                         prompt="Narration" if learning else "Answer" if answering else "Q",
-                        plan_lines=learner.showing if learner else None, heard=heard_line,
+                        plan_lines=learner.showing if learner else None,
                         question=getattr(learner, "question", None) if answering else None))
         k = key()
-        if k in NO_KEY and voice is not None:
-            if not voiced:
-                heard = voice.take()
-                if heard is not None:
-                    keys = heard_keys(*heard, typing, learning)
-                    heard_line, label, stored = heard_label(heard[0], heard[1], keys, typing, scrub_ignored)
-                    log.info("heard %s", heard_line[len("heard: "):])
-                    log_event("key", _step_id(mentor), source="voice", text=stored, intent=label)
-                    voiced.extend(keys)
-            if voiced:
-                k = voiced.pop(0)
-        if isinstance(k, tuple):   # heard text: into whatever is being typed, else nowhere
-            if typing is not None and k[1]:
-                typing = f"{typing} {k[1]}" if typing.strip() else k[1]
-            continue
         if typing is not None:
             if k in ENTER:
                 if answering:

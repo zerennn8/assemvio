@@ -1,14 +1,12 @@
 # assemvio/voice
 
-The ears and mouth of Assemvio: push-to-talk listening, spoken replies, and
-transcription of the expert's narration. The contract lives in `docs/VOICE_SPEC.md`.
+Assemvio's spoken output: each instruction, fix and answer is said aloud. Voice **input** (Muse Voice
+Transcribe listener, keyword intents, push-to-talk) was removed from the submission on Nov 4; keys are the
+only control path (`scripts/mentor_demo.py`: n, c, r, ?, L, q).
 
 ```python
-from assemvio import voice
-
-utt = voice.listen()                    # hold SPACE, speak, release -> Utterance | None
-voice.speak("Next, slot three.")        # blocks; mic is muted while it talks
-t = voice.transcribe_file("narr.wav")   # Transcript | None (timestamped segments)
+from assemvio.tts_piper import speak    # Piper if voices/ has a model, else pyttsx3
+speak("Next, slot three.")              # blocks; never raises
 ```
 
 ## Setup
@@ -17,21 +15,9 @@ t = voice.transcribe_file("narr.wav")   # Transcript | None (timestamped segment
 python -m pip install -r requirements.txt
 ```
 
-The voice packages (`sounddevice`, `pynput`, `pyttsx3`) are pinned in the main `requirements.txt`.
-
-`.env` (never commit it):
-
-```
-META_API_KEY=<from Zeren>
-MAX_API_CALLS=30                          # per day, shared with SAM; unset or 0 means no calls
-# optional
-VOICE_KEYWORDS=JST connector,breadboard   # bias recognition toward part names
-VOICE_SILENCE_DBFS=-42                    # raise toward -35 for noisy rooms, lower toward -50 for quiet mics
-```
-
-Set **earbuds as the default output device**: `speak()` plays through the default output.
+`sounddevice` (audio out for Piper and the check tick) and `pyttsx3` (fallback voice) are pinned in the main
+`requirements.txt`. Set **earbuds as the default output device**: `speak()` plays through the default output.
 On Linux, `pyttsx3` also needs `espeak-ng`, and `sounddevice` needs PortAudio (`libportaudio2`).
-On macOS, allow the terminal under Accessibility, which `pynput` needs to read SPACE.
 
 ## Piper voice (assemvio/tts_piper.py)
 
@@ -85,101 +71,17 @@ To use another voice, set `ASSEMVIO_PIPER_MODEL=voices/en_US-norman-medium.onnx`
 ljspeech-medium (above); Lessac is never loaded unless that variable names it, since its license is research-only.
 Public-domain voices need no attribution; libritts-high (CC BY 4.0) would need a credit line.
 
-## Always-on listening (listener.py + intents.py)
-
-```python
-from assemvio.voice.listener import Listener
-
-def on_intent(intent, transcript, t_monotonic):   # runs on the listener's thread
-    print(intent.kind.value, intent.text, transcript)
-
-with Listener(on_intent):                          # mic -> Muse Voice Transcribe realtime, ENDPOINTING
-    ...
-```
-
-- **No push-to-talk.** The server finds where each turn starts and ends, and each `speechComplete` becomes one
-  `intents.parse()` and one `on_intent` call. `t_monotonic` is the end of speech: the capture time of the last
-  voiced mic frame in that turn.
-- **Grammar** (`intents.py`, no LLM): CHECK (`check`, `done`, `check it`), REPEAT (`repeat`, `say that again`),
-  CONFIRM (`confirm`, `confirmed`), LEARN(text) (first word `learn`), QUESTION(text) (first word
-  what/why/how/where/which/is/does, or a final `?`), else NONE. It matches whole words, so `deck`,
-  `checkers` and `con firm` are NONE. The order is commands first, so `Done?` is CHECK.
-- **Mute.** While `speak()` talks (`mic_state`), the frames sent are zeros. The stream stays real-time and the
-  reply never reaches the server.
-- **Budget: calls.** One realtime session is one call in the shared daily ledger (`ASSEMVIO_VOICE_MAX`, else
-  `MAX_API_CALLS`). At 0 no socket opens. Every reopen after an idle close is a new session, so allow for a few
-  calls per working session (e.g. `ASSEMVIO_VOICE_MAX=30`).
-- **Budget: minutes** (`ASSEMVIO_VOICE_MAX_MIN`, default 10). Open-socket time per day goes in
-  `cache/sam/voice_seconds.json`, beside the call ledger, with the same lock and atomic replace. Price is
-  $0.18 per hour of audio, so 10 min is about 3 cents a day. At the cap the session closes and the Listener
-  stops (`status == "minutes"`).
-- **Idle close.** After 60 s with no voiced frame, the socket closes and the Listener goes `dormant`. The mic
-  keeps running locally with no network. Two voiced 80 ms frames in a row (at `VOICE_SILENCE_DBFS`) reopen it,
-  and the last 1.5 s of audio is sent first, so the words that woke it are transcribed too. The first
-  utterance after a reopen is slower by the connect time.
-- **Bench:** `python scripts/voice_bench.py --count 20 --max-calls 1` (real mic). It reports p50/p95 of end
-  of speech to intent; the target is p50 < 1.5 s.
-
-## Try it
-
-```
-python scripts/voice_demo.py           # hold SPACE, ask, hear the canned reply, Esc to quit
-python -m unittest tests.test_voice -v  # offline: no API calls, no mic, no speakers
-```
-
-## How it follows the rules
-
-| Rule | Where |
-|---|---|
-| Key only from `.env` (python-dotenv), never logged | `config.py` (`repr` hides it); `client.py` puts it only in the Authorization header |
-| Count every API call that gets a response, except 429 | `client.py`: a budget slot is reserved before sending and released on a 429 or when no response arrives |
-| Stop at `MAX_API_CALLS` | `client.py` + `assemvio/budget.py`: counted per day in the ledger shared with SAM (`cache/sam/calls.json`), thread-safe |
-| 429: wait 1 s, 2 s, 4 s, at most 3 retries | `client.py` `RETRY_DELAYS_429` |
-| Cache by audio hash | `cache/voice/<sha256(settings + wav)>.json`; cache hits cost no budget and survive restarts |
-| Never crash | `listen`/`speak`/`transcribe_file` log and return `None` |
-| Log latency | `listen: X s from key release to text`, `transcribe API call X s`, `speak X s` |
-| No echo | earbuds, plus mic blocks dropped while `speak()` runs and for 0.3 s after (`mic_state.py`) |
-| Silence costs nothing | silent clips are detected locally and never sent |
-
-API details come from Meta's docs (dev.meta.ai/docs/speech-to-text, checked 2026-10-28):
-`POST https://api.meta.ai/v1/asr/transcribe`, multipart with `request` (JSON) + `audio` (WAV),
-model `muse-voice-transcribe-1.0`. `listen()` uses mode `PUSH_TO_TALK`; `transcribe_file()`
-uses `ENDPOINTING`, which returns turns with `startMs`/`endMs`. Input that isn't mono 16-bit
-at 16 or 24 kHz is converted locally first. Files over 9 minutes are split at a quiet point,
-since the API caps audio at 10 minutes.
-
-## Contract notes (to settle in VOICE_SPEC.md)
-
-1. **`confidence` is always `None`.** Muse Voice Transcribe returns no confidence scores.
-2. **`transcribe_file()` returns `None` on error**, following the "never crash, return None" rule.
-3. **Time bases differ.** `listen()` sets `t_start`/`t_end` to wall-clock epoch seconds (SPACE
-   press/release), so they line up with camera frames. `transcribe_file()` segments are in seconds
-   from the start of the file.
-4. **Two extra helpers.** `was_cancelled()` (did the last `listen()` end on Esc?) and `api_calls_used()`.
-5. **Types are dataclasses** with `.to_dict()`: `Utterance` (frozen) and `Transcript`.
-6. **The budget is per day and shared.** Voice and SAM draw from one `MAX_API_CALLS` pool in
-   `cache/sam/calls.json`, and restarts don't reset it. `api_calls_used()` counts this process only.
-   The cache is permanent.
-7. **There's no Meta text-to-speech model** in the Model API, so `speak()` uses `pyttsx3`.
-
 ## Files
 
 ```
+assemvio/tts_piper.py   speak() with Piper, falling back to voice/tts.py
 assemvio/voice/
-  __init__.py     public API
-  api.py          listen / transcribe_file (+ speak re-export)
-  client.py       HTTP, budget, cache, 429 retries
-  audio.py        WAV read/convert/encode, silence, hashing
-  record.py       hold-SPACE recorder (sounddevice + pynput)
-  tts.py          speak() via pyttsx3
-  mic_state.py    mute-while-speaking flag
-  config.py       .env settings
-  schema.py       Utterance, Transcript
-  intents.py      parse(transcript) -> Intent, the fixed keyword grammar
-  listener.py     Listener(on_intent): realtime ENDPOINTING sessions, mute, ledger
-tests/test_voice.py, tests/fixtures/voice/   offline tests + fixtures (make_fixtures.py regenerates them)
-tests/test_intents.py, tests/test_listener.py, tests/test_voice_bench.py, tests/test_tts_bench.py
-scripts/voice_demo.py, scripts/voice_bench.py, scripts/tts_bench.py
+  __init__.py     speak re-export
+  tts.py          speak() via pyttsx3 (a fresh engine per line; SAPI5 goes silent on reuse)
+  mic_state.py    speaking flag (+0.3 s tail), read by the Piper and pyttsx3 paths
+  cue.py          the 60 ms tick played during each SAM check
+tests/test_tts.py, tests/test_tts_piper.py, tests/test_tts_bench.py, tests/test_cue.py
+scripts/tts_bench.py
 ```
 
-Before every push: `git status`. No `.env` and no `cache/` should appear.
+No paid calls: speech is local. `voices/` (model files) is gitignored.

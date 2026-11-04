@@ -1,4 +1,4 @@
-"""Paid-call budget shared by every Meta API client (SAM 3.1, Voice Transcribe, ...).
+"""Paid-call budget shared by every Meta API client (SAM 3.1, Muse Spark, ...).
 
 CLAUDE.md rule 1: no budget stated in the session means zero calls. The cap is MAX_API_CALLS in .env, counted
 per calendar day in one JSON ledger, so restarts don't reset it and every client draws from the same pool.
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "cache" / "sam" / "calls.json"     # gitignored
 
 
-# One lock per ledger file, shared by every DailyBudget on it (SAM and voice each make their own), so a
+# One lock per ledger file, shared by every DailyBudget on it (SAM and Spark each make their own), so a
 # read-modify-write in one thread can't interleave with another's. Other processes are covered only by
 # the atomic replace in _write: a reader sees the old file or the new one, never a truncated one.
 _locks = {}
@@ -98,33 +98,3 @@ def _write_json(path, data):
     except BaseException:
         os.unlink(tmp)
         raise
-
-
-class DailySeconds:
-    """Open time per calendar day, in a JSON ledger {date: seconds} with the same per-file lock and atomic
-    replace as DailyBudget. The voice Listener adds its open-socket time here and stops at max_seconds
-    (ASSEMVIO_VOICE_MAX_MIN * 60): realtime transcription is billed per hour of audio, not per call."""
-
-    def __init__(self, max_seconds, ledger, today=lambda: date.today().isoformat()):
-        self.max_seconds, self.ledger, self.today = max_seconds, Path(ledger), today
-        self._lock = _lock_for(self.ledger)
-
-    def _read(self):
-        return json.loads(self.ledger.read_text()) if self.ledger.is_file() else {}
-
-    @property
-    def used(self):
-        with self._lock:
-            return float(self._read().get(self.today(), 0.0))
-
-    @property
-    def remaining(self):
-        return max(self.max_seconds - self.used, 0.0)
-
-    def add(self, seconds):
-        if seconds <= 0:
-            return
-        with self._lock:
-            data = self._read()
-            data[self.today()] = round(float(data.get(self.today(), 0.0)) + seconds, 3)
-            _write_json(self.ledger, data)
