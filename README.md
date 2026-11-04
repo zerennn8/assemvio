@@ -126,8 +126,7 @@ All TODO. No number goes here until it is measured on the real rig.
 | Time per step, median | TODO |
 | Speech start latency, p95 (real rig) | TODO |
 | Camera frame rate, 1080p YUY2 (real rig) | ~5 fps (1268 frames in ~255 s) |
-| Glimmer offline compile, first run | 102 s, 6.2 tok/s, plan validated by `Plan.from_dict` |
-| Glimmer offline compile, tuned | TODO |
+| Glimmer offline compile | Offline plan compile with Muse Glimmer 30B (Ollama, 4-bit, RTX 5070 Ti laptop): plan validated; 102 s and 92.9 s at ~6 tok/s (measured Nov 2 on branch glimmer-run, before merge) |
 
 Small N is preliminary and will be labelled so. Synthetic frame-loop timings are in [docs/PERF.md](docs/PERF.md).
 
