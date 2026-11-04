@@ -16,7 +16,7 @@ job of each kind (an older one that finishes later is stale), and only if its st
 
 Why one thread, not a pool: SAM, Spark and TTS are each one at a time anyway (one camera, one speaker, one
 budget ledger), and a single thread keeps pyttsx3 on one thread (its SAPI5 driver is tied to it on Windows).
-submit() never blocks (an unbounded queue), so it is safe from the voice Listener's callback thread too.
+submit() never blocks (an unbounded queue), so it is safe from any thread.
 """
 import itertools
 import logging

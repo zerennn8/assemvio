@@ -1,10 +1,8 @@
-"""Wire-up: the event log hooks in mentor / learn / the demo loop, and voice intents driving the same handlers.
+"""Wire-up: the event log hooks in mentor / learn / the demo loop.
 
 No camera, no API: perceive, the learn look and speech are fakes; the loop runs on a fake camera and keyboard.
 """
 import tempfile
-import threading
-import time
 import unittest
 from pathlib import Path
 
@@ -20,8 +18,6 @@ from assemvio.mentor import Mentor, View
 from assemvio.observe import Observation, Seen
 from assemvio.plan import Plan
 from assemvio.vision.mentor_view import run
-from assemvio.voice.bridge import VoiceBridge
-from assemvio.voice.intents import parse
 
 ROOT = Path(__file__).resolve().parent.parent
 BOARD = Board.load(ROOT / "config" / "board_paper.json")
@@ -99,121 +95,6 @@ class EventHookTests(unittest.TestCase):
         s = Session(self.tmp.name, [look(T2="red wire")], learned=look())
         s.run([ord("n"), -1, ord("q")])
         self.assertFalse((Path(self.tmp.name) / "logs").exists())
-
-
-class FakeListener:
-    """Stands in for voice.listener.Listener: says each transcript on its own thread, as on_intent(Intent,
-    transcript, t_monotonic), like the real one's speechComplete. heard[i] is how long on_intent took."""
-
-    def __init__(self, on_intent, transcripts):
-        self.on_intent, self.transcripts, self.took = on_intent, list(transcripts), []
-
-    def start(self):
-        t = threading.Thread(target=self._run)
-        t.start()
-        t.join(5)
-        return self
-
-    def _run(self):
-        for text in self.transcripts:
-            t0 = time.monotonic()
-            self.on_intent(parse(text), text, t0)
-            self.took.append(time.monotonic() - t0)
-
-
-class FakeMentor:
-    def __init__(self):
-        self.keys, self.asked, self.done, self.status, self.message = [], [], False, "", ""
-
-    def key(self, ch):
-        self.keys.append(ch)
-
-    def ask(self, question):
-        self.asked.append(question)
-
-    def frame(self, frame, view):
-        pass
-
-
-class FakeLearner:
-    showing, question = None, None
-
-    def __init__(self):
-        self.started, self.narrations = 0, []
-
-    def start(self, frame, view):
-        self.started += 1
-        return True
-
-    def finish(self, narration=None):
-        self.narrations.append(narration)
-
-    def cancel(self):
-        pass
-
-
-class VoiceWiringTests(unittest.TestCase):
-    def setUp(self):
-        self.lane = Worker(name="test-voice")
-        self.addCleanup(self.lane.stop)
-        self.voice = VoiceBridge(self.lane)
-
-    def hear(self, *transcripts):
-        ears = FakeListener(self.voice.on_intent, transcripts).start()
-        self.assertTrue(self.lane.drain(5))
-        return ears
-
-    def drive(self, keys=(), learner=None, frames=40):
-        mentor, script = FakeMentor(), iter(keys)
-        code = run(FakeCap(frames), FakeGate(), mentor, show=lambda img: None, key=lambda: next(script, -1),
-                   status=lambda: "", learner=learner, voice=self.voice)
-        return code, mentor
-
-    def test_spoken_commands_reach_the_same_handlers_as_keys(self):
-        self.hear("check", "say that again", "confirmed", "deck", "why is it red?")
-        code, mentor = self.drive()
-        self.assertEqual(code, 1)   # the fake camera ran out; nothing spoken quits
-        self.assertEqual(mentor.keys, ["n", "r", "c"])   # "deck" is NONE: nothing
-        self.assertEqual(mentor.asked, ["why is it red?"])
-
-    def test_no_key_from_waitkey_is_255_and_voice_still_fires(self):
-        self.hear("check")
-        _, mentor = self.drive([255] * 5)
-        self.assertEqual(mentor.keys, ["n"])
-
-    def test_keys_still_work_with_voice_on(self):
-        self.hear("repeat")
-        code, mentor = self.drive([ord("n"), -1, ord("q")])
-        self.assertEqual(code, 0)
-        self.assertEqual(mentor.keys, ["n", "r"])   # the key pressed first goes first; voice fills an idle frame
-
-    def test_on_intent_never_waits_for_the_lane(self):
-        gate = threading.Event()
-        self.lane.submit("slow", gate.wait)   # a job holds the lane, like a 3 s call would
-        ears = FakeListener(self.voice.on_intent, ["check", "repeat"]).start()
-        gate.set()
-        self.assertTrue(self.lane.drain(5))
-        self.assertLess(max(ears.took), 0.05)
-        _, mentor = self.drive()
-        self.assertEqual(mentor.keys, ["n", "r"])
-
-    def test_learn_narration_takes_the_transcript_and_a_spoken_check_is_text(self):
-        learner = FakeLearner()
-        self.hear("learn red into two", "check", "then blue into three")
-        _, mentor = self.drive([-1] * 10 + [ENTER], learner=learner)
-        self.assertEqual(learner.started, 1)
-        self.assertEqual(mentor.keys, [])   # "check" went into the narration, not to the mentor
-        self.assertEqual(learner.narrations, ["red into two check then blue into three"])
-
-    def test_a_spoken_question_while_typing_one_is_text(self):
-        self.hear("is it blue?")
-        _, mentor = self.drive([ord("?"), ord("o"), ord("k")] + [-1] * 5 + [ENTER])
-        self.assertEqual(mentor.asked, ["ok is it blue?"])
-
-    def test_voice_is_off_by_default_in_the_demo(self):
-        from scripts import mentor_demo
-        self.assertFalse(mentor_demo.parser().parse_args([]).voice)
-        self.assertTrue(mentor_demo.parser().parse_args(["--voice"]).voice)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 **Show it once, and your new hire builds it right.**
 
-An expert wires a terminal block once while talking. Assemvio turns that into a step plan. A new hire then
+An expert wires a terminal block once, then types a short narration. Assemvio turns that into a step plan. A new hire then
 builds it with a voice in their ear while an overhead camera checks every wire: which terminal, which colour,
 whether the step is done. When the evidence isn't good enough, it says "not sure" instead of guessing.
 
@@ -25,7 +25,6 @@ verdict. Step instructions are code templates today (`say_instruction` in `assem
 |---|---|---|---|
 | SAM 3.1 | Meta (API) | Wire masks on a checked frame | `assemvio/perceive.py` |
 | Muse Spark | Meta (API) | Plan compile from narration, spoken answers | `assemvio/spark.py`, `assemvio/compile_text.py`, `assemvio/answer.py` |
-| Muse Voice Transcribe | Meta (API) | Worker's voice commands (realtime endpointing) | `assemvio/voice/listener.py` |
 | Muse Glimmer | Meta, open weights (Apache-2.0) | Optional local plan compiler via Ollama | `assemvio/glimmer.py`, [docs/GLIMMER.md](docs/GLIMMER.md) |
 | Piper TTS | Not Meta (open source, GPL-3.0) | Offline speech; default voice `en_US-ljspeech-medium` (public domain) | `assemvio/tts_piper.py` |
 
@@ -45,10 +44,9 @@ flowchart LR
     XC --> V{Verdict<br/>PASS / FAIL / UNSURE}
     V --> SAY[Words<br/>code template]
     SAY --> TTS[Piper TTS<br/>speech lane]
-    MIC[Mic] --> VT[Voice Transcribe] --> INT[Fixed keyword intents]
-    INT -->|check / repeat / confirm| V
-    INT -->|question| SPK[Muse Spark answer]
-    INT -->|learn| NAR
+    KEYS[Keys n / c / r / ? / L] -->|check / confirm / repeat| V
+    KEYS -->|? question| SPK[Muse Spark answer]
+    KEYS -->|L learn| NAR
     SPK --> TTS
     NAR[Expert narration] --> CMP[Spark or Glimmer compile] --> VAL[Plan.from_dict] --> PLAN
 ```
@@ -57,12 +55,11 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## What I built vs what Meta provides
 
-**Meta provides:** SAM 3.1 (segmentation), Muse Spark (language and vision answers), Muse Voice Transcribe
-(speech to text), Muse Glimmer weights, and the `meta-sam-parser` package for SAM's response format.
+**Meta provides:** SAM 3.1 (segmentation), Muse Spark (language and vision answers), Muse Glimmer weights, and the `meta-sam-parser` package for SAM's response format.
 
 **I built:** everything that decides. The paper board and its ArUco homography, the terminal-block geometry,
 wire-end-to-terminal observation, the colour witness, the SAM/colour cross-check, the belief tracker and
-verdict states, plan schema and validation, learn mode (look + narration to plan), the keyword intent grammar,
+verdict states, plan schema and validation, learn mode (look + narration to plan),
 the two-lane worker so the camera window never waits on a model, the budget ledger and response caches, the
 event log and shift report, the blind-eval scorer, and the offline test suite.
 
@@ -89,7 +86,6 @@ python scripts/make_paper_board.py          # print markers/paper_board.pdf at 1
 python scripts/check_rig.py --live --cam 1  # live overlay; s saves a frame, q quits
 python scripts/camera_settings.py save      # store the camera's UVC settings in config/camera.json
 assemvio-mentor                             # n = check step, c = confirm a human step, r = repeat, ? = ask, L = learn, q = quit
-python scripts/voice_demo.py                # hold SPACE, ask, hear the reply
 ```
 
 ## Environment variables

@@ -5,14 +5,14 @@ The verifier logic itself (belief tracker, states) is described in `CLAUDE.md` Â
 
 ## Threads and lanes
 
-Three threads in the live mentor (`scripts/mentor_demo.py`), plus the voice listener when voice is on.
+Three threads in the live mentor (`scripts/mentor_demo.py`). Keys are the only control path; voice input was
+removed from the submission on Nov 4.
 
 | Thread | Created by | Runs | Never does |
 |---|---|---|---|
 | **Main (camera loop)** | the process | read frame, `ViewGate.assess`, `Mentor.frame`, `render()`, keys, `Worker.poll()` | wait on a model or on speech |
 | **Perception lane** (`assemvio-worker`) | `jobs = Worker()` | SAM looks, Spark answers, learn look and learn compile | speak |
 | **Speech lane** (`assemvio-speech`) | `speech = Worker(name="assemvio-speech")` | `speak()`: Piper or SAPI5, one utterance at a time | queue behind SAM |
-| Voice listener | `assemvio/voice/listener.py` | Voice Transcribe websocket, intent parse, `on_intent` callback | block (it only calls `submit()`, which never blocks) |
 
 Rules (`assemvio/jobs.py`):
 

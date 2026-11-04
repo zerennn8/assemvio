@@ -3,7 +3,8 @@
 
     python scripts/mentor_demo.py [--plan config/plan_demo.json] [--cam N] [--prompts wire]
     python scripts/mentor_demo.py --plan config/plan_learned.json     (run what L learned, as any plan)
-    python scripts/mentor_demo.py --voice     (also listen: "check", "repeat", "confirm", "learn ...", questions)
+
+Keys are the only control path (voice input was removed from the submission on Nov 4); the mentor still speaks.
 
 L (assemvio/learn.py): the expert has built the job; one look (one SAM prompt per allowed wire colour, so at
 most 3 paid calls, plus the colour witness), then type what you did and press Enter (one compile call). The
@@ -52,25 +53,12 @@ def parser():
     ap.add_argument("--config", default=str(DEFAULT_CONFIG), help="board config (default config/board_paper.json)")
     ap.add_argument("--cam", type=int, help="camera index (default: camera.json's)")
     ap.add_argument("--prompts", nargs="+", default=["wire"], help="SAM prompts, one paid call each per check")
-    ap.add_argument("--voice", action="store_true",
-                    help="listen too: spoken check / repeat / confirm / learn / questions press the same keys "
-                         "(each realtime session is one paid call; off by default)")
-    ap.add_argument("--voice-loose", action="store_true",
-                    help="with --voice, the old grammar: repeat / confirm / spoken questions too, and a "
-                         "command may be a whole sentence form (default: strict, see voice/intents.parse_strict)")
     return ap
-
-
-def voice_parser(args):
-    """The transcript grammar the Listener uses: strict unless --voice-loose."""
-    from assemvio.voice import intents
-    return intents.parse if args.voice_loose else intents.parse_strict
 
 
 def main(argv=None):
     argv = sys.argv if argv is None else argv   # bare call from the assemvio-mentor console script
     args = parser().parse_args(argv[1:])
-    args.voice = args.voice or args.voice_loose   # --voice-loose alone still listens
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
     config_env.load()   # the same budget SamClient reads; shown in the window
@@ -117,13 +105,6 @@ def main(argv=None):
     mentor = Mentor(plan, perceive=check, speak=speak, cue=tick, jobs=jobs, speech=speech)
     # learn mode's words go on screen big and into the speech queue, as the mentor's do
     learner = Learner(board, look=learn_look, speak=mentor._out)
-    listener = ears = voice = None
-    if args.voice:   # the Listener mutes its own mic frames while speak() talks (voice/mic_state)
-        from assemvio.voice.bridge import VoiceBridge
-        from assemvio.voice.listener import Listener
-        ears = Worker(name="assemvio-voice")   # its own lane: a spoken "repeat" never waits behind SAM
-        voice = VoiceBridge(ears)
-        listener = Listener(voice.on_intent, parse=voice_parser(args), private_none=not args.voice_loose).start()
     log.info("event log: %s", events.start_session(ROOT / "logs").path)   # logs/<session>.jsonl, gitignored
     print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
@@ -133,12 +114,9 @@ def main(argv=None):
         if zoom_saved is not None:
             recovery = ZoomRecovery(lambda: set_zoom(cap, zoom_saved), mentor._out)
         return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
-                   key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs, voice=voice,
-                   zoom=recovery, scrub_ignored=not args.voice_loose)
+                   key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs,
+                   zoom=recovery)
     finally:
-        if listener is not None:
-            listener.stop()
-            ears.stop()
         jobs.stop()
         speech.stop()
         log.info("timings (ms):\n%s", TIMINGS.table())
