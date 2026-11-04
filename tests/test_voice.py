@@ -136,6 +136,24 @@ class VoiceTest(unittest.TestCase):
 # ---------------------------------------------------------------- config
 
 class ConfigTests(VoiceTest):
+    def setUp(self):
+        # These tests read only the .env they write. Without this, the shell's caps (MAX_API_CALLS,
+        # ASSEMVIO_VOICE_MAX) or a META_API_KEY that config_env.load() copied from the real .env into
+        # os.environ earlier in the run win over the test file, since os.environ beats a .env.
+        super().setUp()
+        for name in list(os.environ):
+            if name in ("MAX_API_CALLS", "META_API_KEY") or name.startswith(("ASSEMVIO_", "KNOWFORGE_")):
+                del os.environ[name]           # undone by VoiceTest's patch.dict when the test ends
+        # Any default .env lookup lands on an empty temp file, never the real one; the load-once cache
+        # starts empty so nothing loaded earlier in the run counts as already read.
+        fake_env = self.tmp / "default.env"
+        fake_env.write_text("")
+        from assemvio import config_env
+        from assemvio.voice import config as voice_config
+        self.patch(config_env, "ENV_FILE", fake_env)
+        self.patch(config_env, "_loaded", set())
+        self.patch(voice_config, "find_env_file", lambda: fake_env)
+
     def test_env_parsing_handles_comments_quotes_and_export(self):
         env = self.tmp / ".env"
         env.write_text(
