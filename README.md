@@ -120,10 +120,8 @@ and preliminary: they show the loop works, not how often it is right. The blind 
 | Wrong FAIL on a correct placement | 0 of 7 (live development tests) |
 | UNSURE on a mistake / on a correct step | 0 of 4 / 1 of 7 (live development tests) |
 | Time per check | 2 to 3 s (live development tests) |
-| Speech start latency, p95 (real rig) | Not measured on the rig |
 | Blind eval (N = 40) | Not yet run (N = 40 schedule in eval/) |
-| Camera frame rate, 1080p YUY2 (real rig) | ~5 fps (1268 frames in ~255 s) |
-| Glimmer offline compile | Offline plan compile with Muse Glimmer 30B (Ollama, 4-bit, RTX 5070 Ti laptop): plan validated; 102 s and 92.9 s at ~6 tok/s (measured Nov 2 on branch glimmer-run, before merge) |
+| Glimmer offline compile | Plan validated; 102 s and 92.9 s at ~6 tok/s, fully offline on a laptop GPU (measured Nov 2) |
 
 Small N is preliminary and will be labelled so. Synthetic frame-loop timings are in [docs/PERF.md](docs/PERF.md).
 
