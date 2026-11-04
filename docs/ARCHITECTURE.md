@@ -51,7 +51,7 @@ sequenceDiagram
 
 Speech specifics (P4b-3): lines queued but not yet started are taken with `take_queued("speak")` and folded
 into the next utterance, so a status line is never dropped. Only a queued instruction for an older step is
-replaced. A line identical to the one being said is skipped. The mic is zeroed while the speech lane talks.
+replaced. A line identical to the one being said is skipped.
 
 Without a speech worker, `speak` shares the perception lane (the P4 single-lane layout).
 

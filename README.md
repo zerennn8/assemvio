@@ -106,7 +106,7 @@ Pre-rename names still work with a deprecation warning (`assemvio/config_env.py`
 python -m pytest -q
 ```
 
-No camera, microphone, network or paid calls: tests are synthetic or replay cached responses.
+No camera, network or paid calls: tests are synthetic or replay cached responses.
 
 ## Results
 
