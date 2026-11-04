@@ -37,7 +37,7 @@ Paid calls go through a budget ledger (`assemvio/budget.py`). No budget in `.env
 flowchart LR
     CAM[Overhead camera] --> GATE[View gate<br/>still, 4 markers, no hand, px/mm]
     GATE -->|changed or recheck| SAM[SAM 3.1 masks<br/>perception lane]
-    GATE --> COL[Colour witness<br/>red / blue; yellow pending]
+    GATE --> COL[Colour witness<br/>red / blue / yellow]
     SAM --> OBS[Observe<br/>wire ends to terminals]
     COL --> XC[Cross-check<br/>SAM vs colour]
     OBS --> XC
@@ -137,7 +137,7 @@ Small N is preliminary and will be labelled so. Synthetic frame-loop timings are
   wire as a wire in T2. Pinned as an expected failure in `tests/test_colour.py`, not fixed.
 - **Camera runs at about 5 fps** on the real rig: 1268 frames in about 255 s at 1920×1080 YUY2. A check lags the hand.
 - **One block type:** a single green pluggable terminal block. Other blocks need a new geometry file.
-- **Yellow detection is pending merge** (branch `yellow-witness`). On `main` the colour witness sees red and blue only.
+- Colour witness sees red, blue and yellow (yellow hue range 10-35, from Nov 1 frames).
 - **Green and black wires are unsupported by the colour witness:** the block body is green and the shroud is
   black, so those hues can't be told apart from the block. Those wires rest on SAM alone.
 - **LED polarity demo is optional:** it may not appear in the demo video.
