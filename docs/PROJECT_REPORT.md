@@ -32,13 +32,15 @@ import `dc1e54f`. The second column also counts the later voice commits named as
 
 | Part | Files | Lines on `main` | Traceable: zip only | Traceable: zip + PR #1 / voice-2 | Rule (20%) | Action |
 |---|---|---:|---:|---:|---|---|
-| (a) Voice **input**: Muse Voice Transcribe listener, intent mapping | `listener`, `intents`, `client`, `api`, `audio`, `record`, `schema`, `config`, `bridge`, `mic_state`, `__init__` in `assemvio/voice/`; `scripts/voice_bench.py`, `scripts/voice_demo.py` | 1,816 | 901 (49%) | 1,678 (92%) | over | **Removed** (`da218c4`) |
+| (a) Voice **input**: Muse Voice Transcribe listener, intent mapping | `listener`, `intents`, `client`, `api`, `audio`, `record`, `schema`, `config`, `bridge` in `assemvio/voice/`; `scripts/voice_bench.py`, `scripts/voice_demo.py` | 1,816 | 901 (49%) | 1,678 (92%) | over | **Removed** (`da218c4`) |
 | (b) TTS **output**: Piper `speak()` | `assemvio/voice/tts.py`, `assemvio/tts_piper.py`, `assemvio/voice/cue.py`, `scripts/tts_bench.py` | 330 | 57 (17%) | 91 (27%) | under on the zip alone; over with PR #1 / voice-2 | **Removed and rebuilt** from the public interface (`b899d4c`, `0f461ef`); `tts_bench.py` deleted |
 | Doc: `assemvio/voice/README.md` | | 185 | 80 (43%) | 160 (86%) | | **Deleted and rewritten** from scratch (ljspeech public-domain note and Piper GPL note kept) |
 | Voice tests | 8 files | 2,111 | 295 (13%) | 1,265 (59%) | | Input tests removed with their code |
 
-Part (b) caveats, as measured before the rebuild below: `mic_state.py` (34 lines, all from the zip) is counted under (a) but is still used by the
-TTS path. Counted under (b), the output share would be 91 + 34 = 125 of 364 lines (34%). Outside the voice
+Part (b) caveats, as measured before the rebuild below: `mic_state.py` (34 lines, all from the zip) was not
+deleted with the input code, because the TTS path still uses it. It is **not removed**: it was deleted and
+**rebuilt from the public interface** (`b899d4c`, `0f461ef`), and now holds the speaking flag only (nothing listens
+today). Counted under (b), the output share would have been 91 + 34 = 125 of 364 lines (34%). Outside the voice
 files, his commits also trace to `budget.py` (28 lines, `DailySeconds`, removed with the listener) and to a
 few lines each in `spark.py`, `glimmer.py`, `tts_piper.py` and several tests.
 
