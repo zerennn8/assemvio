@@ -31,6 +31,7 @@ from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
 from assemvio.learn import Learner  # noqa: E402
+from assemvio.local_llm import warm_in_background  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.jobs import Worker  # noqa: E402
 from assemvio.mentor import Mentor, ViewGate  # noqa: E402
@@ -95,6 +96,7 @@ def main(argv=None):
     except RigError as e:
         print(f"FAIL: {e}")
         return 1
+    warm_in_background()   # the first model call is slow; checks don't wait for this
     jobs = Worker()   # the shape check, the model and learn run here; the window never waits on them (P4)
     speech = Worker(name="assemvio-speech")   # words never wait behind a shape check (P4b-2)
     mentor = Mentor(plan, perceive=check, speak=speak, cue=tick, jobs=jobs, speech=speech)

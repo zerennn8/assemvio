@@ -11,6 +11,8 @@ json_schema goes to Ollama's `format`, which constrains decoding to that schema.
 """
 import base64
 import json
+import logging
+import threading
 from dataclasses import dataclass
 from time import perf_counter
 
@@ -24,6 +26,9 @@ DEFAULT_MODEL = "qwen3.5:9b"
 DEFAULT_THINK = "off"   # these are short, constrained answers: thinking only makes the worker wait
 TIMEOUT_S = 600         # the first call loads the model from disk
 JPEG_QUALITY = 90
+KEEP_ALIVE = "1h"       # Ollama's default unloads the model after 5 idle minutes, mid-shift
+
+log = logging.getLogger("assemvio.local_llm")
 
 
 class LocalModelError(RuntimeError):
@@ -83,7 +88,7 @@ class LocalModel:
         if self.gpu_layers is not None:
             options["num_gpu"] = self.gpu_layers   # layers on the GPU; the rest run on the CPU
         body = {"model": self.model, "messages": messages if image is None else _with_image(messages, image),
-                "stream": False, "options": options}
+                "stream": False, "options": options, "keep_alive": KEEP_ALIVE}
         if self.think is not None:
             body["think"] = self.think   # a request field, not an entry of options
         if json_schema is not None:
@@ -111,6 +116,26 @@ class LocalModel:
         ns = out.get("eval_duration") or 0
         return Reply(text, data, perf_counter() - started, out.get("eval_count", 0) / (ns / 1e9) if ns else 0.0,
                      out.get("prompt_eval_count", 0))
+
+
+def warm(model=None):
+    """Load the model into memory (Ollama: a chat with no messages). A cold first call took 131 s on the Assemvio
+    laptop, and a question shares the wire checks' queue, so it is done before anyone asks. Never raises: without
+    the model the checks still work. True if it loaded."""
+    try:
+        reply = (model or LocalModel())([])
+    except Exception as e:
+        log.warning("language model not ready, so questions get \"not sure\": %s", e)
+        return False
+    log.info("language model ready (%.0f s to load)", reply.latency_s)
+    return True
+
+
+def warm_in_background():
+    """warm() on its own thread, so neither the window nor the wire checks wait for it."""
+    t = threading.Thread(target=warm, name="assemvio-warm", daemon=True)
+    t.start()
+    return t
 
 
 def ask(messages, image=None, json_schema=None):

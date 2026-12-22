@@ -15,7 +15,12 @@ saves a camera-only plan and questions are answered "not sure".
 | Reads images | yes; needed for questions about what is in the picture |
 | Download | about 6.6 GB |
 
-**Not yet measured:** plan quality, answer quality and speed of this model on the Assemvio laptop. Step 3 measures them.
+**First run on the Assemvio laptop (Dec 22, 2026, Ollama 0.40.14):** the first call took 131 s, later answers 2.6 to
+5.1 s. All four answers were correct. Both compiled plans were wrong: the model marked the wire steps "human" and
+placed nothing. `compile_text.place_wire_steps` now corrects that in code. It has not been re-run on the model since.
+
+`assemvio-mentor` loads the model in the background when it starts. Wait for "language model ready" in the terminal
+before asking a question or pressing L: until then a question holds up the wire checks queued behind it.
 
 ## Setup
 
@@ -26,7 +31,7 @@ saves a camera-only plan and questions are answered "not sure".
    ```
 3. Check it:
    ```
-   python scripts/compile_once.py   # one narration to a plan; prints the time and tok/s
+   python scripts/compile_once.py   # one narration to a plan; fails if it is not the job narrated
    python scripts/llm_check.py      # the plan plus four questions, one of which needs the picture
    ```
 
