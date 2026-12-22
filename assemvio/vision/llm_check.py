@@ -17,6 +17,14 @@ def colour_absent(context, colour):
     return colour.lower() not in json.dumps(context).lower()
 
 
+def same_job(plan, wanted):
+    """True if both plans place the same parts in the same terminals in the same order, with the same steps left to
+    the worker. Wording and "why" may differ: they change what is said, not what is checked."""
+    def job(p):
+        return [(s["verification"], [(q["slot"], q["part"]) for q in s["place"]]) for s in p["steps"]]
+    return plan is not None and job(plan) == job(wanted)
+
+
 def colour_ab(context, crop, ask):
     """The block-colour question twice, with the crop and without; the messages are identical, so the
     prompt-token difference is the image. Rows: label, raw, spoken (guarded), prompt_tokens, reply."""

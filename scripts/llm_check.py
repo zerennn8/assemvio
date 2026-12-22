@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from assemvio.vision.llm_check import (BLOCK_COLOUR, NARRATION, QUESTIONS, Q_PLAN, colour_ab,  # noqa: E402
-                                         colour_absent)
+                                         colour_absent, same_job)
 
 
 def parse(argv):
@@ -53,14 +53,13 @@ def main(argv):
         return r
 
     print("\n== compile")
-    plan = None
+    plan, demo = None, json.loads((ROOT / "config" / "plan_demo.json").read_text())
     try:
         if args.colour_ab:
             print("(skipped: --colour-ab)")
         else:
             plan = compile_plan(NARRATION, board, ask=ask)
             print(json.dumps(plan, indent=1))
-            print("equals config/plan_demo.json:", plan == json.loads((ROOT / "config" / "plan_demo.json").read_text()))
     except Exception as e:
         print(f"compile failed: {type(e).__name__}: {e}")
 
@@ -115,6 +114,7 @@ def main(argv):
     names_terminal = lambda s: bool(re.search(r"\bterminal\s+\d|\bT\d\b", s, re.IGNORECASE))
     print("\n== pass checks")
     checks = {"plan compiled": plan is not None,
+              "plan is the same job as config/plan_demo.json": same_job(plan, demo),
               "3 terminal answers non-empty and naming terminals":
                   all(answers[q] != "not sure" and names_terminal(answers[q]) for q in QUESTIONS[:3]),
               f"block colour answer says {BLOCK_COLOUR}": absent and BLOCK_COLOUR in answers[QUESTIONS[3]].lower()}

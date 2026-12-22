@@ -90,6 +90,17 @@ class AskTests(unittest.TestCase):
         local_llm.LocalModel(post=post, gpu_layers=30)([{"role": "user", "content": "hi"}])
         self.assertEqual(post.calls[0]["body"]["options"]["num_gpu"], 30)
 
+    def test_warm_loads_the_model_with_no_messages_and_keeps_it_loaded(self):
+        post = FakePost("")
+        self.assertTrue(local_llm.warm(local_llm.LocalModel(post=post)))
+        self.assertEqual(post.calls[0]["body"]["messages"], [])
+        self.assertEqual(post.calls[0]["body"]["keep_alive"], "1h")
+
+    def test_warm_never_raises(self):
+        for post in (FakePost(raises=requests.ConnectionError("refused")), FakePost(status=404)):
+            with self.assertLogs("assemvio.local_llm", "WARNING"):
+                self.assertFalse(local_llm.warm(local_llm.LocalModel(post=post)))
+
     def test_tokens_per_second_is_reported(self):
         reply = local_llm.LocalModel(post=FakePost("{}"))([{"role": "user", "content": "hi"}])
         self.assertAlmostEqual(reply.tok_per_s, 6.0)

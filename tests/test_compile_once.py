@@ -49,6 +49,15 @@ class CompileOnceTests(unittest.TestCase):
         user = post.calls[0]["messages"][1]["content"]
         self.assertIn("red into terminal 2 first, it's power. then blue into terminal 3, ground.", user)
 
+    def test_a_valid_plan_for_the_wrong_job_exits_1(self):
+        # Valid is not enough: a step left out is put back from the camera, which hid a bad compile (Dec 22).
+        for steps in (GOOD["steps"][:1], GOOD["steps"][::-1],
+                      GOOD["steps"] + [{"id": 3, "instruction": "Tighten.", "place": [], "verification": "human"}]):
+            steps = [{**s, "id": i} for i, s in enumerate(steps, 1)]
+            code, text = self.run_main(FakePost(json.dumps({"steps": steps})))
+            self.assertEqual(code, 1, text)
+            self.assertIn("FAIL", text)
+
     def test_a_plan_that_fails_validation_exits_1(self):
         bad = {"steps": [{"id": 1, "instruction": "x", "verification": "visual",
                           "place": [{"slot": "T99", "part": "red wire"}]}]}
