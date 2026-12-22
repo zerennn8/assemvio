@@ -91,6 +91,21 @@ class DrawnBoardTests(unittest.TestCase):
                     wire, = shape.find_wires(cv2.GaussianBlur(img, (0, 0), 1.5), POSE, BLOCK, PX)
                     self.assertAlmostEqual(wire["end_mm"][0], x, delta=0.3)
 
+    def test_a_wire_at_the_end_of_the_block_may_bend_outwards(self):
+        for hole, slant in ((1, -0.6), (8, 0.6)):
+            with self.subTest(hole=hole):
+                img = paper()
+                lead(img, hole, RED, slant=slant)
+                self.assertEqual(seen(img), {f"T{hole}": "red wire"})
+
+    def test_a_double_image_of_one_wire_is_one_wire(self):
+        img = paper()
+        x, y = POSE.hole_center(3, BLOCK)
+        line(img, [(x, y), (x, y + 30)], RED, 1.3)
+        line(img, [(x - 2.5, y), (x - 2.5, y + 30)], (140, 140, 165), 1.3)
+        wires = shape.find_wires(cv2.GaussianBlur(img, (0, 0), 1.5), POSE, BLOCK, PX)
+        self.assertEqual([w["terminal"] for w in wires], ["T3"])
+
     def test_a_green_wire_is_seen(self):
         img = paper()
         lead(img, 5, GREEN)

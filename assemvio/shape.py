@@ -22,7 +22,7 @@ from .block import assign
 from .observe import classify_color
 
 PX = 10                                    # px per mm the block's front is resampled to
-MARGIN_MM = 3.0                            # looked at past each end of the block
+MARGIN_MM = 8.0                            # looked at past each end of the block: a wire at T1 or T8 may bend outwards
 START_MM, END_MM = 1.0, 16.0               # the trace, in front of the face (from 1: the block's own edge shadow)
 COLOUR_MM = (10.0, 20.0)                   # insulation: the black plugs end by 9 mm
 WIDTHS_MM = (1.0, 1.4, 1.8, 2.3, 2.8)      # insulation ~1.3, plug ~2.3
@@ -33,6 +33,7 @@ CONTRAST_CAP = 60.0
 CENTRE = 0.05        # small pull to where the uncapped contrast peaks: the cap flattens the top of a dark strip, and
                      # without this the trace ran along the plateau's left edge, up to 0.8 mm off centre
 SEPARATE_MM = 1.8   # two leads are at least this far apart, centre to centre
+MIN_GAP = 0.7       # of a pitch: closer than this at the face, the weaker strip is the stronger one's blur or shadow
 ROW_STEP = 2        # trace every 0.2 mm
 BEND = 2            # the strip may move this many px sideways per step (45 degrees)
 WEAKEST_MM = 2.0
@@ -126,6 +127,8 @@ def find_wires(norm, pose, block, px_per_mm, reach_mm=15.0):
             left[i, max(0, c - round(SEPARATE_MM * PX)):c + round(SEPARATE_MM * PX) + 1] = -CONTRAST_CAP / 3
         end = to_board(cols[:window].mean(), ys[:window].mean())
         terminal, along_mm, dist = assign(end, pose, block, reach_mm)
+        if any(abs(along_mm - f["along_mm"]) < MIN_GAP * block.pitch_mm for f in found):
+            continue   # two plugs cannot sit this close
         hole = (along_mm - block.hole1_mm) / block.pitch_mm
         if abs(hole % 1 - 0.5) < BOUNDARY:   # the holes differ by which side of a line it is on: don't guess
             score = min(score, FAINT)
