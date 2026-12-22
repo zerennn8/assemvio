@@ -8,6 +8,7 @@ import numpy as np
 from assemvio import hardware
 from assemvio.events import log_event
 from assemvio.geometry import board_to_image
+from assemvio.mentor import View
 from assemvio.perf import TIMINGS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -131,7 +132,10 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     this frame; if it is trusted, the narration is typed the same way and Enter hands it to learner.finish.
     With jobs, narration starts the instant L is pressed (P4b-1): while the look is pending every key but Esc
     is narration text, never a command; if the look comes back untrusted, the narration is dropped.
-    Returns 0 on q / Esc (Esc while a job runs cancels it instead), 1 if the camera stops.
+    Returns 0 on q / Esc (Esc while a job runs cancels it instead), 1 if the camera stops for good.
+
+    cap may be a camera.LiveCamera. While it is `lost` the last frame stays up with "camera lost", nothing is
+    assessed or checked, n and L do nothing, and every other key (q, typing) works as usual.
 
     jobs (assemvio/jobs.Worker, the mentor's too): learn's look and compile run on it, and each frame polls it
     first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job.
@@ -148,6 +152,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     learn_no = []   # a learn look the worker didn't trust: this loop ends the narration it started on L
     learn_pending = []   # a finish that stopped for an answer: this loop starts asking
     gate_state = None
+    lost, frame = False, None
 
     def looked(job):
         if job.error is not None or not job.result:
@@ -173,10 +178,21 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     while True:
         if t_frame is not None:   # "frame": all the loop did with the last frame, keys included; not the camera wait
             TIMINGS.add("frame", (TIMINGS.clock() - t_frame) * 1000)
-        ok, frame = cap.read()
-        if not ok or frame is None:
+        ok, fresh = cap.read()
+        if ok and fresh is not None:
+            frame = fresh
+        elif not getattr(cap, "lost", False):
             log.info("camera stopped delivering frames")
             return 1
+        if getattr(cap, "lost", False) != lost:
+            lost = not lost
+            if lost:
+                mentor.camera_lost()
+            else:
+                gate.reset()
+                mentor.camera_back()
+        if frame is None:   # lost before the first frame
+            frame = np.zeros((SHOW_W * 9 // 16, SHOW_W, 3), np.uint8)
         t_frame = TIMINGS.clock()
         if jobs is not None:
             jobs.poll(current_step=_step_id(mentor))
@@ -187,11 +203,12 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
         if learn_pending:
             learn_pending.clear()
             typing, learning, answering = "", False, True
-        view = gate.assess(frame)
+        view = View(False, "camera lost, reconnecting") if lost else gate.assess(frame)
         gate_state = _log_gate(gate_state, view)
-        if zoom is not None:
-            zoom.update(getattr(view, "zoomed_out", False))
-        mentor.frame(frame, view)   # blocks while it speaks and SAM runs
+        if not lost:
+            if zoom is not None:
+                zoom.update(getattr(view, "zoomed_out", False))
+            mentor.frame(frame, view)   # blocks while it speaks and SAM runs
         if typing is not None and on_typing:
             on_typing(typing)
         with TIMINGS.timed("render"):
@@ -241,6 +258,8 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             continue
         if k in (ord("q"), ESC):
             return 0
+        if lost and k in (ord("n"), ord("l"), ord("L")):
+            continue   # nothing to look at; the window says the camera is lost
         if k in (ord("?"), ord("/")):   # / is ? without shift
             typing, learning = "", False
         elif learner is not None and k in (ord("l"), ord("L")) and jobs is not None:
