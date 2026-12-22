@@ -18,9 +18,12 @@ MAX_PATCH_STD = 12.0
 MIN_PAPER_MEAN = 60.0
 
 
-# Above this gain the paper reads under 190/2.2 = 86: the light is too dim for the colour thresholds, which
-# were tuned on paper that needed a gain of ~1 to 1.6. Builder's call, Oct 30.
-MAX_GAIN = 2.2
+# Above this gain the paper reads under 190/2.5 = 76 in some channel and colour starts to guess. It was 2.2 (Oct
+# 30), which silenced colour on four labelled photos: under the cyan lamp red alone needs 2.22-2.42 while blue
+# and green need ~1.3-1.7. Measured Dec 22 by darkening the test photos with added sensor noise: up to 2.6 the only
+# misread is one that already happens at 2.16 (a shadow beside a shroud, docs/HARDWARE.md); another photo starts
+# misreading at 2.7. Simulated dimming, one rig: re-check on real dim frames before raising it.
+MAX_GAIN = 2.5
 
 
 def too_dim(gains):
