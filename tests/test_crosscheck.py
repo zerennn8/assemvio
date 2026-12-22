@@ -1,4 +1,4 @@
-"""assemvio/crosscheck.py: one SAM look + the colour witness on the same frame decide a step."""
+"""assemvio/crosscheck.py: one shape check look + the colour witness on the same frame decide a step."""
 import unittest
 
 from assemvio.crosscheck import CrossCheckVerifier, Look, disagreements, merged
@@ -33,17 +33,17 @@ class DisagreementTests(unittest.TestCase):
         # Black wires (shrouds are black) and parts that aren't wires: colour can't see them by construction.
         self.assertEqual(disagreements(obs(T1="black wire", T3="diode"), obs()), [])
 
-    def test_occupancy_first_sam_without_a_colour_takes_the_witness_colour(self):
-        # Builder, Oct 29: compare which terminals hold a wire; colour from SAM's body if it has one, else colour.
-        sam, colour = obs(T2="wire"), obs(T2="red wire")
-        self.assertEqual(disagreements(sam, colour), [])
-        self.assertEqual({s: o.part for s, o in merged(sam, colour).occupied.items()}, {"T2": "red wire"})
+    def test_occupancy_first_shape_without_a_colour_takes_the_witness_colour(self):
+        # Builder, Oct 29: compare which terminals hold a wire; colour from the shape check's body if it has one, else colour.
+        shape, colour = obs(T2="wire"), obs(T2="red wire")
+        self.assertEqual(disagreements(shape, colour), [])
+        self.assertEqual({s: o.part for s, o in merged(shape, colour).occupied.items()}, {"T2": "red wire"})
 
     def test_sams_own_colour_wins_when_present(self):
         self.assertEqual(merged(obs(T2="red wire"), obs(T2="red wire")).occupied["T2"].part, "red wire")
         self.assertEqual(merged(obs(T4="black wire"), obs()).occupied["T4"].part, "black wire")
 
-    def test_an_uncoloured_sam_wire_colour_cant_find_is_an_occupancy_disagreement(self):
+    def test_an_uncoloured_shape_wire_colour_cant_find_is_an_occupancy_disagreement(self):
         self.assertEqual(disagreements(obs(T2="wire"), obs()), ["T2"])
 
     def test_two_colours_that_differ_disagree(self):
@@ -74,13 +74,13 @@ class CrossCheckTests(unittest.TestCase):
         v = CrossCheckVerifier(PLAN, 1).update(same(T1="blue wire"))
         self.assertEqual((v.state, v.missing), ("FAIL", ["T2"]))
 
-    def test_an_uncoloured_sam_wire_with_a_red_witness_passes(self):
+    def test_an_uncoloured_shape_wire_with_a_red_witness_passes(self):
         self.assertEqual(CrossCheckVerifier(PLAN, 0).update(Look(obs(T1="wire"), obs(T1="red wire"))).state, "PASS")
 
     def test_disagreement_looks_again(self):
         v = CrossCheckVerifier(PLAN, 0).update(Look(obs(T1="red wire"), obs(T1="blue wire")))
         self.assertEqual(v.state, "VERIFYING")
-        self.assertEqual(v.reason, "SAM and colour disagree: T1")
+        self.assertEqual(v.reason, "shape and colour disagree: T1")
 
     def test_occluded_is_unknown(self):
         v = CrossCheckVerifier(PLAN, 0).update(Look(obs(occluded={"T1"}), obs()))
@@ -95,22 +95,22 @@ class CrossCheckTests(unittest.TestCase):
 
 
 class UnsureTests(unittest.TestCase):
-    """P2-8: a SAM score under sam_min_score, or a disagreement still there on the recheck -> UNSURE naming
+    """P2-8: a shape score under shape_min_score, or a disagreement still there on the recheck -> UNSURE naming
     the terminal."""
 
     def scored(self, score, **slots):
         o = obs(**slots)
         return Look(Observation(o.occupied, set(), {s: score for s in slots}), obs(**slots))
 
-    def test_sam_min_score_is_in_the_config(self):
+    def test_shape_min_score_is_in_the_config(self):
         import json
         from pathlib import Path
         from assemvio import hardware
         cfg = json.loads((Path(__file__).resolve().parent.parent / "config" / "terminal_block.json").read_text())
-        self.assertEqual(cfg["sam_min_score"], 0.5)
-        self.assertEqual(hardware.SAM_MIN_SCORE, 0.5)
+        self.assertEqual(cfg["shape_min_score"], 0.5)
+        self.assertEqual(hardware.SHAPE_MIN_SCORE, 0.5)
 
-    def test_a_low_sam_score_is_unsure_naming_the_terminal(self):
+    def test_a_low_shape_score_is_unsure_naming_the_terminal(self):
         v = CrossCheckVerifier(PLAN, 0).update(self.scored(0.3, T1="red wire"))
         self.assertEqual(v.state, "UNSURE")
         self.assertIn("T1", v.reason)

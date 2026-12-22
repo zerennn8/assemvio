@@ -201,7 +201,7 @@ class EndpointGateTests(unittest.TestCase):
 
 
 class RealPhotoTests(unittest.TestCase):
-    """Wire ends are SAM 3.1's, recorded from the cached Oct 28 responses (insulation end nearest the block)."""
+    """Wire ends are the shape check's, recorded from the cached Oct 28 responses (insulation end nearest the block)."""
 
     def pose(self, name):
         from assemvio.normalize import normalize_paper, warp_board
@@ -218,7 +218,7 @@ class RealPhotoTests(unittest.TestCase):
 
     def test_oct29_after_the_block_moved_holes_are_not_shifted(self):
         # Live bug, Oct 29: the mask lost the hole-1 end piece (49-51 mm) and every wire read one hole toward
-        # T1. Truth read by eye (sockets counted from the hole-1 end). Ends: SAM's, recorded from the cache.
+        # T1. Truth read by eye (sockets counted from the hole-1 end). Ends: the shape check's, recorded from the cache.
         cases = {"oct29_144512.png": [((72.5, 123.1), "T2")],                          # red T2 -> T2
                  "oct29_144847.png": [((75.5, 118.4), "T3"), ((82.4, 110.5), "T4")],  # red T3, blue T4
                  "oct29_145116.png": [((77.2, 110.6), "T3"), ((83.3, 110.4), "T4")]}  # mask 4.2 mm short
@@ -230,7 +230,7 @@ class RealPhotoTests(unittest.TestCase):
                     self.assertEqual(assign(np.array(end), pose, BLOCK, 15)[0], want)
 
     def test_oct29_144703_144845_145611_ends_land_in_the_holes_counted_by_eye(self):
-        # Truth by eye, sockets counted from the hole-1 end. Ends: SAM's, from the cached responses on the
+        # Truth by eye, sockets counted from the hole-1 end. Ends: the shape check's, from the cached responses on the
         # original PNGs; the photos here are the same frames as JPEG q90 at full size.
         cases = {"oct29_144703.jpg": [((72.5, 115.1), "T2")],                          # red T2
                  "oct29_144845.jpg": [((75.5, 117.9), "T3"), ((82.3, 110.4), "T4")],  # red T3, blue T4
@@ -242,8 +242,8 @@ class RealPhotoTests(unittest.TestCase):
                 for end, want in ends:
                     self.assertEqual(assign(np.array(end), pose, BLOCK, 15)[0], want)
 
-    def test_every_recorded_sam_end_lands_in_its_truth_terminal_and_none_is_behind_the_face_by_more_than_1mm(self):
-        # P3 fixup: the lowest signed face distance over every recorded real SAM end is -0.85 mm.
+    def test_every_recorded_shape_end_lands_in_its_truth_terminal_and_none_is_behind_the_face_by_more_than_1mm(self):
+        # P3 fixup: the lowest signed face distance over every recorded real the shape check end is -0.85 mm.
         cases = {"01_baseline.png": [((71.3, 100.6), "T2"), ((77.5, 99.6), "T3")],
                  "oct29_144512.png": [((72.5, 123.1), "T2")],
                  "oct29_144847.png": [((75.5, 118.4), "T3"), ((82.4, 110.5), "T4")],

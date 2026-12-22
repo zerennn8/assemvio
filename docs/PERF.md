@@ -1,5 +1,8 @@
 # Frame-loop timing (P4)
 
+> **Historical record.** Written before Dec 22, 2026, when Assemvio still used hosted models that it no longer
+> depends on. For how it works now, see the [README](../README.md).
+
 Measured with `python scripts/perf_demo.py --seconds 60` (assemvio/perf.py). Real ViewGate and render() on a
 replayed 1920x1080 photo (`test_photos/oct29_144847.png`) at 30 fps; fake SAM (0.5 s), fake Spark (0.8 s),
 fake speak (50 ms per character), fake compiler that always fails (learn falls back to camera-only). No API

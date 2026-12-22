@@ -1,13 +1,14 @@
-"""One SAM look + the colour witness on the same frame decide a step (replaces pass_frames = 3 looks).
+"""One shape check look + the colour witness on the same frame decide a step (replaces pass_frames = 3 looks).
 
-Builder, Oct 29: where SAM and colour (colour.py) agree, the verdict comes from that one observation; where
+Builder, Oct 29: where shape and colour (colour.py) agree, the verdict comes from that one observation; where
 they disagree, look again. They are compared on occupancy first (which terminals hold a wire), then on colour
-only where both name one; each wire's colour is SAM's body colour if it has one, else the colour witness's. Two witnesses that find the wire in different ways (a segmentation mask vs a
-colour threshold) agreeing on one frame stand in for three SAM looks at the same still scene, which were
+only where both name one; each wire's colour is the shape check's body colour if it has one, else the colour witness's.
+Two witnesses that find the wire in different ways (sharp edges vs a
+colour threshold) agreeing on one frame stand in for three shape check looks at the same still scene, which were
 never independent anyway.
 
-Colour can only see red, blue and yellow wires; on any other part, black wires, or SAM's uncoloured "wire",
-it abstains, and SAM's reading stands alone there. Each slot is then compared with E_k exactly as
+Colour can only see red, blue and yellow wires; on any other part, black wires, or the shape check's uncoloured "wire",
+it abstains, and the shape check's reading stands alone there. Each slot is then compared with E_k exactly as
 StepVerifier does (wrong part, orientation, polarity, unexpected, missing).
 """
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ from .verifier import StepVerifier, Verdict
 
 
 
-DISAGREE = "SAM and colour disagree:"   # Verdict.reason prefix; the slots follow, first one first
+DISAGREE = "shape and colour disagree:"   # Verdict.reason prefix; the slots follow, first one first
 # UNSURE (P2-8): Verdict.reason is UNSURE_PREFIX, the terminals (first one first), then why in brackets.
 UNSURE_PREFIX = "not sure about:"
 SCENE_CHANGED = "scene changed during check"   # a vote whose looks are not of the same scene
@@ -28,7 +29,7 @@ SCENE_CHANGED = "scene changed during check"   # a vote whose looks are not of t
 
 @dataclass
 class Look:
-    sam: Observation
+    shape: Observation
     colour: Observation
     crop: object = None    # the normalized board around the block (BGR), for ANSWER mode
     # Which check this result answers (P2-4): the step it was asked for, sha256(frame bytes)[:12], and
@@ -36,7 +37,7 @@ class Look:
     step_id: int = None
     frame_id: str = None
     t_monotonic: float = None
-    # Every wire end either witness measured, in board mm: (witness "sam" | "colour", part, (x, y)). The vote
+    # Every wire end either witness measured, in board mm: (witness "shape" | "colour", part, (x, y)). The vote
     # compares them across looks (stability.py); None for a look that carries none.
     ends: tuple = None
 
@@ -55,12 +56,12 @@ def _colour_cant_see(part):
     return c is not None and c not in WIRE_COLOURS
 
 
-def disagreements(sam, colour):
+def disagreements(shape, colour):
     """Slots where the witnesses differ (builder, Oct 29): occupancy first (does a terminal hold a wire?), then
     colour only where both name one. Slots holding something colour can't see are not compared."""
     out = []
-    for slot in sorted(set(sam.occupied) | set(colour.occupied), key=lambda s: (len(s), s)):
-        s = sam.occupied[slot].part if slot in sam.occupied else None
+    for slot in sorted(set(shape.occupied) | set(colour.occupied), key=lambda s: (len(s), s)):
+        s = shape.occupied[slot].part if slot in shape.occupied else None
         c = colour.occupied[slot].part if slot in colour.occupied else None
         if s is not None and c is None and _colour_cant_see(s):
             continue   # colour abstains
@@ -71,15 +72,15 @@ def disagreements(sam, colour):
     return out
 
 
-def merged(sam, colour):
-    """SAM's observation with each wire's colour from SAM's body if it has one, else from the colour witness."""
+def merged(shape, colour):
+    """The shape check's observation with each wire's colour from the shape check's body if it has one, else from the colour witness."""
     occupied = {}
-    for slot, seen in sam.occupied.items():
+    for slot, seen in shape.occupied.items():
         c = colour.occupied.get(slot)
         if seen.part == "wire" and c is not None:
             seen = Seen(c.part, seen.theta_deg, seen.direction_deg)
         occupied[slot] = seen
-    return Observation(occupied, set(sam.occluded))
+    return Observation(occupied, set(shape.occluded))
 
 
 class CrossCheckVerifier:
@@ -95,10 +96,10 @@ class CrossCheckVerifier:
     def slot_results(self, look):
         """{slot: (state, error)} for one full look, one state per terminal that matters (expected, or holding
         something either witness saw): PASS (both witnesses agree it is right), FAIL (they agree it is wrong;
-        error is the structured mismatch), UNSURE (they disagree, or SAM doubts its own mask), INCOMPLETE
+        error is the structured mismatch), UNSURE (they disagree, or the shape check is not confident), INCOMPLETE
         (expected and empty), UNKNOWN (occluded, or a polarity mark not seen). A terminal is PASS only where the
         witnesses agree, so neither one alone can pass it (colour abstains only where it cannot see at all)."""
-        obs = merged(look.sam, look.colour)
+        obs = merged(look.shape, look.colour)
         split = set(disagreements(obs, look.colour))
         out = {}
         slots = set(self.expected) | set(obs.occupied) | set(look.colour.occupied) | set(obs.occluded)
@@ -106,7 +107,7 @@ class CrossCheckVerifier:
             if slot in obs.occluded:
                 out[slot] = ("UNKNOWN", None)
             elif slot in split or (slot in obs.occupied
-                                   and look.sam.scores.get(slot, 1.0) < hardware.SAM_MIN_SCORE):
+                                   and look.shape.scores.get(slot, 1.0) < hardware.SHAPE_MIN_SCORE):
                 out[slot] = ("UNSURE", None)
             else:
                 kind, err = self._step._evidence(slot, obs)
@@ -168,19 +169,19 @@ class CrossCheckVerifier:
     def update(self, look, recheck=False):
         """recheck: this look is the automatic second look after a VERIFYING one (mentor.MAX_RECHECKS)."""
         expected = {s: e.part for s, e in self.expected.items()}
-        obs = merged(look.sam, look.colour)
+        obs = merged(look.shape, look.colour)
         if obs.occluded:
             slots = ", ".join(sorted(obs.occluded))
             return Verdict("UNKNOWN", reason=f"can't see: {slots}", expected=expected)
         order = lambda s: (len(s), s)
-        low = sorted((s for s in obs.occupied if look.sam.scores.get(s, 1.0) < hardware.SAM_MIN_SCORE), key=order)
-        if low:   # a mask SAM itself doubts: another look at the same still view won't settle it
-            why = ", ".join(f"{s} {look.sam.scores[s]:.2f}" for s in low)
-            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(low)} (SAM score {why} < "
-                                            f"{hardware.SAM_MIN_SCORE:g})", expected=expected)
+        low = sorted((s for s in obs.occupied if look.shape.scores.get(s, 1.0) < hardware.SHAPE_MIN_SCORE), key=order)
+        if low:   # a strip the shape check itself doubts: another look at the same still view won't settle it
+            why = ", ".join(f"{s} {look.shape.scores[s]:.2f}" for s in low)
+            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(low)} (shape score {why} < "
+                                            f"{hardware.SHAPE_MIN_SCORE:g})", expected=expected)
         split = disagreements(obs, look.colour)
         if split and recheck:   # still split on the second look: say which terminal, never pass it
-            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(split)} (SAM and colour still disagree "
+            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(split)} (shape and colour still disagree "
                                             f"after the recheck)", expected=expected)
         if split:
             return Verdict("VERIFYING", reason=f"{DISAGREE} {', '.join(split)}", expected=expected)

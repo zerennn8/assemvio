@@ -67,7 +67,7 @@ class ColorTest(unittest.TestCase):
             self.assertEqual(classify_color(hsv), name, f"{bgr} -> {hsv}")
 
     def test_red_starts_at_hue_165(self):
-        # Builder, Oct 29: the live run's red insulation read hue 168-169 under the lamp (SAM's T2 mask came back
+        # Builder, Oct 29: the live run's red insulation read hue 168-169 under the lamp (the shape check's T2 mask came back
         # as an uncoloured "wire"). Red now wraps from 165 through 0 to 10.
         for h in (165, 168, 169, 175, 0, 9):
             self.assertEqual(classify_color(np.array([h, 110, 150])), "red", h)
@@ -78,7 +78,7 @@ class ColorTest(unittest.TestCase):
 
     def test_mask_color_overrides_text_label(self):
         for name, bgr in BGR.items():
-            wire = det("blue wire", 19, 24, 21, 60)   # SAM said blue; the pixels say otherwise
+            wire = det("blue wire", 19, 24, 21, 60)   # the shape check said blue; the pixels say otherwise
             obs = observe([wire], IDENTITY, board(ZONES), frame=painted(wire, bgr))
             self.assertEqual(obs.occupied["T1"].part, f"{name} wire")
 

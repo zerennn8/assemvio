@@ -1,6 +1,6 @@
-"""A short tick that marks a camera look (SAM call), so the pause has a sound instead of a word.
+"""A short tick that marks a camera look (shape check), so the pause has a sound instead of a word.
 
-tick() returns at once; the sound plays on a background thread while the caller goes on to the SAM call
+tick() returns at once; the sound plays on a background thread while the caller goes on to the shape check
 (sounddevice.play itself takes ~0.35 s, 1.4 s the first time, to open its stream before returning).
 60 ms of a 1.5 kHz tone with a fast attack and an exponential fade: short enough to sit under 0.3 s with
 room, and it ends at ~0 so the speaker doesn't click. Never raises: a missing output device costs the cue, not the check.

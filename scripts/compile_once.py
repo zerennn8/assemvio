@@ -1,15 +1,14 @@
-"""Compile one fixed narration with Muse Glimmer (local Ollama), validate it, and print the speed.
+"""Compile one fixed narration with the local language model (Ollama), validate it, and print the speed.
 
     python scripts/compile_once.py
 
-Fixed input, so two runs are comparable: observed {T2: red wire, T3: blue wire} and one narration. It forces
-ASSEMVIO_COMPILER=glimmer (never Spark: no paid call), compiles the narration, merges it with the observed map
-as learn mode does, runs plan.validate_plan on the result and prints the plan, the model, the wall time and
-Ollama's tok/s. Exit 0 = valid, 1 = the plan failed validation, 2 = Ollama isn't reachable. No camera.
-Setup and expected numbers: docs/GLIMMER.md.
+Fixed input, so two runs are comparable: observed {T2: red wire, T3: blue wire} and one narration. It compiles
+the narration, merges it with the observed map as learn mode does, runs plan.validate_plan on the result and
+prints the plan, the model, the wall time and Ollama's tok/s. Exit 0 = the right plan, 1 = invalid, or
+not the job narrated (the model's own plan is compared, before the camera's map fills any gap),
+2 = Ollama isn't reachable or doesn't have the model. No camera. Setup: docs/LOCAL_MODEL.md.
 """
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -17,20 +16,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from assemvio import glimmer  # noqa: E402
+from assemvio import config_env  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.compile_text import CompileError, compile_plan  # noqa: E402
 from assemvio.learn import merge  # noqa: E402
+from assemvio.local_llm import LocalModel, LocalModelError  # noqa: E402
 from assemvio.plan import PlanError, validate_plan  # noqa: E402
+from assemvio.vision.llm_check import same_job  # noqa: E402
 
 OBSERVED = {"T2": "red wire", "T3": "blue wire"}
 NARRATION = "red into terminal 2 first, it's power. then blue into terminal 3, ground."
+WANTED = {"steps": [{"place": [{"slot": "T2", "part": "red wire"}], "verification": "visual"},
+                    {"place": [{"slot": "T3", "part": "blue wire"}], "verification": "visual"}]}
 
 
 def main(argv=None, post=None):
     """post: the HTTP function for Ollama (tests pass a fake; None = the real requests.post)."""
-    os.environ[glimmer.COMPILER_ENV] = "glimmer"   # this script never asks Spark
-    ask = glimmer.compiler_ask()
+    config_env.load()
+    ask = LocalModel()
     if post is not None:
         ask.post = post
     last = []
@@ -44,7 +47,7 @@ def main(argv=None, post=None):
     started = time.perf_counter()
     try:
         compiled = compile_plan(NARRATION, board, ask=recording_ask)
-    except glimmer.GlimmerError as e:
+    except LocalModelError as e:
         print(f"ERROR: {e}")
         return 2
     except (CompileError, PlanError) as e:
@@ -61,7 +64,10 @@ def main(argv=None, post=None):
     if errors:
         print("FAIL: " + "; ".join(errors))
         return 1
-    print("OK: plan validates")
+    if not same_job(compiled, WANTED):
+        print("FAIL: valid, but not the job narrated. The model's own plan:\n" + json.dumps(compiled, indent=2))
+        return 1
+    print("OK: plan validates and matches the narration")
     return 0
 
 

@@ -3,27 +3,27 @@ import unittest
 
 from assemvio import config_env
 
-OLD = config_env.OLD_PREFIX + "COMPILER"
+OLD = config_env.OLD_PREFIX + "LLM_MODEL"
 
 
 class TestGetEnv(unittest.TestCase):
     def test_new_name_wins_and_warns_nothing(self):
-        env = {"ASSEMVIO_COMPILER": "glimmer", OLD: "spark"}
+        env = {"ASSEMVIO_LLM_MODEL": "new:1", OLD: "old:1"}
         with self.assertNoLogs("assemvio.config_env"):
-            self.assertEqual(config_env.get("ASSEMVIO_COMPILER", "x", environ=env), "glimmer")
+            self.assertEqual(config_env.get("ASSEMVIO_LLM_MODEL", "x", environ=env), "new:1")
 
     def test_old_name_is_read_with_one_deprecation_line(self):
         with self.assertLogs("assemvio.config_env", "WARNING") as logs:
-            self.assertEqual(config_env.get("ASSEMVIO_COMPILER", "x", environ={OLD: "glimmer"}), "glimmer")
+            self.assertEqual(config_env.get("ASSEMVIO_LLM_MODEL", "x", environ={OLD: "new:1"}), "new:1")
         self.assertEqual(len(logs.output), 1)
         self.assertIn(OLD, logs.output[0])
-        self.assertIn("ASSEMVIO_COMPILER", logs.output[0])
+        self.assertIn("ASSEMVIO_LLM_MODEL", logs.output[0])
         self.assertNotIn("\n", logs.output[0])
 
     def test_neither_gives_the_default(self):
         with self.assertNoLogs("assemvio.config_env"):
-            self.assertEqual(config_env.get("ASSEMVIO_COMPILER", "spark", environ={}), "spark")
-            self.assertIsNone(config_env.get("ASSEMVIO_COMPILER", environ={}))
+            self.assertEqual(config_env.get("ASSEMVIO_LLM_MODEL", "answer", environ={}), "answer")
+            self.assertIsNone(config_env.get("ASSEMVIO_LLM_MODEL", environ={}))
 
     def test_only_assemvio_names(self):
         with self.assertRaises(ValueError):
@@ -37,11 +37,12 @@ class TestGetEnv(unittest.TestCase):
 
 
 class TestCallSites(unittest.TestCase):
-    def test_old_compiler_name_still_picks_glimmer(self):
+    def test_old_ollama_name_still_sets_the_address(self):
         from unittest import mock
-        from assemvio import glimmer
-        with mock.patch.dict("os.environ", {OLD: "glimmer"}, clear=True), self.assertLogs("assemvio.config_env"):
-            self.assertIsInstance(glimmer.compiler_ask(), glimmer.OllamaAsk)
+        from assemvio import local_llm
+        with mock.patch.dict("os.environ", {config_env.OLD_PREFIX + "OLLAMA_URL": "http://box:1"}, clear=True), \
+                self.assertLogs("assemvio.config_env"):
+            self.assertEqual(local_llm.LocalModel().url, "http://box:1/api/chat")
 
     def test_old_piper_name_still_picks_the_model(self):
         from pathlib import Path

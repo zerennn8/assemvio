@@ -5,7 +5,7 @@ import cv2
 
 
 @dataclass
-class Detection:          # one mask from the segmenter (SAM 3.1)
+class Detection:          # one mask from a segmenter
     label: str            # the text prompt that found it, e.g. "red wire" or "hand"
     mask: np.ndarray      # bool, same size as the camera frame
     score: float
@@ -27,7 +27,7 @@ class Seen:
 class Observation:
     occupied: dict        # slot -> Seen
     occluded: set         # slots we cannot judge (hand over it, or a low-confidence mask)
-    scores: dict = field(default_factory=dict)   # slot -> SAM score of the mask that filled it (SAM looks only)
+    scores: dict = field(default_factory=dict)   # slot -> the shape check's score of the strip that filled it (shape looks only)
 
 
 def orientation_deg(mask):
@@ -45,7 +45,7 @@ def _centroid(mask):
 
 def direction_deg(body, marks, reach_mm=2):
     """atan2(mark centroid - body centroid), mod 360, in board mm (y grows downward).
-    The mark is the one overlapping the body most, after growing the body by reach_mm, since SAM may
+    The mark is the one overlapping the body most, after growing the body by reach_mm, since a segmenter may
     cut a differently colored band out of the body mask. None if no mark touches the body, or if the
     mark sits on the body centroid (a mask of the whole part, not of the band)."""
     if not body.any():
@@ -63,7 +63,7 @@ def direction_deg(body, marks, reach_mm=2):
 
 
 def classify_color(hsv, black_v=60, min_s=60):
-    """Wire color from one OpenCV HSV triple (H in 0..179). None means "can't tell; keep SAM's label".
+    """Wire color from one OpenCV HSV triple (H in 0..179). None means "can't tell; keep the label it came with".
     Thresholds are a starting guess for a diffused-lamp bench; tune them on real frames."""
     h, s, v = (float(x) for x in hsv)
     if v < black_v:
@@ -95,7 +95,7 @@ def axis_projection(mask):
 
 def tip_mean(pts, proj, tip_mm):
     """Centroid of the points pts (N x 2, mm) whose proj is within tip_mm of proj's minimum: one end's position,
-    so one stray pixel can't move it. Shared by SAM's wire_ends and the colour witness; each passes its own pixels."""
+    so one stray pixel can't move it. Shared by wire_ends and the colour witness; each passes its own pixels."""
     return pts[proj <= proj.min() + tip_mm].mean(axis=0)
 
 
@@ -121,7 +121,7 @@ def is_wire(part):
 
 
 def _part(d, hsv):
-    """The mask's own color beats the text prompt: SAM often returns the right wire for the wrong word."""
+    """The mask's own color beats the text prompt: a segmenter often returns the right wire for the wrong word."""
     if hsv is None or not is_wire(d.label):
         return d.label
     color = classify_color(np.median(hsv[d.mask], axis=0))

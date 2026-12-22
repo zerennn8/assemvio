@@ -11,8 +11,8 @@ removed from the submission on Nov 4.
 | Thread | Created by | Runs | Never does |
 |---|---|---|---|
 | **Main (camera loop)** | the process | read frame, `ViewGate.assess`, `Mentor.frame`, `render()`, keys, `Worker.poll()` | wait on a model or on speech |
-| **Perception lane** (`assemvio-worker`) | `jobs = Worker()` | SAM looks, Spark answers, learn look and learn compile | speak |
-| **Speech lane** (`assemvio-speech`) | `speech = Worker(name="assemvio-speech")` | `speak()`: Piper or SAPI5, one utterance at a time | queue behind SAM |
+| **Perception lane** (`assemvio-worker`) | `jobs = Worker()` | camera checks, model answers, learn look and learn compile | speak |
+| **Speech lane** (`assemvio-speech`) | `speech = Worker(name="assemvio-speech")` | `speak()`: Piper or SAPI5, one utterance at a time | queue behind a check |
 
 Rules (`assemvio/jobs.py`):
 
@@ -31,23 +31,23 @@ sequenceDiagram
     participant P as Perception lane
     participant S as Speech lane
     M->>M: ViewGate.assess(frame): still, markers, no hand
-    M->>P: submit("sam", perceive(frame), step_id, frame_id)
+    M->>P: submit("shape", perceive(frame), step_id, frame_id)
     M->>M: keeps rendering at camera rate
     P-->>M: job done
-    M->>M: poll(): newest "sam" for current step? apply -> verdict
+    M->>M: poll(): newest "shape" for current step? apply -> verdict
     M->>S: submit("speak", words)
     S-->>S: says it; lines arriving meanwhile coalesce
 ```
 
 ## Job kinds
 
-| Kind | Lane | Submitted from | Does | Paid |
-|---|---|---|---|---|
-| `sam` | perception | `Mentor.frame` (`assemvio/mentor.py`) | SAM 3.1 look on a gated frame, then observe + cross-check | yes (budgeted, cached) |
-| `spark` | perception | `Mentor.ask` | Spark answers the worker's question about the last look; never changes the verdict | yes (budgeted, cached) |
-| `learn_look` | perception | `L` key (`assemvio/vision/mentor_view.py`) | `Learner.start`: look at the expert's finished board, SAM vs colour, ask about UNSURE terminals | yes |
-| `learn_compile` | perception | Enter after narration | `Learner.finish`: compile narration (Spark or Glimmer), validate, merge with the look; camera-only plan if compile fails | Spark: yes. Glimmer: no |
-| `speak` | speech | `Mentor._out` | Say one utterance | no (local TTS) |
+| Kind | Lane | Submitted from | Does |
+|---|---|---|---|
+| `shape` | perception | `Mentor.frame` (`assemvio/mentor.py`) | Shape check and colour check on a gated frame, then the cross-check |
+| `answer` | perception | `Mentor.ask` | The local model answers the worker's question about the last look; never changes the verdict |
+| `learn_look` | perception | `L` key (`assemvio/vision/mentor_view.py`) | `Learner.start`: look at the expert's finished board, shape vs colour, ask about UNSURE terminals |
+| `learn_compile` | perception | Enter after narration | `Learner.finish`: compile narration (local model), validate, merge with the look; camera-only plan if compile fails |
+| `speak` | speech | `Mentor._out` | Say one utterance |
 
 Speech specifics (P4b-3): lines queued but not yet started are taken with `take_queued("speak")` and folded
 into the next utterance, so a status line is never dropped. Only a queued instruction for an older step is
@@ -67,7 +67,7 @@ Without a speech worker, `speak` shares the perception lane (the P4 single-lane 
 
 | Event kind | Meaning |
 |---|---|
-| `check` | a frame went to a SAM look |
+| `check` | a frame went to a check |
 | `verdict` | the verifier's state for the step, reason, errors, missing |
 | `speak` | a line handed to the speech lane |
 | `learn` | a learned plan was accepted (step count) |
