@@ -1,7 +1,7 @@
-"""One worker thread + one queue for the slow calls (SAM, Spark, TTS, learn), so the camera loop never waits.
+"""One worker thread + one queue for the slow calls (the shape check, the model, TTS, learn), so the camera loop never waits.
 
     w = Worker()
-    job = w.submit("sam", fn, step_id=2, frame_id="ab12...", on_done=apply)   # returns at once
+    job = w.submit("shape", fn, step_id=2, frame_id="ab12...", on_done=apply)   # returns at once
     w.poll(current_step=2)   # main thread, once per frame: on_done(job) for each finished job that counts
 
 Each job carries job_id (increasing), kind, step_id, frame_id and t_monotonic (when it was submitted), the
@@ -10,11 +10,11 @@ same tags a crosscheck.Look carries. fn runs on the worker; on_done runs on whic
 as job.error, never raised on the worker.
 
 What poll() applies (P4-3): never a cancelled job (cancel() before it starts means it never runs; while it
-runs, it finishes and its result is thrown away: a SAM or Spark call can't be interrupted), only the newest
+runs, it finishes and its result is thrown away: a shape check or a model call can't be interrupted), only the newest
 job of each kind (an older one that finishes later is stale), and only if its step_id is the current step
 (None on either side matches anything). Every finished job is marked polled, applied or not.
 
-Why one thread, not a pool: SAM, Spark and TTS are each one at a time anyway (one camera, one speaker, one
+Why one thread, not a pool: the shape check, the model and TTS are each one at a time anyway (one camera, one speaker, one
 budget ledger), and a single thread keeps pyttsx3 on one thread (its SAPI5 driver is tied to it on Windows).
 submit() never blocks (an unbounded queue), so it is safe from any thread.
 """

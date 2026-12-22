@@ -1,20 +1,13 @@
-"""Run SAM 3.1 on one board photo and score wire zone + color against test_photos/truth.json.
+"""Run the shape check on one board photo and score terminal + colour against test_photos/truth.json.
 
-    python scripts/perceive_photo.py test_photos/01_baseline.png [--prompts wire] [--truth PATH] [--out PNG]
+    python scripts/perceive_photo.py test_photos/01_baseline.png [--truth PATH] [--out PNG]
 
 Photo -> H from the four markers (check_rig._fit) -> warped board at SEG_PX_PER_MM (normalize.warp_board) ->
-paper-normalized (normalize.normalize_paper) -> perceive.segment (one paid call per prompt, cached) -> for
-each wire mask: its terminal, and its color from the median HSV with 6 mm cut off each end
-(observe.classify_color). The result is an observe.Observation; each zone is printed against truth with
-PASS/FAIL, and a debug image shows the wire ends against the block's holes. Exit 0 all PASS, 1 any FAIL,
-2 can't run.
-
-Terminal rule (builder's calls, Oct 28-29): the green terminal block is found by color on the normalized board
-(assemvio/block.py, no SAM call); take the wire end nearest the block's front edge (observe.wire_ends); it
-goes to the block hole nearest it along the block axis, if it lies within REACH_MM (15 mm) in front of the
-front edge. The holes move and turn with the block; the printed paper columns play no part. SAM's "wire"
-mask is the insulation only: it stops where the black shroud starts, ~7 mm in front of the block, so
-requiring the end inside a zone (observe()'s rule) or area overlap finds nothing.
+paper-normalized (normalize.normalize_paper) -> the green block found by colour (assemvio/block.py) -> every
+plugged lead traced out from the block's face (assemvio/shape.py). The strip's place at the face picks the block
+hole nearest it, so the holes move and turn with the block; the printed paper columns play no part. Each terminal
+is printed against truth with PASS/FAIL, and a debug image shows the wire ends against the block's holes.
+Exit 0 all PASS, 1 any FAIL, 2 can't run.
 """
 import argparse
 import json
@@ -28,10 +21,8 @@ sys.path.insert(0, str(ROOT))
 from assemvio import hardware  # noqa: E402
 from assemvio.block import Block, BlockUnsure  # noqa: E402
 from assemvio.board import Board  # noqa: E402
-from assemvio.perceive import PROMPTS, PerceiveError, save_overlay  # noqa: E402
-from assemvio.budget import BudgetExceeded  # noqa: E402
 from assemvio.camera import RigError  # noqa: E402
-from assemvio.vision.photo import SEG_PX_PER_MM, TRUTH, _draw_block, draw_terminal_debug, perceive  # noqa: E402
+from assemvio.vision.photo import SEG_PX_PER_MM, TRUTH, _draw_block, draw_terminal_debug, perceive, save_overlay  # noqa: E402
 from assemvio.vision.rig import DEBUG_DIR, DEFAULT_CONFIG  # noqa: E402
 
 
@@ -39,15 +30,14 @@ def main(argv):
     ap = argparse.ArgumentParser(prog="perceive_photo.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("image")
     ap.add_argument("--config", default=str(DEFAULT_CONFIG), help="board config (default config/board_paper.json)")
-    ap.add_argument("--prompts", nargs="+", default=list(PROMPTS), help="one paid call each (default: all four)")
     ap.add_argument("--truth", default=str(TRUTH))
-    ap.add_argument("--out", help="mask overlay PNG (default debug/<photo>_sam.png)")
+    ap.add_argument("--out", help="traced strips PNG (default debug/<photo>_shape.png)")
     ap.add_argument("--debug-out", help="wire ends vs terminal columns PNG (default debug/<photo>_ends.png)")
     args = ap.parse_args(argv[1:])
 
     name = Path(args.image).name
     truth = json.loads(Path(args.truth).read_text())
-    if name not in truth:                     # checked before any paid call
+    if name not in truth:
         print(f"{name} is not in {args.truth}; add it first")
         return 2
     image = cv2.imread(args.image, cv2.IMREAD_COLOR)
@@ -56,8 +46,8 @@ def main(argv):
         return 2
     board, block = Board.load(args.config), Block.load()
     try:
-        obs, rows, norm, dets, pose = perceive(image, board, args.prompts, block=block)
-    except (RigError, PerceiveError, BudgetExceeded, BlockUnsure) as e:
+        obs, rows, norm, pose = perceive(image, board, block=block)
+    except (RigError, BlockUnsure) as e:
         print(f"FAIL: {e}")
         return 2
 
@@ -65,10 +55,10 @@ def main(argv):
         hsv = "n/a" if r["hsv"] is None else ",".join(f"{v:.0f}" for v in r["hsv"])
         where = ("no end found" if r["end_mm"] is None else
                  f"end ({r['end_mm'][0]:.1f}, {r['end_mm'][1]:.1f}) mm, {r['dist_mm']:.1f} mm from the front edge")
-        print(f"  {r['part']} (score {r['score']:.2f}): terminal {r['zone'] or 'none'}, {where}, median HSV {hsv}")
+        print(f"  {r['part']} (score {r['score']:.2f}): terminal {r['terminal'] or 'none'}, {where}, median HSV {hsv}")
     stem = Path(name).stem
-    out = Path(args.out) if args.out else DEBUG_DIR / f"{stem}_sam.png"
-    save_overlay(_draw_block(norm, pose, block, SEG_PX_PER_MM), dets, out)
+    out = Path(args.out) if args.out else DEBUG_DIR / f"{stem}_shape.png"
+    save_overlay(_draw_block(norm, pose, block, SEG_PX_PER_MM), rows, SEG_PX_PER_MM, out)
     print(f"overlay: {out}")
     debug = Path(args.debug_out) if args.debug_out else DEBUG_DIR / f"{stem}_ends.png"
     debug.parent.mkdir(parents=True, exist_ok=True)

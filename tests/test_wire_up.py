@@ -26,7 +26,7 @@ ESC, ENTER = 27, 13
 
 
 def look(**slots):
-    """SAM and colour agree on these wires."""
+    """shape and colour agree on these wires."""
     o = lambda: Observation({s: Seen(p, 90.0) for s, p in slots.items()}, set())
     return Look(o(), o())
 
@@ -51,7 +51,7 @@ class Session:
     def __init__(self, tmp, looks, learned):
         self.looks, self.said = list(looks), []
         self.mentor = Mentor(PLAN, perceive=lambda frame: self.looks.pop(0), speak=self.said.append)
-        self.learner = Learner(BOARD, look=lambda frame, prompts: learned, speak=self.mentor._out,
+        self.learner = Learner(BOARD, look=lambda frame: learned, speak=self.mentor._out,
                                path=Path(tmp) / "plan_learned.json")
 
     def run(self, keys):

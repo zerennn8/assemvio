@@ -1,11 +1,11 @@
-"""Wires found by colour alone (HSV, no SAM call) on the same normalized frame: SAM's second witness.
+"""Wires found by colour alone (HSV, no shape check) on the same normalized frame: the shape check's second witness.
 
 For each wire colour: pixels of that colour (observe.classify_color's thresholds, per pixel), minus the
 block grown by BLOCK_GROW_MM, inside a band in front of the block (along the block, from just behind its
 front edge out to reach_mm). Each blob of at least MIN_AREA_MM2 is one wire; its point nearest the block's
 front edge (the mean of its own pixels within TIP_MM of
-its nearest one, observe.tip_mean, the same 2 mm SAM's wire ends average) goes through block.assign, the same hole rule SAM's wire ends use. So the two witnesses share the
-geometry and differ in how they find the wire: SAM's mask vs a colour threshold.
+its nearest one, observe.tip_mean, the same 2 mm the shape check's wire ends average) goes through
+block.assign, the same hole rule the shape check uses. So the two witnesses share the geometry and differ in how they find the wire: sharp edges vs a colour threshold.
 
 Black is not a wire colour here: every plug has a black shroud, so a black blob in front of the block is
 not evidence of a black wire. Green is the block's own colour. On slots holding either, or a part that
@@ -23,7 +23,7 @@ HUES = {"red": ((0, 10), (165, 180)), "blue": ((90, 130),), "yellow": ((10, 35),
 # (min S, min V) per colour, stricter than classify_color's (60, 60): under the cyan lamp the paper gains
 # boost red ~1.6x, so black shrouds and print read red or blue at S ~75-80, V ~80-90 (medians over the 10
 # Oct 28 frames). Insulation medians: red S 140 V 156, blue S 137 V 96. Blue V doesn't separate, so blue
-# relies on S. Yellow (Nov 1, 3 real frames, SAM masks, after paper normalization): H 11-20 (median 16), S ~150,
+# relies on S. Yellow (Nov 1, 3 real frames, wire masks, after paper normalization): H 11-20 (median 16), S ~150,
 # V ~240 at the wire end; the old hue range 20-35 never matched. Hue starts at 10 where red (H < 10) stops,
 # so the two don't overlap; the green block is H 43-87. Floors are red's numbers, still under S's 5th percentile
 # (94) and V's minimum (127) of the yellow end pixels. Tune on new light.
@@ -47,7 +47,7 @@ MIN_REACH_MM = 10.0
 CONTINUE_MM = 10.0
 # The end is the mean of the blob's pixels within TIP_MM of the face, not its single nearest pixel: on a slanted
 # wire that pixel sits on one edge, and on oct29_144847 it put red in T3 at 10.8 mm along, 0.1 mm past the T2/T3
-# line. SAM's wire_ends average the same 2 mm. Only the math is shared: each witness passes its own pixels.
+# line. The shape check's wire_ends average the same 2 mm. Only the math is shared: each witness passes its own pixels.
 TIP_MM = 2.0
 
 
@@ -65,7 +65,7 @@ def colour_observation(norm, pose, block, px_per_mm, reach_mm=15.0, gains=None):
     """(Observation, rows) of the wires colour alone can see. rows: {"part", "terminal", "end_mm", "dist_mm",
     "area_mm2"} per blob, for logs.
     gains: the paper-normalization gains for this frame. If any is above normalize.MAX_GAIN the light is too
-    dim for these thresholds and the witness abstains: nothing seen, so SAM's wires become UNSURE."""
+    dim for these thresholds and the witness abstains: nothing seen, so the shape check's wires become UNSURE."""
     if too_dim(gains):
         return Observation({}, set()), []
     hsv = cv2.cvtColor(norm, cv2.COLOR_BGR2HSV)

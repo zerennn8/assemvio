@@ -1,4 +1,4 @@
-"""assemvio/jobs.py: one worker thread + queue for SAM / Spark / TTS / learn, and the mentor on top of it.
+"""assemvio/jobs.py: one worker thread + queue for the shape check / the model / TTS / learn, and the mentor on top of it.
 
 No camera, no API: jobs are fakes held on threading.Events, so "the camera loop never blocks" is a timing
 fact the test can check (a held job, a frame() that returns at once).
@@ -36,9 +36,9 @@ class WorkerTests(unittest.TestCase):
 
     def test_a_job_runs_on_the_worker_thread_and_its_result_is_applied_by_poll(self):
         seen = []
-        job = self.w.submit("sam", lambda: threading.current_thread().name, step_id=1, frame_id="abc",
+        job = self.w.submit("shape", lambda: threading.current_thread().name, step_id=1, frame_id="abc",
                             on_done=lambda j: seen.append((j.result, threading.current_thread().name)))
-        self.assertEqual((job.kind, job.step_id, job.frame_id), ("sam", 1, "abc"))
+        self.assertEqual((job.kind, job.step_id, job.frame_id), ("shape", 1, "abc"))
         self.assertIsInstance(job.t_monotonic, float)
         self.assertTrue(self.w.drain(2.0))
         self.assertEqual(seen, [])   # nothing is applied until the main thread polls
@@ -47,10 +47,10 @@ class WorkerTests(unittest.TestCase):
 
     def test_submit_never_waits_for_a_running_job(self):
         hold = threading.Event()
-        self.w.submit("sam", hold.wait)
+        self.w.submit("shape", hold.wait)
         t0 = time.perf_counter()
         for _ in range(5):
-            self.w.submit("spark", lambda: None)
+            self.w.submit("answer", lambda: None)
         self.assertLess(time.perf_counter() - t0, 0.05)
         self.assertTrue(self.w.busy())
         hold.set()
@@ -74,7 +74,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_an_exception_is_handed_to_on_done_not_raised(self):
         got = []
-        self.w.submit("sam", lambda: 1 / 0, on_done=lambda j: got.append(type(j.error)))
+        self.w.submit("shape", lambda: 1 / 0, on_done=lambda j: got.append(type(j.error)))
         self.w.drain(2.0)
         self.w.poll()
         self.assertEqual(got, [ZeroDivisionError])
@@ -103,7 +103,7 @@ class AsyncMentorTests(unittest.TestCase):
         self.w.poll(current_step=m.step.id)
         self.assertTrue(self.w.drain(3.0))   # the speech that poll queued
 
-    def test_frame_returns_at_once_while_sam_runs_and_the_verdict_lands_on_poll(self):
+    def test_frame_returns_at_once_while_shape_runs_and_the_verdict_lands_on_poll(self):
         hold = threading.Event()
         m = self.make(lambda f: (hold.wait(), look(T2="red wire"))[1])
         m.key("n")
@@ -117,7 +117,7 @@ class AsyncMentorTests(unittest.TestCase):
         self.assertEqual(m.k, 1)   # step 1 passed, step 2 begun
         self.assertTrue(self.said[-1].endswith("Blue wire into terminal 3."))   # with "Step 1 done." (P4b-3)
 
-    def test_one_sam_job_per_n_press(self):
+    def test_one_shape_job_per_n_press(self):
         calls = []
         m = self.make(lambda f: (calls.append(1), look())[1])
         m.key("n")
@@ -143,7 +143,7 @@ class AsyncMentorTests(unittest.TestCase):
         self.settle(m)
         self.assertEqual(self.said[-1], "I couldn't check that. Press n to try again.")
 
-    def test_ask_runs_spark_off_the_loop_and_speaks_the_answer(self):
+    def test_ask_runs_the_model_off_the_loop_and_speaks_the_answer(self):
         hold = threading.Event()
         m = self.make(lambda f: look(), answer=lambda q, c, crop=None: (hold.wait(), "Terminal 2.")[1])
         t0 = time.perf_counter()
@@ -238,10 +238,10 @@ class ApplyRuleTests(unittest.TestCase):
 
     def test_a_job_cancelled_before_it_starts_never_runs(self):
         hold, ran = threading.Event(), []
-        self.sub("sam", hold.wait)
-        job = self.sub("spark", lambda: ran.append(1))
+        self.sub("shape", hold.wait)
+        job = self.sub("answer", lambda: ran.append(1))
         self.w.cancel(job.job_id)
-        self.assertFalse(self.w.busy(("spark",)))
+        self.assertFalse(self.w.busy(("answer",)))
         hold.set()
         self.finish()
         self.assertEqual(ran, [])
@@ -250,7 +250,7 @@ class ApplyRuleTests(unittest.TestCase):
 
     def test_a_job_cancelled_while_running_has_its_result_discarded(self):
         started, hold = threading.Event(), threading.Event()
-        job = self.sub("sam", lambda: (started.set(), hold.wait()))
+        job = self.sub("shape", lambda: (started.set(), hold.wait()))
         started.wait(1.0)
         self.w.cancel(job.job_id)
         hold.set()
@@ -259,24 +259,24 @@ class ApplyRuleTests(unittest.TestCase):
 
     def test_cancel_kinds_cancels_every_queued_or_running_job_of_those_kinds(self):
         hold = threading.Event()
-        a, b, c = self.sub("sam", hold.wait), self.sub("spark"), self.sub("speak")
-        self.assertEqual(self.w.cancel_kinds(("sam", "spark")), [a.job_id, b.job_id])
+        a, b, c = self.sub("shape", hold.wait), self.sub("answer"), self.sub("speak")
+        self.assertEqual(self.w.cancel_kinds(("shape", "answer")), [a.job_id, b.job_id])
         hold.set()
         self.finish()
         self.assertEqual(self.applied, [c.job_id])
 
     def test_only_the_newest_job_of_a_kind_is_applied(self):
         hold = threading.Event()
-        old = self.sub("spark", hold.wait)
-        new = self.sub("spark")
-        other = self.sub("sam")
+        old = self.sub("answer", hold.wait)
+        new = self.sub("answer")
+        other = self.sub("shape")
         hold.set()
         self.finish()
         self.assertEqual(self.applied, [new.job_id, other.job_id])
         self.assertTrue(old.polled)
 
     def test_a_result_for_another_step_is_dropped(self):
-        self.sub("sam", step_id=1)
+        self.sub("shape", step_id=1)
         self.finish(current_step=2)
         self.assertEqual(self.applied, [])
 
@@ -287,7 +287,7 @@ class ApplyRuleTests(unittest.TestCase):
 
 
 class CancelTests(unittest.TestCase):
-    def test_mentor_cancel_discards_the_sam_job_and_n_checks_again(self):
+    def test_mentor_cancel_discards_the_shape_job_and_n_checks_again(self):
         w = Worker()
         self.addCleanup(w.stop)
         hold, said = threading.Event(), []
@@ -310,7 +310,7 @@ class CancelTests(unittest.TestCase):
         w.poll(current_step=m.step.id)
         self.assertEqual(m.k, 1)
 
-    def test_a_dropped_sam_job_does_not_leave_the_mentor_waiting(self):
+    def test_a_dropped_shape_job_does_not_leave_the_mentor_waiting(self):
         w = Worker()
         self.addCleanup(w.stop)
         m = Mentor(PLAN, perceive=lambda f: look(), speak=lambda t: None, jobs=w)
@@ -380,17 +380,17 @@ class SpeakQueueTests(unittest.TestCase):
 
     def test_replacing_speech_leaves_other_kinds_queued(self):
         hold, ran = threading.Event(), []
-        self.w.submit("sam", hold.wait)
-        self.w.submit("spark", lambda: ran.append("spark"))
+        self.w.submit("shape", hold.wait)
+        self.w.submit("answer", lambda: ran.append("answer"))
         self.w.submit("speak", lambda: ran.append("speak"), replace_queued=True)
         hold.set()
         self.w.drain(2.0)
-        self.assertEqual(ran, ["spark", "speak"])
+        self.assertEqual(ran, ["answer", "speak"])
 
     def test_the_mentor_coalesces_its_words_when_the_worker_is_busy(self):
         # P4-4 said only the latest words; P4b-3 (builder, Oct 30): never drop a status line, coalesce.
         hold, said = threading.Event(), []
-        self.w.submit("sam", hold.wait)   # the worker is busy: the start message waits in the queue
+        self.w.submit("shape", hold.wait)   # the worker is busy: the start message waits in the queue
         m = Mentor(PLAN, perceive=lambda f: look(), speak=said.append, jobs=self.w)
         m.start()
         m.key("r")   # the same instruction again: said once, not twice
@@ -502,22 +502,22 @@ class LearnTypingTests(unittest.TestCase):
 
 
 class SpeechLaneTests(unittest.TestCase):
-    """P4b-2: speech has its own worker thread + queue; SAM, Spark and learn stay on the perception lane."""
+    """P4b-2: speech has its own worker thread + queue; the shape check, the model and learn stay on the perception lane."""
 
     def setUp(self):
         self.perception, self.speech = Worker(), Worker(name="assemvio-speech")
         self.addCleanup(self.perception.stop)
         self.addCleanup(self.speech.stop)
 
-    def test_speech_starts_within_100_ms_while_a_3_s_sam_job_runs(self):
-        sam_started, hold, spoke = threading.Event(), threading.Event(), {}
+    def test_speech_starts_within_100_ms_while_a_3_s_shape_job_runs(self):
+        shape_started, hold, spoke = threading.Event(), threading.Event(), {}
         self.addCleanup(hold.set)
 
-        def sam(frame):
-            sam_started.set()
+        def shape(frame):
+            shape_started.set()
             hold.wait(3.0)
             return look(T2="red wire")
-        m = Mentor(PLAN, perceive=sam, speak=lambda t: spoke.setdefault(t, (time.perf_counter(),
+        m = Mentor(PLAN, perceive=shape, speak=lambda t: spoke.setdefault(t, (time.perf_counter(),
                                                                          threading.current_thread().name)),
                    jobs=self.perception, speech=self.speech)
         m.start()
@@ -525,20 +525,20 @@ class SpeechLaneTests(unittest.TestCase):
         spoke.clear()
         m.key("n")
         m.frame(FRAME, READY)
-        self.assertTrue(sam_started.wait(1.0))
+        self.assertTrue(shape_started.wait(1.0))
         self.speech.drain(2.0)   # PL-1: n says "Checking." first
         spoke.clear()
         t0 = time.perf_counter()
-        m.key("r")   # repeat the instruction while SAM is busy
+        m.key("r")   # repeat the instruction while the shape check is busy
         deadline = time.perf_counter() + 1.0
         while len(spoke) < 1 and time.perf_counter() < deadline:
             time.sleep(0.005)
         when, thread = spoke["Red wire into terminal 2."]
         self.assertEqual(thread, "assemvio-speech")
-        self.assertFalse(hold.is_set())   # SAM still running
+        self.assertFalse(hold.is_set())   # the shape check still running
         self.assertLess(max(0.0, when - t0) * 1000, 100)
 
-    def test_sam_spark_and_learn_stay_on_the_perception_lane(self):
+    def test_shape_answer_and_learn_stay_on_the_perception_lane(self):
         names = []
         rec = lambda: names.append(threading.current_thread().name)
         m = Mentor(PLAN, perceive=lambda f: (rec(), look())[1], speak=lambda t: None,

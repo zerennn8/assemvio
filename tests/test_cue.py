@@ -1,4 +1,4 @@
-"""assemvio/voice/cue.py: the short tick that marks a SAM look, played without blocking."""
+"""assemvio/voice/cue.py: the short tick that marks a shape look, played without blocking."""
 import unittest
 
 import numpy as np
@@ -22,7 +22,7 @@ class TickTests(unittest.TestCase):
 
     def test_tick_returns_before_a_slow_player_is_done(self):
         # sounddevice.play takes ~0.35 s (1.4 s the first time) to open its stream before returning, measured
-        # on this machine; the SAM call must not wait for that.
+        # on this machine; the shape check must not wait for that.
         import threading
         import time
         done = threading.Event()

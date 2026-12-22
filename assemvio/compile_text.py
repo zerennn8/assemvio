@@ -1,12 +1,12 @@
 """Expert narration -> plan JSON in plan_example.json's format, schema-checked, then Plan.from_dict-checked.
 
-    compile_plan(narration, board, ask=spark.ask) -> {"steps": [...]}
+    compile_plan(narration, board, ask=local_llm.ask) -> {"steps": [...]}
 
 The model only turns words into the plan structure; code then checks it (check_schema: types, required keys,
 verification values) and validates it against the board (Plan.from_dict: known slots, no slot filled twice),
 and writes it in canonical form (key order, ids 1..n). Nothing the model returns drives anything until it
-has passed both. `ask` is any callable with spark.ask's signature (messages, image=None, json_schema=None)
-returning an object with .data (parsed JSON) or .text, so a local Muse Glimmer can replace Spark here.
+has passed both. `ask` is any callable with local_llm.ask's signature (messages, image=None, json_schema=None)
+returning an object with .data (parsed JSON) or .text, so another model can stand in here.
 
 Not the same as compile.compile_plan, which builds a plan from the geometry seen at each "next" mark; the two
 meet later (narration words + geometry placements).
@@ -81,8 +81,7 @@ def _canonical(d):
 def compile_plan(narration, board, ask=None):
     """Plan dict for the narration, or CompileError / PlanError if the model's answer doesn't hold up."""
     if ask is None:
-        from .glimmer import compiler_ask
-        ask = compiler_ask()   # ASSEMVIO_COMPILER=glimmer|spark, default spark
+        from .local_llm import ask
     slots = ", ".join(sorted(hardware.TERMINALS, key=lambda s: (len(s), s)))
     user = f"Board slots: {slots}.\nNarration: {narration}"
     reply = ask([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],

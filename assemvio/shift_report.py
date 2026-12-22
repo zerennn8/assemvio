@@ -1,13 +1,13 @@
-"""End-of-shift summary from the event log: code computes every number, one Muse Spark call writes prose.
+"""End-of-shift summary from the event log: code computes every number, one language-model call writes prose.
 
 Event log: JSONL, one event per line, t in seconds (the mentor doesn't write this yet; wiring is next):
     {"t": 0,  "event": "step_start", "step": 1}
     {"t": 12, "event": "check", "step": 1, "state": "FAIL", "errors": [Verdict.errors...], "missing": ["T2"]}
     {"t": 30, "event": "step_done", "step": 1}
 
-Numbers (all here, none from Spark): steps done; mistakes caught (FAIL checks, a FAIL repeating the same
+Numbers (all here, none from the model): steps done; mistakes caught (FAIL checks, a FAIL repeating the same
 errors on the same step counted once); mean time per step id, start to done; most-missed slot (the slot named
-most often in caught mistakes); total time. Spark gets them as JSON and may add at most two sentences. Its text
+most often in caught mistakes); total time. The model gets them as JSON and may add at most two sentences. Its text
 goes through two guards: any sentence with a number (digits or a spelled-out one to twenty) that isn't in the
 stats is dropped, then answer.guard drops terminal/part claims the log doesn't support. A failed call leaves
 the numbers alone. The whole report is at most MAX_LINES lines.
@@ -140,9 +140,9 @@ def prose(s, ask):
 
 
 def shift_report(events, ask=None):
-    """The report text. ask: spark.ask (one call) or a fake."""
+    """The report text. ask: local_llm.ask (one call) or a fake."""
     if ask is None:
-        from .spark import ask
+        from .local_llm import ask
     s = stats(events)
     lines = ["Shift report", ""] + _numbers_lines(s)
     words = prose(s, ask)
@@ -157,7 +157,7 @@ VERDICT_COUNTS = ("PASS", "FAIL", "UNSURE")
 
 
 def _session_stats(evs):
-    """Numbers for one session's events: code only, no Spark. UNKNOWN counts as UNSURE (neither is a pass);
+    """Numbers for one session's events: code only, no model. UNKNOWN counts as UNSURE (neither is a pass);
     VERIFYING and INCOMPLETE are in-progress states, not counted. Time per step: first event on the step id to
     its last verdict, in t_monotonic seconds. A FAIL repeating the step's previous verdict's errors is one
     mistake, as in _mistakes."""
@@ -206,7 +206,7 @@ def format_event_stats(per_session):
 
 
 def main(argv=None):
-    """python -m assemvio.shift_report logs/events.jsonl: the numbers per session, no Spark call."""
+    """python -m assemvio.shift_report logs/events.jsonl: the numbers per session, no model call."""
     import sys
     from .events import read_events
     args = sys.argv[1:] if argv is None else argv

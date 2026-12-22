@@ -1,4 +1,4 @@
-"""assemvio/answer.py: Spark explains what the verifier decided; a guard keeps it to what was seen or planned."""
+"""assemvio/answer.py: the model explains what the verifier decided; a guard keeps it to what was seen or planned."""
 import json
 import unittest
 from types import SimpleNamespace
@@ -11,7 +11,7 @@ from assemvio.budget import BudgetExceeded
 from assemvio.crosscheck import Look
 from assemvio.observe import Observation, Seen
 from assemvio.plan import Placement, Step
-from assemvio.spark import SparkError
+from assemvio.local_llm import LocalModelError
 from assemvio.verifier import Verdict
 
 STEP = Step(2, "Blue wire into terminal 4.", {"T4": Placement("blue wire")}, "visual")
@@ -49,7 +49,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard(text, CTX), text)
 
     def test_every_block_terminal_is_nameable(self):
-        # Builder, Oct 29: T1-T8 (config/terminal_block.json) can always be named; Spark reads them off the crop.
+        # Builder, Oct 29: T1-T8 (config/terminal_block.json) can always be named; the model reads them off the crop.
         self.assertEqual(guard("The terminal block is green from terminal 1 to terminal 8.", CTX),
                          "The terminal block is green from terminal 1 to terminal 8.")
         self.assertEqual(guard("T5 is empty.", CTX), "T5 is empty.")
@@ -129,8 +129,8 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(answer("q", CTX, ask=FakeAsk("The block is green. It goes in terminal 9.")),
                          "The block is green.")
 
-    def test_spark_failure_or_no_budget_is_not_sure(self):
-        self.assertEqual(answer("q", CTX, ask=FakeAsk(error=SparkError("HTTP 500"))), NOT_SURE)
+    def test_model_failure_or_no_budget_is_not_sure(self):
+        self.assertEqual(answer("q", CTX, ask=FakeAsk(error=LocalModelError("HTTP 500"))), NOT_SURE)
         self.assertEqual(answer("q", CTX, ask=FakeAsk(error=BudgetExceeded("30 of 30"))), NOT_SURE)
 
 
@@ -141,7 +141,7 @@ LOOK1 = Look(obs(T2="blue wire"), obs(T2="blue wire"))
 
 
 class ExpectedVsObservedTests(unittest.TestCase):
-    """P2-3: the plan ("expected") and what the witnesses saw ("observed") reach Spark as separate keys."""
+    """P2-3: the plan ("expected") and what the witnesses saw ("observed") reach the model as separate keys."""
 
     def test_expected_and_observed_are_separate_and_never_merged(self):
         ctx = build_context(STEP, EXPECTED, Look(obs(), obs()), VERDICT)

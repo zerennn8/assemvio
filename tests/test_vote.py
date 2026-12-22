@@ -1,5 +1,5 @@
-"""The vote: when SAM and colour disagree on a terminal, 3 fresh frames each get the full check and each
-terminal goes by majority. Fakes only: no camera, no SAM, no Spark."""
+"""The vote: when shape and colour disagree on a terminal, 3 fresh frames each get the full check and each
+terminal goes by majority. Fakes only: no camera, no shape check, no model."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,7 +14,7 @@ from assemvio.mentor import Mentor, View
 from tests.test_mentor import BOARD, PLAN, READY, FakePerceive, Clock, look, split
 
 NOT_READY = View(False, "hand in view")
-DISAGREE_T2 = split({"T2": "red wire"}, {})          # SAM sees the red wire, colour sees nothing
+DISAGREE_T2 = split({"T2": "red wire"}, {})          # the shape check sees the red wire, colour sees nothing
 PASS_ = look(T2="red wire")
 FAIL_ = look(T2="blue wire")
 UNSURE_ = split({"T2": "red wire"}, {"T2": "blue wire"})
@@ -42,7 +42,7 @@ class VoteTests(unittest.TestCase):
         self.frames(m, **kw)
 
     def said(self):
-        return [e for e in self.events if e not in ("SAM", "TICK")]
+        return [e for e in self.events if e not in ("the shape check", "TICK")]
 
     def test_two_of_three_pass_is_a_pass(self):
         m = self.make(DISAGREE_T2, PASS_, UNSURE_, PASS_)
@@ -65,7 +65,7 @@ class VoteTests(unittest.TestCase):
         self.assertEqual(self.said()[-1], "Terminal 2 needs the red wire.")
 
     def test_the_budget_refusing_mid_vote_is_unsure(self):
-        m = self.make(DISAGREE_T2, PASS_, BudgetExceeded("SAM calls used up"))
+        m = self.make(DISAGREE_T2, PASS_, BudgetExceeded("shape check used up"))
         self.press_n(m)
         self.assertEqual(m.last.state, "UNSURE")
         self.assertEqual(m.k, 0)
@@ -98,7 +98,7 @@ class VoteTests(unittest.TestCase):
         self.assertEqual(len(self.stamps), 4)
         self.assertTrue(all(g >= 0.3 - 1e-9 for g in gaps), gaps)
 
-    def test_colour_alone_or_sam_alone_never_passes(self):
+    def test_colour_alone_or_shape_alone_never_passes(self):
         for only in (split({"T2": "red wire"}, {}), split({}, {"T2": "red wire"})):
             with self.subTest(only=only):
                 m = self.make(only, only, only, only)
@@ -169,7 +169,7 @@ class SlotResultTests(unittest.TestCase):
 
 
 def ends(look_, **by_witness):
-    """look_ with wire ends: ends(look, sam=[("red wire", (72, 115))], colour=[...])."""
+    """look_ with wire ends: ends(look, shape=[("red wire", (72, 115))], colour=[...])."""
     return replace(look_, ends=tuple((w, part, xy) for w, rows in by_witness.items() for part, xy in rows))
 
 
@@ -183,8 +183,8 @@ class SceneStabilityTests(unittest.TestCase):
         return t, m
 
     def test_one_wire_moving_3_mm_between_frames_is_unsure(self):
-        at = lambda x: ends(PASS_, sam=[("red wire", (x, 115.0))], colour=[("red wire", (x, 123.0))])
-        t, m = self.vote(ends(DISAGREE_T2, sam=[("red wire", (72.0, 115.0))]), at(72.0), at(75.0), at(75.0))
+        at = lambda x: ends(PASS_, shape=[("red wire", (x, 115.0))], colour=[("red wire", (x, 123.0))])
+        t, m = self.vote(ends(DISAGREE_T2, shape=[("red wire", (72.0, 115.0))]), at(72.0), at(75.0), at(75.0))
         self.assertEqual(m.last.state, "UNSURE")
         self.assertIn("scene changed during check", m.last.reason)
         self.assertEqual(m.k, 0)
@@ -192,8 +192,8 @@ class SceneStabilityTests(unittest.TestCase):
         self.assertEqual(m.status, f"step 1: UNSURE ({m.last.reason})")   # on screen
 
     def test_a_wire_inside_1_5_mm_is_the_same_wire(self):
-        at = lambda x: ends(PASS_, sam=[("red wire", (x, 115.0))], colour=[("red wire", (x, 123.0))])
-        _, m = self.vote(ends(DISAGREE_T2, sam=[("red wire", (72.0, 115.0))]), at(72.4), at(73.2), at(72.9))
+        at = lambda x: ends(PASS_, shape=[("red wire", (x, 115.0))], colour=[("red wire", (x, 123.0))])
+        _, m = self.vote(ends(DISAGREE_T2, shape=[("red wire", (72.0, 115.0))]), at(72.4), at(73.2), at(72.9))
         self.assertEqual(m.k, 1)
 
     def test_a_terminal_that_becomes_occupied_mid_vote_is_unsure(self):
@@ -220,8 +220,8 @@ class SceneStabilityTests(unittest.TestCase):
         self.assertIn("scene changed during check", final["reason"])
 
     def test_three_stable_identical_frames_take_the_normal_majority(self):
-        same = ends(PASS_, sam=[("red wire", (72.0, 115.0))], colour=[("red wire", (71.0, 123.0))])
-        _, m = self.vote(ends(DISAGREE_T2, sam=[("red wire", (72.0, 115.0))]), same, same, same)
+        same = ends(PASS_, shape=[("red wire", (72.0, 115.0))], colour=[("red wire", (71.0, 123.0))])
+        _, m = self.vote(ends(DISAGREE_T2, shape=[("red wire", (72.0, 115.0))]), same, same, same)
         self.assertEqual(m.k, 1)
 
     def test_the_hard_rule_a_pass_needs_two_frames_that_are_wholly_pass(self):
@@ -248,11 +248,11 @@ class RecordedScene144601Tests(unittest.TestCase):
     blue wire in T3 was taken away between 144603 and 144703, 62 s on."""
     def frames(self):
         return [
-            ends(split({"T2": "red wire", "T3": "blue wire"}, {}), sam=[("red wire", (71.9, 115.6)), ("blue wire", (77.2, 122.0))]),
-            ends(look(T2="red wire", T3="blue wire"), sam=[("red wire", (72.3, 115.3)), ("blue wire", (77.9, 115.8))],
+            ends(split({"T2": "red wire", "T3": "blue wire"}, {}), shape=[("red wire", (71.9, 115.6)), ("blue wire", (77.2, 122.0))]),
+            ends(look(T2="red wire", T3="blue wire"), shape=[("red wire", (72.3, 115.3)), ("blue wire", (77.9, 115.8))],
                  colour=[("red wire", (71.3, 123.0)), ("blue wire", (77.4, 123.3))]),
-            ends(look(T2="red wire"), sam=[("red wire", (72.5, 115.1))], colour=[("red wire", (71.2, 123.8))]),
-            ends(look(T2="red wire"), sam=[("red wire", (72.8, 115.1))], colour=[("red wire", (70.9, 124.3))]),
+            ends(look(T2="red wire"), shape=[("red wire", (72.5, 115.1))], colour=[("red wire", (71.2, 123.8))]),
+            ends(look(T2="red wire"), shape=[("red wire", (72.8, 115.1))], colour=[("red wire", (70.9, 124.3))]),
         ]
 
     def test_never_a_pass(self):
@@ -278,36 +278,32 @@ SAVED = {   # frame -> old result (PASS / FAIL / INCOMPLETE never disagreed, so 
 
 @unittest.skipUnless((FRAMES / next(iter(SAVED))).exists(), "frames/ (gitignored) not on this machine")
 class SavedFrameRegressionTests(unittest.TestCase):
-    """Saved frames, SAM from cache/sam (budget forced to 0: a miss is refused), colour from the frame. Run
+    """Saved frames, the shape check from cache/shape (budget forced to 0: a miss is refused), colour from the frame. Run
     scripts/vote_regression.py for all of them and the count of disagreements the vote changed."""
 
     def test_frames_that_never_disagreed_keep_their_verdict(self):
-        from unittest import mock
         from scripts import vote_regression as vr
         board, block = vr.Board.load(vr.ROOT / "config" / "board_paper.json"), vr.Block.load()
         plan = vr.Plan.load(vr.ROOT / "config" / "plan_demo.json", board)
-        with mock.patch.dict("os.environ", {"MAX_API_CALLS": "0", "ASSEMVIO_SAM_MAX": "0"}):
-            for name, old in SAVED.items():
-                with self.subTest(name):
-                    look_ = vr.read_look(FRAMES / name, board, block)
-                    if look_ is None:
-                        self.skipTest("no cached SAM answer for this frame")
-                    k = int(name.rsplit("step", 1)[1][:-4]) - 1
-                    self.assertEqual(vr.run(plan, k, [look_], vote=False)[1], old)
-                    self.assertEqual(vr.run(plan, k, [look_], vote=True), (old, old, 0))   # no extra looks
+        for name, old in SAVED.items():
+            with self.subTest(name):
+                look_ = vr.read_look(FRAMES / name, board, block)
+                if look_ is None:
+                    self.skipTest("the board or block can't be placed for this frame")
+                k = int(name.rsplit("step", 1)[1][:-4]) - 1
+                self.assertEqual(vr.run(plan, k, [look_], vote=False)[1], old)
+                self.assertEqual(vr.run(plan, k, [look_], vote=True), (old, old, 0))   # no extra looks
 
     def test_144601_and_the_frames_the_replay_used_are_never_a_pass(self):
         """Truth: NOT PASS (the wire is not in the planned terminal, by eye). Fails if the vote ever passes it."""
-        from unittest import mock
         from scripts import vote_regression as vr
         names = ["mentor_20261029-144601_step1.png", "mentor_20261029-144603_step1.png",
                  "mentor_20261029-144703_step1.png", "mentor_20261029-144717_step1.png"]
         board, block = vr.Board.load(vr.ROOT / "config" / "board_paper.json"), vr.Block.load()
         plan = vr.Plan.load(vr.ROOT / "config" / "plan_demo.json", board)
-        with mock.patch.dict("os.environ", {"MAX_API_CALLS": "0", "ASSEMVIO_SAM_MAX": "0"}):
-            looks = [vr.read_look(FRAMES / n, board, block) for n in names]
+        looks = [vr.read_look(FRAMES / n, board, block) for n in names]
         if None in looks:
-            self.skipTest("no cached SAM answer for these frames")
+            self.skipTest("the board or block can't be placed for these frames")
         self.assertTrue(all(look_.ends for look_ in looks))   # the guard has positions to compare
         for fresh, label in ((looks[1:], "next"), ([looks[0]] * 3, "same"), (looks[1:2] * 3, "second x3")):
             with self.subTest(label):

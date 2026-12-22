@@ -1,13 +1,12 @@
-"""scripts/compile_once.py with a fake Ollama response only: no Ollama, no model, no Spark, no camera."""
+"""scripts/compile_once.py with a fake Ollama response only: no Ollama, no model, no model, no camera."""
 import io
 import json
-import os
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest import mock
 
-from assemvio import glimmer
+from assemvio import local_llm
 from scripts import compile_once
 
 GOOD = {"steps": [
@@ -31,9 +30,8 @@ class FakePost:
 class CompileOnceTests(unittest.TestCase):
     def run_main(self, post):
         out = io.StringIO()
-        # the real requests.post must never be reached, and Spark's key must not matter
-        with mock.patch.dict(os.environ, {"ASSEMVIO_COMPILER": "spark"}), \
-                mock.patch("requests.post", side_effect=AssertionError("real HTTP call")), \
+        # the real requests.post must never be reached
+        with mock.patch("requests.post", side_effect=AssertionError("real HTTP call")), \
                 redirect_stdout(out):
             code = compile_once.main([], post=post)
         return code, out.getvalue()
@@ -42,7 +40,7 @@ class CompileOnceTests(unittest.TestCase):
         post = FakePost(json.dumps(GOOD))
         code, text = self.run_main(post)
         self.assertEqual(code, 0, text)
-        self.assertIn(glimmer.DEFAULT_MODEL, text)
+        self.assertIn(local_llm.DEFAULT_MODEL, text)
         self.assertIn("5.0 tok/s", text)
         self.assertIn("wall", text)
         self.assertIn("Red wire into terminal 2.", text)
@@ -50,11 +48,6 @@ class CompileOnceTests(unittest.TestCase):
         self.assertEqual(len(post.calls), 1)   # one local call
         user = post.calls[0]["messages"][1]["content"]
         self.assertIn("red into terminal 2 first, it's power. then blue into terminal 3, ground.", user)
-
-    def test_the_script_forces_glimmer_whatever_the_shell_says(self):
-        post = FakePost(json.dumps(GOOD))
-        self.run_main(post)   # ASSEMVIO_COMPILER=spark in the shell; a Spark call would hit the assertion above
-        self.assertEqual(len(post.calls), 1)
 
     def test_a_plan_that_fails_validation_exits_1(self):
         bad = {"steps": [{"id": 1, "instruction": "x", "verification": "visual",

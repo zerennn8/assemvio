@@ -1,6 +1,6 @@
 """eval/blind_eval_template.csv and its dry run through scripts/blind_eval.py summary --round-logs.
 
-Synthetic events only: no camera, no SAM, no Spark. The synthetic logs follow the Nov 2 schedule (rounds A-E).
+Synthetic events only: no camera, no shape check, no model. The synthetic logs follow the Nov 2 schedule (rounds A-E).
 A row joins the verdict event with the same position in its round's log file: order, not wall time."""
 import csv
 import io

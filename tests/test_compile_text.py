@@ -15,7 +15,7 @@ DEMO = json.loads((ROOT / "config" / "plan_demo.json").read_text())
 
 
 class FakeAsk:
-    """Stands in for spark.ask (or a local Muse Glimmer): returns `data` as the structured reply."""
+    """Stands in for local_llm.ask (or a local the local model): returns `data` as the structured reply."""
 
     def __init__(self, data):
         self.data, self.calls = data, []

@@ -1,12 +1,10 @@
-"""Muse Spark check: 1 compile + 4 questions on 01_baseline (the overnight Oct 29 run + an image check).
+"""Local language model check: 1 compile + 4 questions on 01_baseline, through the real Ollama.
 
-    python scripts/spark_check.py --max-calls N
+    python scripts/llm_check.py [--colour-ab]
 
-N is Spark's daily cap for this run (cache/spark/calls.json counts per calendar day, so N must cover calls
-already spent today; on Oct 29 the overnight run spent 4). SAM is switched off (MAX_API_CALLS=0 for this
-process): 01_baseline's SAM masks come from the cache, and a cache miss is refused, not paid for.
-Questions are asked against a plan whose step 2 expects blue in T4 (the photo has it in T3), so the verifier
-says FAIL before Spark is asked anything. Repeating a request that already got an answer costs nothing.
+Run it once after installing or changing the model (docs/LOCAL_MODEL.md). Questions are asked against a plan
+whose step 2 expects blue in T4 (the photo has it in T3), so the verifier says FAIL before the model is asked
+anything. Everything runs on this computer. Exit 0 = every pass check held, 1 = one did not.
 """
 import argparse
 import json
@@ -17,13 +15,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from assemvio.vision.spark_check import (BLOCK_COLOUR, NARRATION, QUESTIONS, Q_PLAN, colour_ab,  # noqa: E402
-                                         colour_absent, sam_off)
+from assemvio.vision.llm_check import (BLOCK_COLOUR, NARRATION, QUESTIONS, Q_PLAN, colour_ab,  # noqa: E402
+                                         colour_absent)
 
 
 def parse(argv):
-    ap = argparse.ArgumentParser(prog="spark_check.py", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--max-calls", type=int, required=True, help="Spark daily cap for this run (no default)")
+    ap = argparse.ArgumentParser(prog="llm_check.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--colour-ab", action="store_true",
                     help="only the block-colour question, with and without the image (2 calls)")
     return ap.parse_args(argv)
@@ -31,7 +28,6 @@ def parse(argv):
 
 def main(argv):
     args = parse(argv[1:])
-    sam_off()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     import cv2
     from assemvio.answer import answer, build_context
@@ -42,21 +38,22 @@ def main(argv):
     from assemvio.crosscheck import Look
     from assemvio.mentor import Mentor, View
     from assemvio.plan import Plan
-    from assemvio.spark import SparkClient
+    from assemvio.local_llm import LocalModel
     from assemvio.vision.photo import SEG_PX_PER_MM, answer_crop, perceive
 
     board, block = Board.load(ROOT / "config" / "board_paper.json"), Block.load()
-    client = SparkClient(max_calls=args.max_calls)
-    print(f"Spark ledger today: {client.budget.used}/{client.budget.max_calls}")
+    client = LocalModel()
+    print(f"model: {client.model}")
     replies = []
 
     def ask(messages, image=None, json_schema=None):
-        r = client.ask(messages, image=image, json_schema=json_schema)
+        r = client(messages, image=image, json_schema=json_schema)
         r.with_image = image is not None
         replies.append(r)
         return r
 
     print("\n== compile")
+    plan = None
     try:
         if args.colour_ab:
             print("(skipped: --colour-ab)")
@@ -71,7 +68,7 @@ def main(argv):
     img = cv2.imread(str(ROOT / "test_photos" / "01_baseline.png"))
 
     def look(frame):
-        obs, _, norm, _, pose = perceive(frame, board, ["wire"], block=block)
+        obs, _, norm, pose = perceive(frame, board, block=block)
         return Look(obs, colour_observation(norm, pose, block, SEG_PX_PER_MM)[0],
                     answer_crop(norm, pose, block, SEG_PX_PER_MM))
 
@@ -86,47 +83,44 @@ def main(argv):
     expected = {s: p.part for s, p in m.plan.expected_after(m.k).items()}
     context = build_context(m.step, expected, m.last_look, m.last)
     absent = colour_absent(context, BLOCK_COLOUR)
-    print(f"block colour {BLOCK_COLOUR!r} in the JSON Spark gets: {'absent' if absent else 'PRESENT (check invalid)'}")
+    print(f"block colour {BLOCK_COLOUR!r} in the JSON the model gets: {'absent' if absent else 'PRESENT (check invalid)'}")
     if args.colour_ab:
         rows = colour_ab(context, m.last_look.crop, ask)
         print(f"\n== colour A/B: {QUESTIONS[3]!r}")
         for row in rows:
-            r, u = row["reply"], row["reply"].usage
-            print(f"{row['label']}: Spark {row['raw']!r} -> spoken {row['spoken']!r}\n"
-                  f"   {r.latency_s:.2f} s, prompt {u.get('prompt_tokens')}, completion {u.get('completion_tokens')} "
-                  f"(reasoning {(u.get('completion_tokens_details') or {}).get('reasoning_tokens')}), "
-                  f"${r.cost_usd:.5f}{' (cached)' if r.cached else ''}")
+            r = row["reply"]
+            print(f"{row['label']}: the model {row['raw']!r} -> spoken {row['spoken']!r}\n"
+                  f"   {r.latency_s:.2f} s, {r.prompt_tokens} prompt tokens, {r.tok_per_s:.1f} tok/s")
         with_img, without = rows
         delta = (with_img["prompt_tokens"] or 0) - (without["prompt_tokens"] or 0)
-        print(f"total ${sum(r['reply'].cost_usd for r in rows):.5f}; Spark ledger today "
-              f"{client.budget.used}/{client.budget.max_calls}")
         print("\n== pass checks")
-        print(f"with image says {BLOCK_COLOUR}:", absent and BLOCK_COLOUR in with_img["spoken"].lower())
-        print("without image says not sure:", without["spoken"].strip().rstrip(".").lower() == "not sure")
+        checks = {f"with image says {BLOCK_COLOUR}": absent and BLOCK_COLOUR in with_img["spoken"].lower(),
+                  "without image says not sure": without["spoken"].strip().rstrip(".").lower() == "not sure"}
+        for name, ok in checks.items():
+            print(f"{name}: {ok}")
         print(f"image prompt tokens: {with_img['prompt_tokens']} vs {without['prompt_tokens']} (+{delta})")
-        return 0
+        return 0 if all(checks.values()) else 1
     answers = {}
     for q in QUESTIONS:
         before = len(replies)
         a = answers[q] = m.ask(q)
         raw = replies[-1].text if len(replies) > before else "(no reply)"
-        print(f"Q: {q}\n   Spark: {raw!r}\n   spoken: {a!r}")
+        print(f"Q: {q}\n   the model: {raw!r}\n   spoken: {a!r}")
 
-    print("\n== cost")
+    print("\n== speed")
     for i, r in enumerate(replies, 1):
-        u = r.usage
-        print(f"{i}: {'image' if r.with_image else 'text only'}, {r.latency_s:.2f} s, prompt {u.get('prompt_tokens')}, "
-              f"completion {u.get('completion_tokens')} "
-              f"(reasoning {(u.get('completion_tokens_details') or {}).get('reasoning_tokens')}), "
-              f"${r.cost_usd:.5f}{' (cached)' if r.cached else ''}")
-    print(f"total ${sum(r.cost_usd for r in replies):.5f}; Spark ledger today {client.budget.used}/{client.budget.max_calls}")
+        print(f"{i}: {'image' if r.with_image else 'text only'}, {r.latency_s:.2f} s, {r.prompt_tokens} prompt tokens, "
+              f"{r.tok_per_s:.1f} tok/s")
 
     names_terminal = lambda s: bool(re.search(r"\bterminal\s+\d|\bT\d\b", s, re.IGNORECASE))
     print("\n== pass checks")
-    print("3 terminal answers non-empty and naming terminals:",
-          all(answers[q] != "not sure" and names_terminal(answers[q]) for q in QUESTIONS[:3]))
-    print(f"block colour answer says {BLOCK_COLOUR}:", absent and BLOCK_COLOUR in answers[QUESTIONS[3]].lower())
-    return 0
+    checks = {"plan compiled": plan is not None,
+              "3 terminal answers non-empty and naming terminals":
+                  all(answers[q] != "not sure" and names_terminal(answers[q]) for q in QUESTIONS[:3]),
+              f"block colour answer says {BLOCK_COLOUR}": absent and BLOCK_COLOUR in answers[QUESTIONS[3]].lower()}
+    for name, ok in checks.items():
+        print(f"{name}: {ok}")
+    return 0 if all(checks.values()) else 1
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Change gate: D_t = mean |I_t - I_ref| > tau. Only changed frames go to the (paid, slow) model API."""
+"""Change gate: D_t = mean |I_t - I_ref| > tau. Only changed frames are worth a full check."""
 import numpy as np
 import cv2
 

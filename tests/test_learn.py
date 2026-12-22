@@ -6,9 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from assemvio.board import Board
-from assemvio.budget import DailyBudget
 from assemvio.crosscheck import Look
-from assemvio.learn import LEARN_PROMPTS, Learner, merge, observed_map, plain, question_for
+from assemvio.learn import Learner, merge, observed_map, plain, question_for
 from assemvio.mentor import View
 from assemvio.observe import Observation, Seen
 from assemvio.plan import Plan
@@ -18,21 +17,18 @@ def obs(parts, scores=None, occluded=()):
     return Observation({s: Seen(p, 0.0) for s, p in parts.items()}, set(occluded), dict(scores or {}))
 
 
-def look(sam, colour=None, scores=None, occluded=()):
-    return Look(obs(sam, scores, occluded), obs(sam if colour is None else colour))
+def look(shape, colour=None, scores=None, occluded=()):
+    return Look(obs(shape, scores, occluded), obs(shape if colour is None else colour))
 
 
 class ObservedMapTests(unittest.TestCase):
-    def test_one_prompt_per_allowed_colour_at_most_three(self):
-        self.assertEqual(LEARN_PROMPTS, ("red wire", "blue wire", "yellow wire"))
-
     def test_agreeing_witnesses_give_the_map(self):
         m, unsure = observed_map(look({"T2": "red wire", "T3": "blue wire"}))
         self.assertEqual(m, {"T2": "red wire", "T3": "blue wire"})
         self.assertEqual(unsure, [])
 
-    def test_a_bare_sam_wire_is_unsure_even_when_colour_names_one(self):
-        # Neither witness resolves the other: the colour witness's red is not copied onto SAM's bare wire.
+    def test_a_bare_shape_wire_is_unsure_even_when_colour_names_one(self):
+        # Neither witness resolves the other: the colour witness's red is not copied onto the shape check's bare wire.
         m, unsure = observed_map(look({"T5": "wire"}, colour={"T5": "yellow wire"}))
         self.assertEqual((m, unsure), ({}, ["T5"]))
 
@@ -55,7 +51,7 @@ def step(slot, part, why="", verification="visual"):
 
 class MergeTests(unittest.TestCase):
     def test_part_names_compare_case_insensitively(self):
-        # Glimmer wrote "Red wire"; the camera saw "red wire". Same part: no warning, nothing left out or added.
+        # the model wrote "Red wire"; the camera saw "red wire". Same part: no warning, nothing left out or added.
         compiled = {"steps": [step("T2", "Red wire", "Red is +."), step("T3", " BLUE Wire ", "")]}
         plan, warnings = merge({"T2": "red wire", "T3": "blue wire"}, compiled)
         self.assertEqual(warnings, [])
@@ -121,24 +117,20 @@ CLEAR, HAND = View(True, "clear"), View(False, "hand in view")
 
 
 class Rig:
-    """A fake camera look and a fake compiler drawing from one fake daily ledger (DailyBudget on a temp file)."""
+    """A fake camera look and a fake compiler."""
 
-    def __init__(self, tmp, sam, colour=None, scores=None, compiled=None):
-        self.ledger = DailyBudget(100, ledger=Path(tmp) / "calls.json", today=lambda: "2026-10-30")
-        self.look_result = look(sam, colour, scores)
+    def __init__(self, tmp, shape, colour=None, scores=None, compiled=None):
+        self.look_result = look(shape, colour, scores)
         self.compiled = compiled if compiled is not None else {"steps": []}
-        self.said, self.sam_calls, self.compile_calls = [], 0, 0
+        self.said, self.looks_taken, self.compile_calls = [], 0, 0
         self.path = Path(tmp) / "plan_learned.json"
         self.t = 100.0
 
-    def look(self, frame, prompts):
-        for _ in prompts:   # one paid SAM call per prompt
-            self.ledger.spend("SAM")
-            self.sam_calls += 1
+    def look(self, frame):
+        self.looks_taken += 1
         return self.look_result
 
     def ask(self, messages, image=None, json_schema=None):
-        self.ledger.spend("compile")
         self.compile_calls += 1
         return SimpleNamespace(text=json.dumps(self.compiled), data=self.compiled)
 
@@ -302,15 +294,14 @@ class LearnerTests(unittest.TestCase):
         rig = Rig(self.tmp.name, {"T2": "red wire"})
         lr, started, _ = self.run_learn(rig, "Red into 2.", view=HAND)
         self.assertFalse(started)
-        self.assertEqual(rig.sam_calls, 0)
+        self.assertEqual(rig.looks_taken, 0)
         self.assertEqual(rig.said, ["Can't look yet. Press L again."])
 
-    def test_one_learn_is_at_most_three_sam_calls_and_one_compile_call(self):
+    def test_one_learn_is_one_look_and_one_compile_call(self):
         rig = Rig(self.tmp.name, {"T2": "red wire", "T5": "yellow wire"},
                   compiled={"steps": [placed("T2", "red wire")]})
         self.run_learn(rig, "Red into 2.")
-        self.assertEqual((rig.sam_calls, rig.compile_calls), (3, 1))
-        self.assertLessEqual(rig.ledger.used, 4)
+        self.assertEqual((rig.looks_taken, rig.compile_calls), (1, 1))
 
     def test_empty_narration_makes_no_compile_call(self):
         rig = Rig(self.tmp.name, {"T2": "red wire"})
@@ -327,38 +318,29 @@ if __name__ == "__main__":
 FIXTURE_FRAMES = [ROOT / "frames" / f"learn_20261030-{t}.png" for t in ("121804", "121816")]
 
 
-@unittest.skipUnless(all(f.is_file() for f in FIXTURE_FRAMES) and (ROOT / "cache" / "sam").is_dir(),
-                     "needs the Oct 30 learn frames and their cached SAM replies (both gitignored)")
+@unittest.skipUnless(all(f.is_file() for f in FIXTURE_FRAMES),
+                     "needs the Oct 30 learn frames and their cached the shape check replies (both gitignored)")
 class Oct30FixtureTests(unittest.TestCase):
-    """Real frames, truth: red T1, yellow T3, blue T8. SAM replies replay from cache/sam: 0 calls, 0 dollars."""
+    """Real frames, truth: red T1, yellow T3, blue T8. The shape check replies replay from cache/shape: 0 calls, 0 dollars."""
 
     def look_at(self, path):
         import cv2
         from assemvio.block import Block
         from assemvio.colour import colour_observation
-        from assemvio.perceive import SamClient
         from assemvio.vision import photo
-
-        def no_network(*a, **k):
-            raise AssertionError("a cache miss would be a paid SAM call")
-        sam = SamClient(post=no_network, env={"MAX_API_CALLS": "0"})   # a budget of zero: replay only
         block = Block.load()
-        orig, photo.segment = photo.segment, sam.segment
-        try:
-            obs, _, norm, _, pose = photo.perceive(cv2.imread(str(path)), BOARD, LEARN_PROMPTS, block=block)
-        finally:
-            photo.segment = orig
+        obs, _, norm, pose = photo.perceive(cv2.imread(str(path)), BOARD, block=block)
         colour, _ = colour_observation(norm, pose, block, photo.SEG_PX_PER_MM)
         return Look(obs, colour)
 
     def test_yellow_t3_is_read_by_both_witnesses(self):
         # Nov 2: the colour witness's yellow range (H 20-35) missed this wire (H ~16), so T3 used to be UNSURE
-        # here. It now sees yellow at T3 and agrees with SAM. On the first frame colour also reads a red patch
-        # at T2 (SAM sees no wire there): that split stays UNSURE.
+        # here. It now sees yellow at T3 and agrees with the shape check. On the first frame colour also reads a red patch
+        # at T2 (the shape check sees no wire there): that split stays UNSURE.
         for path, unsure_expected in zip(FIXTURE_FRAMES, (["T2"], [])):
             with self.subTest(frame=path.name):
                 look = self.look_at(path)
-                self.assertEqual(look.sam.occupied["T3"].part, "yellow wire")   # the query's colour is kept
+                self.assertEqual(look.shape.occupied["T3"].part, "yellow wire")   # the query's colour is kept
                 self.assertEqual(look.colour.occupied["T3"].part, "yellow wire")
                 observed, unsure = observed_map(look)
                 self.assertEqual(unsure, unsure_expected)
@@ -370,7 +352,7 @@ class Oct30FixtureTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         said = []
-        lr = Learner(BOARD, look=lambda f, p: look, speak=said.append, ask=lambda *a, **k: 1 / 0,
+        lr = Learner(BOARD, look=lambda f: look, speak=said.append, ask=lambda *a, **k: 1 / 0,
                      path=Path(tmp.name) / "plan_learned.json")
         self.assertTrue(lr.start(object(), View(True, "clear")))
         self.assertTrue(lr.finish("").pending)
@@ -404,10 +386,10 @@ class SpeechTests(unittest.TestCase):
         self.assertIn("Red wire into terminal 2.  Why: Red is +.", lr.showing[0])
 
     def test_no_spoken_line_is_longer_than_eight_words(self):
-        def run(sam, narration, compiled=None, colour=None, view=CLEAR, ask=None):
+        def run(shape, narration, compiled=None, colour=None, view=CLEAR, ask=None):
             tmp = tempfile.TemporaryDirectory()
             self.addCleanup(tmp.cleanup)
-            rig = Rig(tmp.name, sam, colour=colour, compiled=compiled)
+            rig = Rig(tmp.name, shape, colour=colour, compiled=compiled)
             lr = rig.learner()
             if ask:
                 rig.ask = ask
@@ -442,14 +424,14 @@ class SpeechTests(unittest.TestCase):
 
 
 class ZoomedOutTests(unittest.TestCase):
-    def test_l_is_refused_with_no_sam_call_and_the_zoom_is_named(self):
+    def test_l_is_refused_with_no_shape_call_and_the_zoom_is_named(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         rig = Rig(tmp.name, {"T2": "red wire"})
         lr = rig.learner()
         started = lr.start(object(), View(False, "Camera zoomed out: fix zoom", zoomed_out=True))
         self.assertFalse(started)
-        self.assertEqual((rig.sam_calls, rig.ledger.used), (0, 0))
+        self.assertEqual(rig.looks_taken, 0)
         self.assertEqual(rig.said, ["Camera zoomed out: fix zoom"])
         self.assertEqual(lr.showing, ["Camera zoomed out: fix zoom"])
 

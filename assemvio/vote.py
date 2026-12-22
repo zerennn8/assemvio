@@ -1,7 +1,7 @@
 """State of one vote (mentor.Mentor): the fresh looks so far and the clock bookkeeping.
 
-SAM and colour disagreed on a terminal; the mentor then takes VOTE_FRAMES fresh frames, each a full check
-(SAM + colour + cross-check), and CrossCheckVerifier.vote() decides each terminal by majority. This object only
+shape and colour disagreed on a terminal; the mentor then takes VOTE_FRAMES fresh frames, each a full check
+(the shape check + colour + cross-check), and CrossCheckVerifier.vote() decides each terminal by majority. This object only
 counts: captures made, when the last one was, and how long the vote has waited for a clear view.
 """
 from dataclasses import dataclass, field
