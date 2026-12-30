@@ -81,7 +81,7 @@ def held_out(looks, truth, model=None):
     score, misses = {"today": Counter(), "bayes": Counter()}, Counter()
     for i in range(0, len(layouts), FOLD_SIZE):
         held = set(layouts[i:i + FOLD_SIZE])
-        used = model or bayes.fit(examples({n: v for n, v in looks.items() if layout_of(n) not in held}, truth))
+        used = model or bayes.fit_looks(examples({n: v for n, v in looks.items() if layout_of(n) not in held}, truth))
         for name, (shape, colour, strips) in looks.items():
             if layout_of(name) not in held:
                 continue
@@ -128,7 +128,7 @@ def main(argv=None):
     report(f"{len(looks)} photos of {len({layout_of(n) for n in looks})} layouts, each scored by a model that never "
            "saw it", score, misses)
     if args.out:
-        args.out.write_text(json.dumps(bayes.fit(examples(looks, truth)), indent=1) + "\n")
+        args.out.write_text(json.dumps(bayes.fit_looks(examples(looks, truth)), indent=1) + "\n")
         print(f"saved {args.out}")
     return 0
 

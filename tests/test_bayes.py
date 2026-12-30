@@ -28,8 +28,11 @@ def obs(parts, scores=None):
     return Observation({s: Seen(p, 30.0) for s, p in parts.items()}, set(), scores or {s: 1.0 for s in parts})
 
 
-def strip(slot, x, score=1.0):
-    return {"terminal": slot, "score": score, "x": x}
+PAIR = {"sure": 0.95, "looks": {"edge": MODEL, "across": MODEL}}
+
+
+def strip(slot, x, score=1.0, across=None):
+    return {"terminal": slot, "score": score, "x": {"edge": x, "across": x if across is None else across}}
 
 
 class PosteriorTests(unittest.TestCase):
@@ -71,17 +74,17 @@ class FuseTests(unittest.TestCase):
 
     def test_green_that_both_called_blue_comes_out_green(self):
         s, c = bayes.fuse(obs({"T1": "blue wire"}), obs({"T1": "blue wire"}),
-                          [strip("T1", CENTRES["green wire"])], MODEL)
+                          [strip("T1", CENTRES["green wire"])], PAIR)
         self.assertEqual((s.occupied["T1"].part, c.occupied["T1"].part), ("green wire", "green wire"))
         self.assertEqual(s.occupied["T1"].theta_deg, 30.0)
 
     def test_a_shadow_is_dropped_from_both(self):
-        s, c = bayes.fuse(obs({"T2": "wire"}), obs({"T2": "blue wire"}), [strip("T2", CENTRES["-"])], MODEL)
+        s, c = bayes.fuse(obs({"T2": "wire"}), obs({"T2": "blue wire"}), [strip("T2", CENTRES["-"])], PAIR)
         self.assertEqual((dict(s.occupied), dict(c.occupied)), ({}, {}))
 
     def test_not_sure_makes_the_terminal_unsure_not_pass(self):
         x = np.mean([CENTRES["blue wire"], CENTRES["green wire"]], axis=0)
-        s, c = bayes.fuse(obs({"T3": "blue wire"}), obs({"T3": "blue wire"}), [strip("T3", x)], MODEL)
+        s, c = bayes.fuse(obs({"T3": "blue wire"}), obs({"T3": "blue wire"}), [strip("T3", x)], PAIR)
         self.assertLess(s.scores["T3"], hardware.SHAPE_MIN_SCORE)
         from assemvio.board import Board
         from assemvio.plan import Plan
@@ -92,16 +95,24 @@ class FuseTests(unittest.TestCase):
 
     def test_a_strip_the_shape_check_doubts_stays_doubted(self):
         s, _ = bayes.fuse(obs({"T4": "red wire"}, {"T4": 0.3}), obs({"T4": "red wire"}),
-                          [strip("T4", CENTRES["red wire"], 0.3)], MODEL)
+                          [strip("T4", CENTRES["red wire"], 0.3)], PAIR)
         self.assertLess(s.scores["T4"], hardware.SHAPE_MIN_SCORE)
 
     def test_a_wire_only_colour_sees_is_still_a_disagreement(self):
-        s, c = bayes.fuse(obs({}), obs({"T5": "red wire"}), [], MODEL)
+        s, c = bayes.fuse(obs({}), obs({"T5": "red wire"}), [], PAIR)
         self.assertEqual((dict(s.occupied), c.occupied["T5"].part), ({}, "red wire"))
+
+    def test_two_sure_measurements_that_differ_are_not_sure(self):
+        for one, other in (("green wire", "blue wire"), ("blue wire", "green wire"), ("-", "green wire"), ("red wire", "-")):
+            with self.subTest(edge=one, across=other):
+                s, c = bayes.fuse(obs({"T3": "blue wire"}), obs({"T3": "blue wire"}),
+                                  [strip("T3", CENTRES[one], across=CENTRES[other])], PAIR)
+                self.assertLess(s.scores["T3"], hardware.SHAPE_MIN_SCORE)
+                self.assertNotEqual(s.occupied["T3"].part, "-")
 
     def test_inputs_are_not_changed(self):
         a, b = obs({"T2": "wire"}), obs({"T2": "blue wire"})
-        bayes.fuse(a, b, [strip("T2", CENTRES["-"])], MODEL)
+        bayes.fuse(a, b, [strip("T2", CENTRES["-"])], PAIR)
         self.assertEqual((a.occupied["T2"].part, b.occupied["T2"].part), ("wire", "blue wire"))
 
 
@@ -112,9 +123,39 @@ class FeatureTests(unittest.TestCase):
         drawn.lead(img, 5, drawn.BLUE)
         rows = find_wires(img, drawn.POSE, drawn.BLOCK, drawn.PX)
         x = {r["terminal"]: f for r, f in zip(rows, bayes.features(img, drawn.POSE, rows, drawn.PX))}
+        x = {t: f["edge"] for t, f in x.items()}
         self.assertGreater(x["T2"][1], 0.5)      # red: R well over G
         self.assertLess(x["T5"][0], -0.4)        # blue: B well over G
         self.assertLess(max(x["T2"][3], x["T5"][3]), 0.3)   # both have a black plug
+
+
+class AcrossTests(unittest.TestCase):
+    """The second measurement: the light a wire takes away across its width, against the paper either side of it."""
+
+    def across(self, img):
+        rows = find_wires(img, drawn.POSE, drawn.BLOCK, drawn.PX)
+        return {r["terminal"]: f["across"] for r, f in zip(rows, bayes.features(img, drawn.POSE, rows, drawn.PX))}
+
+    def test_warm_light_cancels(self):
+        img = drawn.paper()
+        drawn.lead(img, 2, drawn.RED)
+        drawn.lead(img, 5, drawn.BLUE)
+        cool = self.across(img)
+        warm = self.across((img * np.array([0.75, 0.9, 1.0])).astype(np.uint8))
+        for t in ("T2", "T5"):
+            np.testing.assert_allclose(warm[t][:2], cool[t][:2], atol=0.12)
+
+    def test_it_reads_the_wire_and_not_the_shadow_beside_it(self):
+        img = drawn.paper()
+        drawn.lead(img, 4, drawn.BLUE)
+        alone = self.across(img)["T4"]
+        shaded = drawn.paper()
+        x, y = drawn.POSE.hole_center(4, drawn.BLOCK)
+        drawn.line(shaded, [(x + 2.6, y + 9), (x + 2.6, y + 30)], (120, 125, 140), 2.2)   # soft-ish brown band
+        drawn.lead(shaded, 4, drawn.BLUE)
+        x = self.across(shaded)["T4"]
+        self.assertAlmostEqual(x[1], alone[1], delta=0.35)
+        self.assertGreater(x[0], alone[0] - 0.35)   # blue light is hardly taken: the shadow may only make it bluer
 
 
 class ApplyTests(unittest.TestCase):
@@ -131,7 +172,7 @@ class ApplyTests(unittest.TestCase):
         self.assertIs(after[1], before[1])
 
     def test_with_a_model_the_strip_is_read_by_it(self):
-        _, (shape, _) = self.look(MODEL)
+        _, (shape, _) = self.look(PAIR)
         self.assertEqual(shape.occupied["T2"].part, "red wire")
 
 
@@ -141,7 +182,8 @@ class ConfigTests(unittest.TestCase):
 
     def test_the_taped_row_names_a_model_that_loads(self):
         model = bayes.load(hardware.wire_model_json(hardware.CONFIG / "terminal_block_6.json"))
-        self.assertEqual(set(model["classes"]), set(CENTRES))
+        for look in ("edge", "across"):
+            self.assertEqual(set(model["looks"][look]["classes"]), set(CENTRES))
         self.assertEqual(model["sure"], 0.95)
 
 

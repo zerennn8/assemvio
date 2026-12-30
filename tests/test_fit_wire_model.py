@@ -11,7 +11,7 @@ BLUE, GREEN = "blue wire", "green wire"
 
 def look(part, x):
     o = Observation({"T1": Seen(part, 0.0)}, set(), {"T1": 1.0})
-    return o, o, [{"terminal": "T1", "score": 1.0, "x": x}]
+    return o, o, [{"terminal": "T1", "score": 1.0, "x": {"edge": x, "across": x}}]
 
 
 class HeldOutTests(unittest.TestCase):
@@ -21,12 +21,12 @@ class HeldOutTests(unittest.TestCase):
         self.truth = {n: {"T1": GREEN if fwm.layout_of(n)[1] % 2 else BLUE} for n in self.looks}
 
     def test_no_layout_is_in_its_own_fit(self):
-        fitted, real = [], bayes.fit
+        fitted, real = [], bayes.fit_looks
 
         def spy(examples):
             fitted.append({layout for scenes in examples.values() for layout, _ in scenes})
             return real(examples)
-        with mock.patch.object(bayes, "fit", spy):
+        with mock.patch.object(bayes, "fit_looks", spy):
             fwm.held_out(self.looks, self.truth)
         self.assertEqual(fitted, [{("a", i) for i in range(6, 11)}, {("a", i) for i in range(1, 6)}])
 
@@ -36,7 +36,7 @@ class HeldOutTests(unittest.TestCase):
         self.assertEqual({c: len(s) for c, s in fwm.examples(looks, truth).items()}, {GREEN: 10, BLUE: 10})
 
     def test_a_given_model_is_scored_without_any_fitting(self):
-        model = bayes.fit(fwm.examples(self.looks, self.truth))
+        model = bayes.fit_looks(fwm.examples(self.looks, self.truth))
         with mock.patch.object(bayes, "fit", side_effect=AssertionError("no training")):
             score, _ = fwm.held_out(self.looks, self.truth, model=model)
         self.assertEqual(sum(score["bayes"].values()), len(self.looks) * len(hardware.TERMINALS))

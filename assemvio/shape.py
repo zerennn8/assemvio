@@ -53,7 +53,7 @@ def _front(norm, pose, px_per_mm):
     return cv2.warpAffine(norm, cv2.getAffineTransform(src, dst), size, borderMode=cv2.BORDER_REPLICATE)
 
 
-def _edge_contrast(front):
+def _edge_contrast(front, widths_mm=WIDTHS_MM):
     """Per pixel: how much darker the best-fitting strip centred there is than the paper on both its sides.
     (capped, for the score; uncapped, for finding the centre)."""
     g = cv2.blur(front.astype(np.float32), (1, 5))
@@ -65,7 +65,7 @@ def _edge_contrast(front):
         return (total[:, b] - total[:, a]) / np.maximum(b - a, 1)[None, :, None]
     x, gap, side = np.arange(w), round(EDGE_GAP_MM * PX), round(EDGE_MM * PX)
     best = np.full(g.shape[:2], -np.inf, np.float32)
-    for width in WIDTHS_MM:
+    for width in widths_mm:
         n = round(width * PX)
         a = x - n // 2
         b = a + n

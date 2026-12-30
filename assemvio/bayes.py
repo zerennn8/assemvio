@@ -1,11 +1,12 @@
 """What each strip the shape check traced really is, and how sure that is: a wire colour, or not a wire at all.
 
 Two mistakes made up nearly all the errors on the J1702C webcam (Dec 29, 30 layouts): green read as blue, and a
-shadow read as a wire. Both checks use fixed cutoffs, so neither can say how close the call was. Here four numbers
-measured on the strip are compared with labelled examples instead:
+shadow read as a wire. Both checks use fixed cutoffs, so neither can say how close the call was. Here the strip is
+measured in two ways, each compared with labelled examples, and both must give the same answer. "edge":
   log G/B, log R/G   of the insulation's most coloured pixels (a ratio, so brightness cancels)
   chroma             how coloured the insulation is
   plug darkness      the brightest the strip gets across the plug: a real plug is black, a shadow only grey
+"across": the light the wire takes away, against the white paper either side of it (_across), and plug darkness.
 Each class is one Gaussian whose mean and spread are not known exactly: a normal-inverse-Wishart prior, which makes
 the prediction a Student-t. Few examples give wide tails, so it is less sure of what it has seen little of. All
 classes are equally likely beforehand. Several photos of one still scene count as one example (fit), because they
@@ -22,24 +23,40 @@ import numpy as np
 
 from . import hardware
 from .observe import Observation, Seen
-from .shape import COLOUR_MM, FAINT, MARGIN_MM, PX, SOLID, _edge_contrast, _front
+from .shape import COLOUR_MM, CONTRAST_CAP, FAINT, MARGIN_MM, PX, SOLID, _edge_contrast, _front
 
 NOT_A_WIRE = "-"
 SURE = 0.95                 # fixed before any result was seen
 PLUG_MM = (2.0, 8.0)        # where the black plug is, in front of the face
+WIRE_WIDTHS_MM = (1.0, 1.4, 1.8)
+CENTRE_PULL = 0.2           # how much uncapped contrast draws the path to the middle of the wire
+START_PX = 12               # the wire leaves its plug at most this far to the side
+ACROSS_PX = 10              # half the width summed over: the wire and its blurred edges
+PAPER_PX = (12, 16)         # where the paper beside it is read, from the wire's middle
 PRIOR_SPREAD = 0.1          # prior variance of a class, as a fraction of the variance over all classes
 PRIOR_MEAN_WEIGHT = 0.05    # the prior mean counts as this many examples
 
 
 def features(norm, pose, rows, px_per_mm):
-    """[log G/B, log R/G, chroma, plug darkness] for each of shape.find_wires' rows. Paper-white is ~190."""
+    """{"edge": [...], "across": [...]} for each of shape.find_wires' rows: two measurements of the same strip."""
     front = _front(norm, pose, px_per_mm)
+    edge = _edge(front, pose, rows)
+    return [{"edge": e, "across": a + e[-1:]} for e, a in zip(edge, _across(front, pose, rows))]
+
+
+def _pixels(row, pose):
+    """The strip's (columns, rows) in the straightened front."""
+    rel = row["path_mm"] - pose.p0
+    return ((rel @ pose.u + MARGIN_MM) * PX).round().astype(int), ((rel @ pose.n) * PX).round().astype(int)
+
+
+def _edge(front, pose, rows):
+    """[log G/B, log R/G, chroma, plug darkness]. Paper-white is ~190. It drifts to the wire's edge, where a dark wire
+    still shows its colour but a shadow can mix in."""
     contrast = _edge_contrast(front)[0]
     out = []
     for r in rows:
-        rel = r["path_mm"] - pose.p0
-        cols = ((rel @ pose.u + MARGIN_MM) * PX).round().astype(int)
-        ys = ((rel @ pose.n) * PX).round().astype(int)
+        cols, ys = _pixels(r, pose)
         plug = [front[y, max(x - 3, 0):x + 4].max(1).min() for x, y in zip(cols, ys)
                 if PLUG_MM[0] * PX <= y <= PLUG_MM[1] * PX]
         # follow the strip on over the insulation, as shape._colour does
@@ -57,6 +74,46 @@ def features(norm, pose, rows, px_per_mm):
         b, g, red = np.maximum(bgr[vivid].mean(0), 4)
         out.append([float(np.log(g / b)), float(np.log(red / g)), float(chroma[vivid].mean() / 190),
                     float(np.median(plug) / 190)])
+    return out
+
+
+def _centre(contrast, col):
+    """Column of the wire's middle at each row, from col at the first one: the best unbroken path, at most 1 px sideways a
+    row. Contrast is mostly capped, so leaving the wire always costs more than a stronger neighbour gives back."""
+    worth = np.minimum(contrast, CONTRAST_CAP) + CENTRE_PULL * np.clip(contrast, 0, 200)
+    x = np.arange(worth.shape[1])
+    total = np.where(np.abs(x - col) <= START_PX, worth[0] - 3.0 * np.abs(x - col), -1e6)   # a wire may leave its plug off centre
+    moves = []
+    for row in worth[1:]:
+        padded = np.pad(total, 1, constant_values=-1e6)
+        options = np.stack([padded[:-2] - 1, padded[1:-1], padded[2:] - 1])
+        pick = options.argmax(axis=0)
+        total = row + options.max(axis=0)
+        moves.append(pick - 1)
+    cols = [int(total.argmax())]
+    for move in reversed(moves):
+        cols.append(int(np.clip(cols[-1] + move[cols[-1]], 0, len(x) - 1)))
+    return np.array(cols[::-1])
+
+
+def _across(front, pose, rows):
+    """[log G/B, log R/G, mean] of the light the wire takes away, summed across its whole width, as a share of the paper
+    just left and right of it in the same row. The paper is the colour reference, so warm light cancels; summing
+    across the width cancels blur."""
+    contrast = _edge_contrast(front, WIRE_WIDTHS_MM)[1]   # wire-wide strips only: a shadow is wider
+    ys = np.arange(round(COLOUR_MM[0] * PX), min(round(COLOUR_MM[1] * PX), len(front)))
+    pixels, out = front.astype(float), []
+    left, right = (np.arange(-PAPER_PX[1], -PAPER_PX[0]), np.arange(PAPER_PX[0], PAPER_PX[1]))
+    width = np.arange(-ACROSS_PX, ACROSS_PX + 1)
+    t = ((width + ACROSS_PX) / (2 * ACROSS_PX))[None, :, None]
+    for r in rows:
+        cols, path_ys = _pixels(r, pose)
+        middle = _centre(contrast[ys], int(cols[np.abs(path_ys - ys[0]).argmin()]))
+        at = lambda offsets: pixels[ys[:, None], np.clip(middle[:, None] + offsets, 0, front.shape[1] - 1)]
+        paper = np.median(at(left), 1)[:, None] * (1 - t) + np.median(at(right), 1)[:, None] * t
+        taken = np.clip(1 - at(width) / np.maximum(paper, 10), -0.2, 1).sum(1)
+        b, g, red = np.maximum(np.median(taken, 0) / ACROSS_PX, 0.02)
+        out.append([float(np.log(g / b)), float(np.log(red / g)), float((b + g + red) / 3)])
     return out
 
 
@@ -78,6 +135,12 @@ def fit(examples, sure=SURE):
         classes[name] = {"n": n, "mean": ((k0 * mean0 + n * mean) / k).tolist(), "df": df,
                          "scale": (scale * (k + 1) / (k * df)).tolist()}
     return {"sure": sure, "classes": classes}
+
+
+def fit_looks(examples, sure=SURE):
+    """The whole model: fit() once per measurement, from {class: {scene: [{"edge": ..., "across": ...}, ...]}}."""
+    return {"sure": sure, "looks": {look: fit({c: {k: [x[look] for x in v] for k, v in g.items()}
+                                               for c, g in examples.items()}, sure) for look in ("edge", "across")}}
 
 
 def load(path):
@@ -108,7 +171,8 @@ def posterior(x, model):
 def fuse(shape, colour, strips, model):
     """(shape, colour) Observations with each strip's class in place of both witnesses' reading at its terminal.
 
-    strips: shape rows with their features as "x". Sure of "not a wire": the terminal is empty. Sure of a colour:
+    strips: shape rows with their features as "x". Each measurement reads the strip on its own, and only the same sure
+    answer from both counts: on the Dec 29 photos they were each wrong on different layouts. Sure of "not a wire": the terminal is empty. Sure of a colour:
     both say it. Not sure: the likeliest wire, scored under SHAPE_MIN_SCORE, which crosscheck makes UNSURE. A low
     shape score (a faint strip, or one between two holes) is kept: colour can't settle where a wire goes.
     A terminal with no strip is left alone, so a wire only the colour check sees is still a disagreement."""
@@ -119,17 +183,19 @@ def fuse(shape, colour, strips, model):
         if t in seen and (t not in best or s["score"] > best[t]["score"]):   # as photo.perceive picks
             best[t] = s
     for t, s in best.items():
-        p = posterior(s["x"], model)
-        name = max(p, key=p.get)
-        sure = p[name] >= model["sure"]
+        looks = [posterior(s["x"][look], fitted) for look, fitted in model["looks"].items()]
+        names = {max(p, key=p.get) for p in looks}
+        weakest = min(max(p.values()) for p in looks)
+        name = names.pop()
+        sure = not names and weakest >= model["sure"]
         if sure and name == NOT_A_WIRE:
             del seen[t]
             scores.pop(t, None)
             other.pop(t, None)
             continue
         if not sure:
-            name = max((c for c in p if c != NOT_A_WIRE), key=p.get)
-            scores[t] = min(scores.get(t, 1.0), max(p.values()) * hardware.SHAPE_MIN_SCORE)   # always under it
+            name = max((c for c in looks[0] if c != NOT_A_WIRE), key=lambda c: sum(p[c] for p in looks))
+            scores[t] = min(scores.get(t, 1.0), weakest * hardware.SHAPE_MIN_SCORE)   # always under it
         seen[t] = Seen(name, seen[t].theta_deg, seen[t].direction_deg)
         other[t] = Seen(name, seen[t].theta_deg)
     return (Observation(seen, set(shape.occluded), scores),
