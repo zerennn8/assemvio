@@ -217,8 +217,9 @@ class ApproveTests(Settling):
     @staticmethod
     def doubted(look, **doubts):
         """look with Observation.loose or .unknown, which arrive with the branch that checks for them."""
-        s = look.shape
-        return replace(look, shape=type("Doubted", (type(s),), doubts)(s.occupied, s.occluded, {"T2": 0.0}))
+        shape = replace(look.shape, scores={"T2": 0.0})
+        vars(shape).update(doubts)
+        return replace(look, shape=shape)
 
     def test_a_vote_that_rested_on_the_lead_in_any_look_says_so(self):
         now, t3_split = [0.0], split({"T2": "red wire", "T3": "blue wire"}, {})
