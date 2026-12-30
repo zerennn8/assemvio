@@ -116,7 +116,7 @@ def main(argv=None):
         for r in colour_rows:
             log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
                      r["dist_mm"], r["area_mm2"])
-        obs, colour = bayes.apply(obs, colour, rows, norm, pose, SEG_PX_PER_MM, wire_model)
+        obs, colour = bayes.apply(obs, colour, rows, norm, pose, SEG_PX_PER_MM, wire_model, block)
         if wire_model:
             log.info("  wire model: %s", ", ".join(f"{t} {s.part} ({obs.scores.get(t, 1.0):.2f})"
                                                    for t, s in sorted(obs.occupied.items())) or "no wires")

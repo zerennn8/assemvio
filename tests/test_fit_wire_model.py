@@ -11,7 +11,7 @@ BLUE, GREEN = "blue wire", "green wire"
 
 def look(part, x):
     o = Observation({"T1": Seen(part, 0.0)}, set(), {"T1": 1.0})
-    return o, o, [{"terminal": "T1", "score": 1.0, "x": {"edge": x, "across": x}}]
+    return o, o, [{"terminal": "T1", "score": 1.0, "x": {"edge": x, "across": x}}], {t: 0.9 for t in hardware.TERMINALS} | {"T1": 0.1}
 
 
 class HeldOutTests(unittest.TestCase):
@@ -40,6 +40,12 @@ class HeldOutTests(unittest.TestCase):
         with mock.patch.object(bayes, "fit", side_effect=AssertionError("no training")):
             score, _ = fwm.held_out(self.looks, self.truth, model=model)
         self.assertEqual(sum(score["bayes"].values()), len(self.looks) * len(hardware.TERMINALS))
+
+    def test_the_paper_level_comes_from_the_training_photos_only(self):
+        dark = {n: (*v[:3], {**v[3], "T1": 0.4}) if fwm.layout_of(n)[1] == 1 else v for n, v in self.looks.items()}
+        rest = {n: v for n, v in dark.items() if fwm.layout_of(n)[1] != 1}
+        self.assertAlmostEqual(fwm.fitted(rest, self.truth)["paper"], 0.1)
+        self.assertGreater(fwm.fitted(dark, self.truth)["paper"], 0.1)
 
     def test_photos_of_a_layout_are_one_scene(self):
         got = fwm.examples(self.looks, self.truth)

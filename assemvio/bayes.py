@@ -33,6 +33,8 @@ CENTRE_PULL = 0.2           # how much uncapped contrast draws the path to the m
 START_PX = 12               # the wire leaves its plug at most this far to the side
 ACROSS_PX = 10              # half the width summed over: the wire and its blurred edges
 PAPER_PX = (12, 16)         # where the paper beside it is read, from the wire's middle
+PLUG_HALF_MM = 2.0          # how far to the side of its hole a plug's darkest column can be
+PLUG_SHARE = 99             # % of training plugs that must be darker than "bare paper"
 PRIOR_SPREAD = 0.1          # prior variance of a class, as a fraction of the variance over all classes
 PRIOR_MEAN_WEIGHT = 0.05    # the prior mean counts as this many examples
 
@@ -137,6 +139,24 @@ def fit(examples, sure=SURE):
     return {"sure": sure, "classes": classes}
 
 
+def plug_area(norm, pose, block, px_per_mm):
+    """{terminal: the darkest column where its plug would be, 1 = paper-white}. A plug fills the column from the face
+    out, so each column's median counts; a thin or slanted wire crossing it does not."""
+    front = _front(norm, pose, px_per_mm).max(axis=2)[round(PLUG_MM[0] * PX):round(PLUG_MM[1] * PX)]
+    out = {}
+    for i, t in enumerate(hardware.TERMINALS, 1):
+        c = ((pose.hole_center(i, block) - pose.p0) @ pose.u + MARGIN_MM) * PX
+        lo, hi = int(max(c - PLUG_HALF_MM * PX, 0)), int(c + PLUG_HALF_MM * PX) + 1
+        out[t] = float(np.median(front[:, lo:hi], axis=0).min() / 190)
+    return out
+
+
+def paper_level(plugs):
+    """The model's "paper": at or under it a hole is too dark to call empty. plugs: {scene: [plug_area per photo]} of
+    holes that hold a plug."""
+    return float(np.percentile([np.mean(v) for v in plugs.values()], PLUG_SHARE))
+
+
 def fit_looks(examples, sure=SURE):
     """The whole model: fit() once per measurement, from {class: {scene: [{"edge": ..., "across": ...}, ...]}}."""
     return {"sure": sure, "looks": {look: fit({c: {k: [x[look] for x in v] for k, v in g.items()}
@@ -168,14 +188,16 @@ def posterior(x, model):
     return {c: float(v / total) for c, v in p.items()}
 
 
-def fuse(shape, colour, strips, model):
+def fuse(shape, colour, strips, model, dark=None):
     """(shape, colour) Observations with each strip's class in place of both witnesses' reading at its terminal.
 
     strips: shape rows with their features as "x". Each measurement reads the strip on its own, and only the same sure
     answer from both counts: on the Dec 29 photos they were each wrong on different layouts. Sure of "not a wire": the terminal is empty. Sure of a colour:
     both say it. Not sure: the likeliest wire, scored under SHAPE_MIN_SCORE, which crosscheck makes UNSURE. A low
     shape score (a faint strip, or one between two holes) is kept: colour can't settle where a wire goes.
-    A terminal with no strip is left alone, so a wire only the colour check sees is still a disagreement."""
+    A terminal with no strip is left alone, so a wire only the colour check sees is still a disagreement.
+    dark: plug_area(). A terminal that would come out empty but isn't clearly bare paper (model["paper"]) is not sure
+    instead: on Dec 30 a plug beside a dark shadow was never traced, and the hole passed as empty."""
     seen, scores, other = dict(shape.occupied), dict(shape.scores), dict(colour.occupied)
     best = {}
     for s in strips:
@@ -198,14 +220,18 @@ def fuse(shape, colour, strips, model):
             scores[t] = min(scores.get(t, 1.0), weakest * hardware.SHAPE_MIN_SCORE)   # always under it
         seen[t] = Seen(name, seen[t].theta_deg, seen[t].direction_deg)
         other[t] = Seen(name, seen[t].theta_deg)
+    for t, level in (dark or {}).items():
+        if t not in seen and level <= model.get("paper", -1):
+            seen[t] = other[t] = Seen("wire", 0.0)
+            scores[t] = level * hardware.SHAPE_MIN_SCORE   # always under it: level is well below 1
     return (Observation(seen, set(shape.occluded), scores),
             Observation(other, set(colour.occluded), dict(colour.scores)))
 
 
-def apply(shape, colour, rows, norm, pose, px_per_mm, model):
+def apply(shape, colour, rows, norm, pose, px_per_mm, model, block):
     """fuse() for one live look. No model (the connector's config names none): both observations come back untouched."""
-    if model is None or not rows:
+    if model is None:
         return shape, colour
     strips = [{"terminal": r["terminal"], "score": r["score"], "x": x}
               for r, x in zip(rows, features(norm, pose, rows, px_per_mm))]
-    return fuse(shape, colour, strips, model)
+    return fuse(shape, colour, strips, model, plug_area(norm, pose, block, px_per_mm))
