@@ -1,0 +1,29 @@
+{
+  "_note": "Three green 2-hole plugs taped side by side, used as one 6-hole block (Dec 29, 2026, J1702C webcam). Select it with ASSEMVIO_BLOCK=terminal_block_6.json. Sizes are as the camera sees them at that height, on the paper's plane: pitch_mm and hole1_mm fit four wire ends (holes 1, 2, 3, 6) in one photo, and body_length_mm is the middle of 32.2-32.7 mm from three photos. Provisional: re-fit on more frames. No latch.",
+  "pitch_mm": 5.3,
+  "hole1_mm": 2.4,
+  "holes": 6,
+  "hsv_lo": [
+    35,
+    80,
+    50
+  ],
+  "hsv_hi": [
+    90,
+    255,
+    255
+  ],
+  "close_mm": 1.2,
+  "area_mm2": [
+    350,
+    1100
+  ],
+  "body_length_mm": 32.5,
+  "latch_mm": 0.0,
+  "latch_tol_mm": 0.0,
+  "end_tol_mm": 2.5,
+  "full_depth_frac": 0.8,
+  "block_depth_mm": 20.0,
+  "shape_min_score": 0.5,
+  "holes_along": "sheet"
+}

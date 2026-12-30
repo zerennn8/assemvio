@@ -1,0 +1,132 @@
+"""Collect labelled photos of the wired block: it says which layout to build, you build it and press SPACE.
+
+    python scripts/capture_set.py [--cam 1] [--count 30] [--out frames/set_<date>]
+
+The truth is the layout asked for, written to truth.json (same format as test_photos/). The checker is never run
+or shown here, so it can't influence the labels. FRAMES photos are taken per layout; they are of one still scene,
+so split fit and test by layout (the number before the "_"), never by photo.
+Keys: SPACE save, S skip, B back one, Q quit. Run it again with the same --out to carry on where you stopped.
+"""
+import argparse
+import json
+import random
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))   # so `python scripts/capture_set.py` finds the package
+
+COLOURS = ("red", "blue", "yellow", "green")
+BGR = {"red": (60, 40, 220), "blue": (220, 100, 30), "yellow": (40, 210, 240), "green": (90, 150, 30)}
+FRAMES, GAP_S, HANDS_OFF_S = 5, 0.4, 3.0
+
+
+def layouts(count, holes, seed=1):
+    """count different {terminal: colour}, each one wire away from the last (added, moved or taken out), going for
+    the colour-and-hole pairs asked for least so far. Same arguments, same list."""
+    rng, slots = random.Random(seed), [f"T{i}" for i in range(1, holes + 1)]
+    now, out, used = {"red": "T2"}, [], {}          # colour -> terminal
+    while True:
+        out.append({t: c for c, t in sorted(now.items(), key=lambda x: x[1])})
+        for pair in now.items():
+            used[pair] = used.get(pair, 0) + 1
+        if len(out) == count:
+            return out
+        options = []
+        for c in COLOURS:
+            for t in [None, *slots]:
+                new = {k: v for k, v in now.items() if k != c}
+                if t == now.get(c) or t in new.values() or (t is None and len(new) < 1):
+                    continue
+                if t is not None:
+                    new[c] = t
+                if {v: k for k, v in new.items()} in out:
+                    continue
+                # a wire going out covers no new pair, so it is chosen only now and then
+                options.append((used.get((c, t), 0) if t else rng.choice((1, 9, 9)), rng.random(), new))
+        now = min(options, key=lambda o: o[:2])[2]
+
+
+def record(folder, number, layout, names):
+    """Add these photos, with the layout as their truth, to folder/truth.json."""
+    path = folder / "truth.json"
+    truth = json.loads(path.read_text()) if path.exists() else {}
+    truth.update({n: {t: f"{c} wire" for t, c in layout.items()} for n in names})
+    path.write_text(json.dumps(truth, indent=1) + "\n")
+
+
+def draw(frame, number, count, layout, holes, note):
+    import cv2
+    import numpy as np
+    view = cv2.resize(frame, (1120, 630))
+    bar = np.full((230, 1120, 3), 35, np.uint8)
+    say = lambda s, x, y, size=0.7, colour=(255, 255, 255): cv2.putText(bar, s, (x, y), 0, size, colour, 2, cv2.LINE_AA)
+    say(f"Layout {number} of {count}", 20, 40, 0.9)
+    say(note, 330, 40, 0.8, (90, 230, 255))
+    for i in range(1, holes + 1):
+        x, c = 60 + (i - 1) * 175, layout.get(f"T{i}")
+        cv2.rectangle(bar, (x, 65), (x + 140, 115), (95, 140, 60), -1)
+        say(f"hole {i}", x + 25, 98)
+        if c:
+            cv2.line(bar, (x + 70, 117), (x + 70, 165), BGR[c], 12)
+        say(c or "empty", x + 30, 192, 0.7, BGR[c] if c else (130, 130, 130))
+    say("SPACE save    S skip    B back    Q quit        hole 1 = the HOLE 1 THIS END side", 20, 220, 0.55)
+    return np.vstack([bar, view])
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="capture_set.py", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--cam", type=int, default=1)
+    ap.add_argument("--count", type=int, default=30)
+    ap.add_argument("--out", default=str(ROOT / "frames" / time.strftime("set_%Y%m%d")))
+    args = ap.parse_args(argv)
+    import cv2
+    from assemvio import hardware
+    from assemvio.camera import open_camera
+    holes, out = len(hardware.TERMINALS), Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    todo = layouts(args.count, holes)
+    done = lambda i: (out / f"{i + 1:02d}_{FRAMES - 1}.png").exists()
+    i = next((k for k in range(len(todo)) if not done(k)), len(todo))
+    cap, win = open_camera(args.cam), "Assemvio: build this layout"
+    cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
+    cv2.setWindowProperty(win, cv2.WND_PROP_TOPMOST, 1)
+    start, names, said = None, [], "Build it, then press SPACE"
+    try:
+        while i < len(todo):
+            ok, frame = cap.read()
+            if not ok:
+                print("camera stopped delivering frames")
+                return 1
+            now = time.monotonic()
+            note = said if start is None or now >= start else f"Hands off... {int(start - now) + 1}"
+            if start is not None and now >= start + len(names) * GAP_S:
+                names.append(f"{i + 1:02d}_{len(names)}.png")
+                cv2.imwrite(str(out / names[-1]), frame)
+                note = "Saving, hold still"
+                if len(names) == FRAMES:
+                    record(out, i + 1, todo[i], names)
+                    print(f"saved layout {i + 1}: {todo[i]}", flush=True)
+                    start, names, i = None, [], i + 1
+                    said = "Saved. Change one wire, then press SPACE"
+                    continue
+            cv2.imshow(win, draw(frame, i + 1, len(todo), todo[i], holes, note))
+            key = cv2.waitKey(1) & 255
+            if key in (ord("q"), 27) or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
+                break
+            if start is None and key == ord(" "):
+                start = now + HANDS_OFF_S
+            elif start is None and key == ord("s"):
+                i, said = i + 1, "Skipped. Build this one, then press SPACE"
+            elif start is None and key == ord("b") and i:
+                i, said = i - 1, "Back one: SPACE takes it again"
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
+    print(f"{sum(done(k) for k in range(len(todo)))} of {len(todo)} layouts saved in {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
