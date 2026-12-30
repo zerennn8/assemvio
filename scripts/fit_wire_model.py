@@ -1,7 +1,8 @@
 """Fit the Bayesian wire model (assemvio/bayes.py) on labelled photos, and test it on layouts it was not fitted on.
 
     $env:ASSEMVIO_BLOCK = "terminal_block_6.json"
-    python scripts/fit_wire_model.py frames/set_20261229 [--out config/wire_model_6.json]
+    python scripts/fit_wire_model.py frames/set_20261229 [more sets] [--out config/wire_model_6.json]
+    python scripts/fit_wire_model.py frames/new_set --score config/wire_model_6.json   (before training on it)
 
 The folder is scripts/capture_set.py's: NN_i.png and truth.json, or truth_corrected.json if there is one. It splits
 by layout, never by photo: FOLDS groups of neighbouring layouts, each scored by a model fitted on the others. Both
@@ -26,7 +27,9 @@ PX_PER_MM, FOLD_SIZE, MIN_MARKERS = 6, 5, 3
 
 
 def layout_of(name):
-    return int(name.split("_")[0])
+    """("set_20261229", 7) for "set_20261229/07_3.png": the same number in two sets is two layouts."""
+    folder, _, photo = name.rpartition("/")
+    return folder, int(photo.split("_")[0])
 
 
 def read(path):
@@ -41,11 +44,11 @@ def read(path):
         obs, rows, norm, pose = perceive(cv2.imread(str(path)), Board.load(ROOT / "config" / "board_paper.json"),
                                          PX_PER_MM, block, info, min_markers=MIN_MARKERS)
     except Exception as e:   # no markers, no connector: say so and leave the photo out
-        return path.name, f"{type(e).__name__}: {e}"
+        return f"{path.parent.name}/{path.name}", f"{type(e).__name__}: {e}"
     colour, _ = colour_observation(norm, pose, block, PX_PER_MM, gains=info["gains"])
     strips = [{"terminal": r["terminal"], "score": r["score"], "x": x}
               for r, x in zip(rows, bayes.features(norm, pose, rows, PX_PER_MM))]
-    return path.name, (obs, colour, strips)
+    return f"{path.parent.name}/{path.name}", (obs, colour, strips)
 
 
 def examples(looks, truth):
@@ -71,45 +74,59 @@ def reading(shape, colour):
             for t in hardware.TERMINALS}
 
 
-def held_out(looks, truth):
-    """({"today" | "bayes": Counter of right / not sure / wrong}, Counter of the Bayesian version's misses)."""
+def held_out(looks, truth, model=None):
+    """({"today" | "bayes": Counter of right / not sure / wrong}, Counter of the Bayesian version's misses).
+    model: score this one as it is, with no fitting; it must not have been fitted on these layouts."""
     layouts = sorted({layout_of(n) for n in looks})
     score, misses = {"today": Counter(), "bayes": Counter()}, Counter()
     for i in range(0, len(layouts), FOLD_SIZE):
         held = set(layouts[i:i + FOLD_SIZE])
-        model = bayes.fit(examples({n: v for n, v in looks.items() if layout_of(n) not in held}, truth))
+        used = model or bayes.fit(examples({n: v for n, v in looks.items() if layout_of(n) not in held}, truth))
         for name, (shape, colour, strips) in looks.items():
             if layout_of(name) not in held:
                 continue
             for who, got in (("today", reading(shape, colour)),
-                             ("bayes", reading(*bayes.fuse(shape, colour, strips, model)))):
+                             ("bayes", reading(*bayes.fuse(shape, colour, strips, used)))):
                 for t, saw in got.items():
                     want = truth[name].get(t, "-")
                     result = "not sure" if saw == "?" else "right" if saw == want else "wrong"
                     score[who][result] += 1
                     if who == "bayes" and result != "right":
-                        misses[f"layout {layout_of(name)} {t}: {want} read as {saw}"] += 1
+                        misses[f"{name.rpartition('/')[0]} layout {layout_of(name)[1]} {t}: {want} read as {saw}"] += 1
     return score, misses
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("folder", type=Path)
-    ap.add_argument("--out", type=Path, help="save the model fitted on every layout here")
-    args = ap.parse_args(argv)
-    fixed = args.folder / "truth_corrected.json"
-    truth = json.loads((fixed if fixed.exists() else args.folder / "truth.json").read_text())
-    with ProcessPoolExecutor(6) as pool:
-        got = dict(pool.map(read, [str(args.folder / n) for n in sorted(truth)]))
-    looks = {n: v for n, v in got.items() if not isinstance(v, str)}
-    for n in sorted(set(got) - set(looks)):
-        print(f"left out {n}: {got[n]}")
-    score, misses = held_out(looks, truth)
-    print(f"{len(looks)} photos of {len({layout_of(n) for n in looks})} layouts, each scored by a model that never saw it")
+def report(title, score, misses):
+    print(title)
     for who, c in score.items():
         print(f"  {who:6} right {c['right']}, not sure {c['not sure']}, wrong {c['wrong']} of {sum(c.values())}")
     for what, n in sorted(misses.items()):
         print(f"    {what} ({n})")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("folders", type=Path, nargs="+")
+    ap.add_argument("--score", type=Path, help="only score this saved model, no fitting: for photos it never saw")
+    ap.add_argument("--out", type=Path, help="save the model fitted on every layout here")
+    args = ap.parse_args(argv)
+    truth, paths = {}, []
+    for folder in args.folders:
+        fixed = folder / "truth_corrected.json"
+        labels = json.loads((fixed if fixed.exists() else folder / "truth.json").read_text())
+        truth.update({f"{folder.name}/{n}": v for n, v in labels.items()})
+        paths += [str(folder / n) for n in sorted(labels)]
+    with ProcessPoolExecutor(6) as pool:
+        got = dict(pool.map(read, paths))
+    looks = {n: v for n, v in got.items() if not isinstance(v, str)}
+    for n in sorted(set(got) - set(looks)):
+        print(f"left out {n}: {got[n]}")
+    if args.score:
+        report(f"{len(looks)} photos, {args.score.name} as it is", *held_out(looks, truth, bayes.load(args.score)))
+        return 0
+    score, misses = held_out(looks, truth)
+    report(f"{len(looks)} photos of {len({layout_of(n) for n in looks})} layouts, each scored by a model that never "
+           "saw it", score, misses)
     if args.out:
         args.out.write_text(json.dumps(bayes.fit(examples(looks, truth)), indent=1) + "\n")
         print(f"saved {args.out}")

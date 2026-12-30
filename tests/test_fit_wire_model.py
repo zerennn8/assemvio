@@ -16,9 +16,9 @@ def look(part, x):
 
 class HeldOutTests(unittest.TestCase):
     def setUp(self):
-        self.looks = {f"{i:02d}_{k}.png": look(BLUE, [i % 2 + k / 100, 0.1 * (i % 3), 0.5 + 0.01 * (i % 4), 0.1 + 0.01 * i])
+        self.looks = {f"a/{i:02d}_{k}.png": look(BLUE, [i % 2 + k / 100, 0.1 * (i % 3), 0.5 + 0.01 * (i % 4), 0.1 + 0.01 * i])
                       for i in range(1, 11) for k in range(2)}
-        self.truth = {n: {"T1": GREEN if fwm.layout_of(n) % 2 else BLUE} for n in self.looks}
+        self.truth = {n: {"T1": GREEN if fwm.layout_of(n)[1] % 2 else BLUE} for n in self.looks}
 
     def test_no_layout_is_in_its_own_fit(self):
         fitted, real = [], bayes.fit
@@ -28,7 +28,18 @@ class HeldOutTests(unittest.TestCase):
             return real(examples)
         with mock.patch.object(bayes, "fit", spy):
             fwm.held_out(self.looks, self.truth)
-        self.assertEqual(fitted, [set(range(6, 11)), set(range(1, 6))])
+        self.assertEqual(fitted, [{("a", i) for i in range(6, 11)}, {("a", i) for i in range(1, 6)}])
+
+    def test_the_same_layout_number_in_two_sets_is_two_scenes(self):
+        looks = {**self.looks, **{n.replace("a/", "b/"): v for n, v in self.looks.items()}}
+        truth = {**self.truth, **{n.replace("a/", "b/"): v for n, v in self.truth.items()}}
+        self.assertEqual({c: len(s) for c, s in fwm.examples(looks, truth).items()}, {GREEN: 10, BLUE: 10})
+
+    def test_a_given_model_is_scored_without_any_fitting(self):
+        model = bayes.fit(fwm.examples(self.looks, self.truth))
+        with mock.patch.object(bayes, "fit", side_effect=AssertionError("no training")):
+            score, _ = fwm.held_out(self.looks, self.truth, model=model)
+        self.assertEqual(sum(score["bayes"].values()), len(self.looks) * len(hardware.TERMINALS))
 
     def test_photos_of_a_layout_are_one_scene(self):
         got = fwm.examples(self.looks, self.truth)
