@@ -1,7 +1,6 @@
 """Is Assemvio talking right now? One process-wide flag, set by speak() while a line plays.
 
-Voice input left the submission on Nov 4, so nothing listens today; the flag stays because speak() keeps the
-promise "the mic is muted while we talk" for any future input path, and tests pin it.
+ears.py drops sound that arrives while mic_muted() is True, so the station never obeys its own voice.
 
 mic_muted() is True while speaking and for TAIL_S after, so the room's echo of the last word isn't heard as
 the worker. Speaking can nest (the Piper path falls back to pyttsx3 mid-line): a depth count keeps the flag set

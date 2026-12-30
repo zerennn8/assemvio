@@ -40,13 +40,13 @@ def _find_markers(gray):
     return {} if ids is None else {int(i): c.reshape(4, 2) for c, i in zip(corners, ids.ravel())}
 
 
-def _fit(gray, board):
-    """(found markers, H_board2img) with H_board2img mapping board mm -> image px. Every board marker must be visible."""
+def _fit(gray, board, min_markers=None):
+    """(found markers, H_board2img) with H_board2img mapping board mm -> image px. Every board marker must be visible,
+    unless min_markers says fewer will do (only scripts/fit_wire_model.py asks for that)."""
     found = _find_markers(gray)
-    missing = sorted(set(board.markers) - set(found))
-    if missing:
-        raise RigError(f"marker(s) not found: {missing}")
-    ids = sorted(board.markers)
+    ids = sorted(set(board.markers) & set(found))
+    if len(ids) < (min_markers or len(board.markers)):
+        raise RigError(f"marker(s) not found: {sorted(set(board.markers) - set(found))}")
     H_board2img, _ = cv2.findHomography(np.concatenate([board.marker_corners(k) for k in ids]),
                               np.concatenate([found[k] for k in ids]), cv2.RANSAC, 3.0)
     if H_board2img is None:

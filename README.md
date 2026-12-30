@@ -25,6 +25,7 @@ Everything runs on the station's own computer: no camera image leaves it, and th
 | Shape check | Code in this repo, no model | Finds each plugged lead and its terminal on a checked frame | `assemvio/shape.py` |
 | Colour check | Code in this repo, no model | Second witness on the same frame | `assemvio/colour.py` |
 | Qwen3.5 9B | Open weights (Apache-2.0), through a local Ollama | Plan compile from narration, spoken answers, shift report | `assemvio/local_llm.py`, [docs/LOCAL_MODEL.md](docs/LOCAL_MODEL.md) |
+| Parakeet 110M | NVIDIA, open weights (CC-BY-4.0, credit required) | Spoken commands and questions, with `--voice` | `assemvio/voice/`, [docs/VOICE.md](docs/VOICE.md) |
 | Piper TTS | Open source (GPL-3.0) | Offline speech; default voice `en_US-ljspeech-medium` (public domain) | `assemvio/tts_piper.py` |
 
 ## Pipeline
@@ -41,7 +42,7 @@ flowchart LR
     XC --> V{Verdict<br/>PASS / FAIL / UNSURE}
     V --> SAY[Words<br/>code template]
     SAY --> TTS[Piper TTS<br/>speech lane]
-    KEYS[Keys n / c / r / ? / L] -->|check / confirm / repeat| V
+    KEYS[Keys n / c / r / ? / L<br/>or voice, except c and L] -->|check / confirm / repeat| V
     KEYS -->|? question| LLM[Local model answer]
     KEYS -->|L learn| NAR
     LLM --> TTS
@@ -84,6 +85,39 @@ python scripts/check_rig.py --live --cam 1  # live overlay; s saves a frame, q q
 python scripts/camera_settings.py save      # store the camera's UVC settings in config/camera.json
 assemvio-mentor                             # n = check step, c = confirm a human step, r = repeat, ? = ask, L = learn, q = quit
 ```
+
+## Build a job from a wire list
+
+Put one wire per row in a `.csv` or `.xlsx` file with a Colour column and a Terminal column (Step and Note are
+optional; `config/wire_list_example.csv` shows the shape). The file's name is the job's name.
+
+```powershell
+pip install -e .[dev]                                          # once: adds the Excel and PDF packages
+assemvio-mentor --plan "Pump panel A.xlsx" --preview           # its steps, or every row that can't be used
+assemvio-mentor --plan "Pump panel A.xlsx" --unit SN-1001      # build it; --unit is optional
+```
+
+The window shows the worker one step, a picture of the connector and one answer: right, wrong, wire missing or not
+sure. **v** switches to the setup view for aligning the camera. **u** starts the next unit once one is finished.
+
+Each unit gets a folder, `records/<job>/<unit>/`, with a photo per camera-checked step, `record.json`, and `record.pdf` once it
+is finished. A unit left early stays UNFINISHED. If every wire was already in place at the first check, the
+screen and the record say so, since that is also what the previous unit left on the bench looks like.
+
+When the camera keeps saying "not sure", a lead can settle it: `python scripts/leads.py add "Maria"` once, then `o` at the
+bench and their PIN. The record shows it as Maria's approval, never as a camera pass ([rules](docs/PILOT_PACK.md)).
+
+Only connectors with a file in `config/` work. A new connector still needs its geometry file, and its wire
+colours checked on real photos.
+
+## Hands-free
+
+```powershell
+python scripts/get_voice_models.py   # once, about 105 MB
+assemvio-mentor --voice              # "check", "repeat", "next unit", "cancel", "question, why is it wrong?"
+```
+
+A spoken command can ask for a camera check but can never pass a step. Audio stays on the computer. [docs/VOICE.md](docs/VOICE.md).
 
 ## Environment variables
 

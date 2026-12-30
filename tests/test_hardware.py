@@ -26,6 +26,16 @@ class TerminalsTests(unittest.TestCase):
     def test_the_fixture_has_five(self):
         self.assertEqual(hardware.load_terminals(FIVE), ("T1", "T2", "T3", "T4", "T5"))
 
+    def test_assemvio_block_picks_another_connector_file(self):
+        self.assertEqual(hardware.block_json({}).name, "terminal_block.json")
+        self.assertEqual(hardware.block_json({"ASSEMVIO_BLOCK": "terminal_block_2.json"}),
+                         ROOT / "config" / "terminal_block_2.json")
+        self.assertEqual(hardware.block_json({"ASSEMVIO_BLOCK": str(FIVE)}), FIVE)
+
+    def test_block_and_terminals_come_from_the_same_file(self):
+        from assemvio import block
+        self.assertEqual(block.BLOCK_CONFIG, hardware.TERMINAL_BLOCK_JSON)
+
     def test_plans(self):
         from assemvio.plan import validate_plan
         plan = {"steps": [{"id": 1, "instruction": "", "verification": "visual",

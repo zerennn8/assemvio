@@ -17,7 +17,7 @@ from . import hardware
 from .compile_text import compile_plan
 from .crosscheck import _colour_of, disagreements
 from .events import log_event
-from .plan import Plan, PlanError, validate_plan
+from .plan import Plan, PlanError, allowed_colours, validate_plan
 
 log = logging.getLogger("assemvio.learn")
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,19 +51,17 @@ def observed_map(look):
     return observed, sorted(unsure, key=_order)
 
 
-ANSWERS = ("red", "blue", "yellow")   # what the expert may type for an UNSURE terminal; "none" leaves it empty
-
-
 def question_for(slot, saw_wire):
-    """The on-screen question for one UNSURE terminal."""
+    """The on-screen question for one UNSURE terminal. The expert may type any colour this connector can check;
+    "none" leaves it empty."""
+    colours = "/".join(allowed_colours())
     if saw_wire:
-        return f"{slot}: I see a wire, not sure of colour. Type red/blue/yellow."
-    return f"{slot}: I can't tell what is there. Type red/blue/yellow, or none."
+        return f"{slot}: I see a wire, not sure of colour. Type {colours}."
+    return f"{slot}: I can't tell what is there. Type {colours}, or none."
 
 
 NO_WIRES = "I don't see any wires yet. Build it first, then press L."
 GENERIC = "I couldn't make a plan from that. Build it again, then press L."
-ONLY_COLOURS = "I can only check red, blue and yellow wires."
 
 
 def _plain_one(error):
@@ -75,7 +73,8 @@ def _plain_one(error):
     if m := re.search(r"Colour (\w+) can't be verified", error):
         return f"I can't check {m.group(1)} wires."
     if "is not one of ['red'" in error or "a wire needs a colour" in error:
-        return ONLY_COLOURS
+        *most, last = allowed_colours()
+        return f"I can only check {', '.join(most)} and {last} wires."
     if m := re.search(r"slot '(T\d+)' is already filled", error):
         return f"Terminal {m.group(1)[1:]} is used twice."
     return GENERIC
@@ -203,6 +202,12 @@ class Learner:
             self._say("Can't look yet. Press L again.")
             self._show([f"Can't look yet: {view.reason}."])   # the reason is long: on screen, not spoken
             return False
+        if not getattr(view, "all_markers", True):
+            # With one covered, a wire can read one hole over. The questions ask the expert for its colour, never its
+            # hole, so that would be saved.
+            self._say("Uncover all the corner markers. Press L again.")
+            self._show(["Learning needs all the corner markers in view."])
+            return False
         try:
             look = self.look(frame)
         except Exception as e:   # budget, block ends not sure, a bad frame: the demo carries on
@@ -221,10 +226,10 @@ class Learner:
         return question_for(*self.unsure[0]) if self.unsure else None
 
     def answer(self, text):
-        """The expert's typed answer for the first UNSURE terminal: red / blue / yellow puts that wire there,
+        """The expert's typed answer for the first UNSURE terminal: a colour (allowed_colours) puts that wire there,
         none leaves it empty. True if taken; anything else is refused and the question stays."""
         word = text.strip().lower()
-        if not self.unsure or (word not in ANSWERS and word != "none"):
+        if not self.unsure or (word not in allowed_colours() and word != "none"):
             return False
         slot, _ = self.unsure.pop(0)
         if word != "none":

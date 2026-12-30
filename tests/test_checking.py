@@ -67,7 +67,8 @@ class CheckingTests(unittest.TestCase):
         self.assertEqual(messages[2], CHECKING_SHOWN)        # frame right after the n press
         self.assertEqual(messages[2:9], [CHECKING_SHOWN] * 7)   # held while the 3 s shape check runs
         self.speech.drain(2.0)
-        self.assertIn(CHECKING_SAID, self.said)
+        # said once: alone, or joined to the instruction if the speech thread had not started that yet (mentor._out)
+        self.assertEqual(" ".join(self.said).count(CHECKING_SAID), 1)
         self.assertEqual(self.mentor.message, "Terminal 2 is empty: add red wire.")
         self.assertNotIn(CHECKING_SHOWN, messages[11:])
 

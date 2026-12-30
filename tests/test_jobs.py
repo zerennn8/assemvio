@@ -423,7 +423,7 @@ class LearnTypingTests(unittest.TestCase):
     """P4b-1: L switches to narration the instant it is pressed; while the look is pending, every key but
     Esc is narration text, never a command."""
 
-    def drive(self, keys, look_ok=True, release_at=None):
+    def drive(self, keys, look_ok=True, release_at=None, drain_at=None):
         from assemvio.vision.mentor_view import run
         w = Worker()
         self.addCleanup(w.stop)
@@ -452,6 +452,8 @@ class LearnTypingTests(unittest.TestCase):
                 self.n += 1
                 if self.n == release_at:
                     hold.set()
+                    w.drain(4.0)
+                if self.n == drain_at:
                     w.drain(4.0)
                 return self.n < 60, FRAME
 
@@ -482,7 +484,7 @@ class LearnTypingTests(unittest.TestCase):
 
     def test_enter_after_the_look_lands_hands_the_text_to_finish(self):
         keys = [ord("L")] + [ord(ch) for ch in "red"] + [-1] * 10 + [13, ord("q")]
-        code, commands, typed, calls, _ = self.drive(keys, release_at=6)
+        code, commands, typed, calls, _ = self.drive(keys, release_at=6, drain_at=len(keys))   # the job Enter started ends before q
         self.assertEqual(code, 0)
         self.assertEqual(calls, ["start", ("finish", "red")])
         self.assertEqual(commands, [])
