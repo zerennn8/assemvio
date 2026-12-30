@@ -7,7 +7,7 @@ The folder is scripts/capture_set.py's: NN_i.png and truth.json, or truth_correc
 by layout, never by photo: FOLDS groups of neighbouring layouts, each scored by a model fitted on the others. Both
 columns are the real live path per terminal (photo.perceive's strips, colour, crosscheck's comparison), one photo
 at a time. The saved model is then fitted on every layout. Photos with three of the four markers are used here;
-the live check still wants all four. No model calls, no network.
+the live check asks for hardware.MIN_MARKERS. No model calls, no network.
 """
 import argparse
 import json

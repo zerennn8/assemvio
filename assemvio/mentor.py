@@ -158,22 +158,24 @@ def say_instruction(step, verdict=None):
 class View:
     ready: bool
     reason: str
-    H_board2img: object = None      # board mm -> camera px, when all markers were seen (for the live overlay)
+    H_board2img: object = None      # board mm -> camera px, when enough markers were seen (for the live overlay)
     pose: object = None   # the block's BlockPose at gate resolution, when found (for the live overlay)
     dim: bool = False     # the paper needed a gain above normalize.MAX_GAIN: colour abstains ("Light too dim")
     px_per_mm: float = None   # effective camera px per board mm, from the markers in this frame
     zoomed_out: bool = False  # px_per_mm below MIN_PX_PER_MM: too coarse to trust any check
+    all_markers: bool = True  # False: one was covered and the connector's config allows that. Learn mode refuses it
 
 
-def find_board(gray, board, found_out=None):
-    """(markers found, H_board2img) with H_board2img mapping board mm -> image px, or H_board2img None unless every board marker is seen.
+def find_board(gray, board, found_out=None, min_markers=None):
+    """(markers found, H_board2img) with H_board2img mapping board mm -> image px, or H_board2img None unless every board marker is seen
+    (or min_markers of them, when given).
     found_out: a dict to fill with {marker id: its 4 corners in image px}."""
     corners, ids, _ = cv2.aruco.ArucoDetector(_dictionary()).detectMarkers(gray)
     found = {} if ids is None else {int(i): c.reshape(4, 2) for c, i in zip(corners, ids.ravel())
                                     if int(i) in board.markers}
     if found_out is not None:
         found_out.update(found)
-    if len(found) < len(board.markers):
+    if len(found) < (min_markers or len(board.markers)):
         return len(found), None
     ids = sorted(found)
     H_board2img, _ = cv2.findHomography(np.concatenate([board.marker_corners(k) for k in ids]),
@@ -275,9 +277,11 @@ class ViewGate:
     """Is this frame worth a shape check? Still for still_s, all markers visible, paper patch readable, the
     terminal block found, no hand. The cheap test runs first: the rest only once the view has settled."""
 
-    def __init__(self, board, block=None, still_s=STILL_S, clock=time.monotonic, min_px_per_mm=None):
+    def __init__(self, board, block=None, still_s=STILL_S, clock=time.monotonic, min_px_per_mm=None,
+                 min_markers=None):
         self.board, self.block, self.still_s = board, block or Block.load(), still_s
         self.min_px_per_mm = _min_px_per_mm() if min_px_per_mm is None else min_px_per_mm
+        self.min_markers = min_markers   # hardware.MIN_MARKERS; None = every marker
         self.stillness = Stillness(clock=clock)
 
     def reset(self):
@@ -290,7 +294,7 @@ class ViewGate:
         still = self.stillness.update(frame)
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         markers = {}
-        n, H_board2img = find_board(gray, self.board, markers)
+        n, H_board2img = find_board(gray, self.board, markers, self.min_markers)
         px = marker_px_per_mm(gray, markers, self.board) if H_board2img is not None else None
         zoomed_out = px is not None and px < self.min_px_per_mm
         norm = pose = why = gains = None
@@ -298,7 +302,8 @@ class ViewGate:
             norm, gains, why = normalize_paper(warp_board(frame, H_board2img, self.board, GATE_PX_PER_MM), GATE_PX_PER_MM)
             if norm is not None:
                 pose = find_block(norm, GATE_PX_PER_MM, self.board, self.block)
-        view = lambda ready, reason: View(ready, reason, H_board2img, pose, too_dim(gains), px, zoomed_out)
+        view = lambda ready, reason: View(ready, reason, H_board2img, pose, too_dim(gains), px, zoomed_out,
+                                          n == len(self.board.markers))
         if zoomed_out:   # first: no wait will fix it, and every later check would be on too coarse a picture
             return view(False, ZOOMED_OUT)
         if still < self.still_s:

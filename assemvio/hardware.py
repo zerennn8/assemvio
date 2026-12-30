@@ -38,5 +38,11 @@ def wire_model_json(path=TERMINAL_BLOCK_JSON):
     return CONFIG / name if name else None
 
 
+def load_min_markers(path=TERMINAL_BLOCK_JSON):
+    """How many corner markers a check needs; None (the default) is all of them. See shape.BOUNDARY_3."""
+    return json.loads(Path(path).read_text()).get("min_markers")
+
+
 TERMINALS = load_terminals()
+MIN_MARKERS = load_min_markers()
 SHAPE_MIN_SCORE = load_shape_min_score()

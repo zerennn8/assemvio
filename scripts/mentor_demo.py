@@ -12,7 +12,7 @@ camera decides terminals and colours, the narration the order and a "why" per st
 config/plan_learned.json only if the result validates; never touches plan_demo.json.
 
 Camera index, size, exposure and zoom come from config/camera.json (as check_rig.py --live). On n, the next
-frame that is still for 1 s, shows all four markers and has no hand is checked (assemvio/mentor.py's
+frame that is still for 1 s, shows all four markers (three where the connector's config allows it) and has no hand is checked (assemvio/mentor.py's
 ViewGate) on this computer, through the same path as perceive_photo.py. Every checked frame is saved to frames/ and its wire-end
 debug image to debug/ (both gitignored) so a wrong verdict can be traced afterwards.
 """
@@ -73,7 +73,8 @@ def main(argv=None):
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(PHOTO_DIR / f"{stem}.png"), frame)
         info = {}
-        obs, rows, norm, pose = perceive(frame, board, block=block, info=info)
+        obs, rows, norm, pose = perceive(frame, board, block=block, info=info,
+                                         min_markers=hardware.MIN_MARKERS)
         log.info("  %s", pose)
         DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(DEBUG_DIR / f"{stem}_ends.png"),
@@ -116,7 +117,7 @@ def main(argv=None):
         recovery = None   # re-apply camera.json's zoom when the gate trips (at most once per 5 s)
         if zoom_saved is not None:
             recovery = ZoomRecovery(lambda: set_zoom(cap, zoom_saved), mentor._out)
-        return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
+        return run(cap, ViewGate(board, block, min_markers=hardware.MIN_MARKERS), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
                    key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs,
                    zoom=recovery)
     finally:

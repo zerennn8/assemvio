@@ -38,6 +38,8 @@ ROW_STEP = 2        # trace every 0.2 mm
 BEND = 2            # the strip may move this many px sideways per step (45 degrees)
 WEAKEST_MM = 2.0
 BOUNDARY = 0.08     # a strip within this fraction of a pitch of the line between two holes: too close to call
+BOUNDARY_3 = 0.2    # the same with a corner marker covered: hiding one in turn on 43 photos (Dec 29) moved a wire along
+                    # the block by up to 0.9 mm (0.17 of a pitch), and once by 2.45 mm
 
 
 def _front(norm, pose, px_per_mm):
@@ -106,7 +108,7 @@ def _colour(front, contrast, col):
     return classify_color(median), median
 
 
-def find_wires(norm, pose, block, px_per_mm, reach_mm=15.0):
+def find_wires(norm, pose, block, px_per_mm, reach_mm=15.0, boundary=BOUNDARY):
     """One dict per plugged lead: part ("red wire", or "wire" if its colour can't be told), terminal, score (0..1),
     end_mm (at the face) and other_mm (END_MM out) in board mm, dist_mm, hsv, path_mm (the strip, board mm)."""
     front = _front(norm, pose, px_per_mm)
@@ -130,7 +132,7 @@ def find_wires(norm, pose, block, px_per_mm, reach_mm=15.0):
         if any(abs(along_mm - f["along_mm"]) < MIN_GAP * block.pitch_mm for f in found):
             continue   # two plugs cannot sit this close
         hole = (along_mm - block.hole1_mm) / block.pitch_mm
-        if abs(hole % 1 - 0.5) < BOUNDARY:   # the holes differ by which side of a line it is on: don't guess
+        if abs(hole % 1 - 0.5) < boundary:   # the holes differ by which side of a line it is on: don't guess
             score = min(score, FAINT)
         colour, hsv = _colour(front, contrast, int(cols[round((COLOUR_MM[0] - START_MM) * PX / ROW_STEP)]))
         found.append({"part": f"{colour} wire" if colour else "wire", "terminal": terminal, "score": score,
