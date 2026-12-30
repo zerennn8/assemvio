@@ -27,5 +27,6 @@
   "shape_min_score": 0.5,
   "holes_along": "sheet",
   "wire_model": "wire_model_6.json",
-  "min_markers": 3
+  "min_markers": 3,
+  "seat_gap_mm": 0.8
 }

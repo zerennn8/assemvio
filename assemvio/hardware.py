@@ -43,6 +43,13 @@ def load_min_markers(path=TERMINAL_BLOCK_JSON):
     return json.loads(Path(path).read_text()).get("min_markers")
 
 
+def load_seat_gap(path=TERMINAL_BLOCK_JSON):
+    """Bare paper between the block's face and a wire's plug, in mm, from which the wire counts as not pushed in
+    (shape.seat_gaps). None (the default): this connector isn't checked for it."""
+    return json.loads(Path(path).read_text()).get("seat_gap_mm")
+
+
 TERMINALS = load_terminals()
 MIN_MARKERS = load_min_markers()
 SHAPE_MIN_SCORE = load_shape_min_score()
+SEAT_GAP_MM = load_seat_gap()

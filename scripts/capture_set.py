@@ -18,37 +18,41 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # so `python scripts/capture_set.py` finds the package
 
 COLOURS = ("red", "blue", "yellow", "green")
-BGR = {"red": (60, 40, 220), "blue": (220, 100, 30), "yellow": (40, 210, 240), "green": (90, 150, 30)}
+BGR = {"red": (60, 40, 220), "blue": (220, 100, 30), "yellow": (40, 210, 240), "green": (90, 150, 30),
+       "orange": (20, 130, 250), "black": (0, 0, 0), "grey": (150, 150, 150), "white": (255, 255, 255),
+       "brown": (40, 75, 120), "purple": (170, 60, 130)}   # every colour --colours takes
 FRAMES, GAP_S, HANDS_OFF_S = 5, 0.4, 3.0
 
 
-def layouts(count, holes, seed=1, focus=(), avoid=()):
+def layouts(count, holes, seed=1, focus=(), avoid=(), colours=COLOURS):
     """count different {terminal: colour}, each one wire away from the last (added, moved or taken out), going for
     the colour-and-hole pairs asked for least so far. Same arguments, same list.
     focus: colours that are in every layout and move first; every fourth change goes to another colour.
+    colours: the wires to place, one of each; new colours are taught by photographing them (docs/NEW_COLOURS.md).
     avoid: layouts already photographed, never asked for again."""
     if avoid:   # many orders, those free of old layouts, then the one whose least-seen colour is seen most
-        tries = [_layouts(count, holes, seed + k, focus, anywhere=True) for k in range(1, 2000)]
+        tries = [_layouts(count, holes, seed + k, focus, colours, anywhere=True) for k in range(1, 2000)]
         fresh = [t for t in tries if not any(s in avoid for s in t)]
         if not fresh:
             raise SystemExit("no list without old layouts found: ask for fewer with --count")
         holes_seen = lambda out, c: len({t for s in out for t, k in s.items() if k == c})
         times_seen = lambda out, c: sum(c in s.values() for s in out)
-        return max(fresh, key=lambda out: (min(holes_seen(out, c) for c in COLOURS), min(times_seen(out, c) for c in COLOURS)))
+        return max(fresh, key=lambda out: (min(holes_seen(out, c) for c in colours),
+                                              min(times_seen(out, c) for c in colours)))
     if focus:   # a hole can be taken when its turn comes, so try some orders and keep the one that covers most
-        tries = [_layouts(count, holes, seed + k, focus) for k in range(100)]
+        tries = [_layouts(count, holes, seed + k, focus, colours) for k in range(100)]
         return max(tries, key=lambda out: (len({(t, c) for s in out for t, c in s.items() if c in focus}),
                                              len({c for s in out for c in s.values()})))
-    return _layouts(count, holes, seed, focus)
+    return _layouts(count, holes, seed, focus, colours)
 
 
-def _layouts(count, holes, seed, focus, anywhere=False):
+def _layouts(count, holes, seed, focus, colours=COLOURS, anywhere=False):
     rng, slots = random.Random(seed), [f"T{i}" for i in range(1, holes + 1)]
     now, out, used = {"red": "T2"}, [], {}          # colour -> terminal
     if focus:
         now = {c: slots[2 * i] for i, c in enumerate(focus)}
     if anywhere:   # a random first layout: the usual one has been photographed before
-        now = dict(zip(focus or rng.sample(COLOURS, 1), rng.sample(slots, len(focus) or 1)))
+        now = dict(zip(focus or rng.sample(colours, 1), rng.sample(slots, len(focus) or 1)))
     while True:
         out.append({t: c for c, t in sorted(now.items(), key=lambda x: x[1])})
         for pair in now.items():
@@ -56,7 +60,7 @@ def _layouts(count, holes, seed, focus, anywhere=False):
         if len(out) == count:
             return out
         options = []
-        for c in COLOURS:
+        for c in colours:
             for t in [None, *slots]:
                 new = {k: v for k, v in now.items() if k != c}
                 if focus and ((c in focus) == (len(out) % 4 == 0) or (t is None and c in focus)):
@@ -65,6 +69,8 @@ def _layouts(count, holes, seed, focus, anywhere=False):
                     continue
                 if t is not None:
                     new[c] = t
+                if len(new) >= holes and len(now) < holes:   # always a hole free, or nothing could move next
+                    continue
                 if {v: k for k, v in new.items()} in out:
                     continue
                 # a wire going out covers no new pair, so it is chosen only now and then
@@ -119,9 +125,14 @@ def main(argv=None):
     ap.add_argument("--cam", type=int, default=1)
     ap.add_argument("--count", type=int, default=30)
     ap.add_argument("--focus", default="", help="colours to put in every layout, such as green,blue")
+    ap.add_argument("--colours", default=",".join(COLOURS), help=f"the wires you have, from {', '.join(BGR)}")
     ap.add_argument("--avoid", type=Path, nargs="*", default=[], help="earlier sets whose layouts must not come back")
     ap.add_argument("--out", default=str(ROOT / "frames" / time.strftime("set_%Y%m%d")))
     args = ap.parse_args(argv)
+    split = lambda s: tuple(c.strip() for c in s.split(",") if c.strip())
+    colours, focus = split(args.colours), split(args.focus)
+    if unknown := [c for c in colours if c not in BGR] or [c for c in focus if c not in colours]:
+        ap.error(f"{', '.join(unknown)}: --colours takes {', '.join(BGR)}, and --focus only colours in --colours")
     import cv2
     from assemvio import hardware
     from assemvio.camera import open_camera
@@ -131,7 +142,7 @@ def main(argv=None):
     old = [{t: part.split()[0] for t, part in s.items()} for folder in args.avoid
            for f in (folder / "truth.json", folder / "truth_corrected.json") if f.exists()
            for s in json.loads(f.read_text()).values()]
-    todo = layouts(args.count, holes, focus=tuple(c for c in args.focus.split(",") if c), avoid=old)
+    todo = layouts(args.count, holes, focus=focus, avoid=old, colours=colours)
     done = lambda i: (out / f"{i + 1:02d}_{FRAMES - 1}.png").exists()
     i = next((k for k in range(len(todo)) if not done(k)), len(todo))
     cap, win = open_camera(args.cam), "Assemvio: build this layout"

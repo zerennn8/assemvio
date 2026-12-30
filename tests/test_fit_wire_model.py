@@ -57,5 +57,28 @@ class HeldOutTests(unittest.TestCase):
             self.assertEqual(sum(c.values()), len(self.looks) * len(hardware.TERMINALS))
 
 
+class NewColourTests(unittest.TestCase):
+    """Teaching a colour must not add wrong answers on the ones already known."""
+    looks = {f"a/{i:02d}_0.png": look(p, [0.0, 0.0, 0.5, 0.1]) for i, p in enumerate((BLUE, BLUE, GREEN), 1)}
+    truth = {"a/01_0.png": {"T1": BLUE}, "a/02_0.png": {"T1": BLUE}, "a/03_0.png": {"T1": GREEN}}
+
+    def broke(self, misses, before=()):
+        with mock.patch.object(fwm, "held_out", return_value=({}, dict(before))):
+            return fwm.newly_wrong(self.looks, self.truth, {BLUE, bayes.NOT_A_WIRE}, misses)
+
+    def test_a_new_wrong_answer_on_a_known_colour_is_reported(self):
+        miss = {f"a layout 1 T1: {BLUE} read as {GREEN}": 1}
+        self.assertEqual(self.broke(miss), {BLUE: 1})
+        self.assertEqual(self.broke(miss, before=miss), {})
+
+    def test_not_sure_and_misses_on_the_new_colour_itself_are_not(self):
+        self.assertEqual(self.broke({f"a layout 1 T1: {BLUE} read as ?": 1, f"a layout 3 T1: {GREEN} read as {BLUE}": 1}), {})
+
+    def test_every_hole_is_counted_under_what_was_in_it(self):
+        parts = fwm.by_part(self.looks, self.truth, {f"a layout 1 T1: {BLUE} read as ?": 1})
+        self.assertEqual(dict(parts[BLUE]), {"right": 1, "not sure": 1})
+        self.assertEqual(sum(sum(c.values()) for c in parts.values()), 3 * len(hardware.TERMINALS))
+
+
 if __name__ == "__main__":
     unittest.main()

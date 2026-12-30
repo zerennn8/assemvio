@@ -35,7 +35,7 @@ from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import normalize_paper, too_dim, warp_board
 from . import hardware
-from .crosscheck import DISAGREE, SCENE_CHANGED, UNSURE_PREFIX, CrossCheckVerifier
+from .crosscheck import DISAGREE, NOT_SEATED, SCENE_CHANGED, UNSURE_PREFIX, CrossCheckVerifier
 from .observe import Seen
 from .verifier import Verdict
 from .vote import Vote
@@ -142,6 +142,8 @@ def say_instruction(step, verdict=None):
         return "Something moved during the check. Press n again."
     if verdict.state == "UNSURE":   # never a pass: name the terminal and let the worker look (P2-8)
         first = verdict.reason[len(UNSURE_PREFIX):].split("(")[0].split(",")[0].strip()
+        if NOT_SEATED in verdict.reason:
+            return f"Push the wire at {_terminal(first)} fully in."
         return f"Not sure about {_terminal(first)}. Check it."
     if verdict.state == "UNKNOWN" and verdict.reason.startswith("can't see:"):
         first = verdict.reason.split(":", 1)[1].split(",")[0].strip()

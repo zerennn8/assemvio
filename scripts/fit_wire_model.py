@@ -46,8 +46,7 @@ def read(path):
     except Exception as e:   # no markers, no connector: say so and leave the photo out
         return f"{path.parent.name}/{path.name}", f"{type(e).__name__}: {e}"
     colour, _ = colour_observation(norm, pose, block, PX_PER_MM, gains=info["gains"])
-    strips = [{"terminal": r["terminal"], "score": r["score"], "x": x}
-              for r, x in zip(rows, bayes.features(norm, pose, rows, PX_PER_MM))]
+    strips = bayes.strips_of(norm, pose, rows, PX_PER_MM)
     return f"{path.parent.name}/{path.name}", (obs, colour, strips, bayes.plug_area(norm, pose, block, PX_PER_MM))
 
 
@@ -105,6 +104,30 @@ def held_out(looks, truth, model=None):
     return score, misses
 
 
+def by_part(looks, truth, misses):
+    """{part or "-": Counter of right / not sure / wrong}, the Bayesian column split by what was really in the hole."""
+    out = defaultdict(Counter)
+    for name in looks:
+        for t in hardware.TERMINALS:
+            out[truth[name].get(t, "-")]["right"] += 1
+    for what, n in misses.items():
+        want, saw = what.rpartition(": ")[2].split(" read as ")
+        out[want]["right"] -= n
+        out[want]["not sure" if saw == "?" else "wrong"] += n
+    return out
+
+
+def newly_wrong(looks, truth, known, misses):
+    """What teaching a new colour broke: {part: extra wrong answers} on the layouts that hold only known parts, against
+    a fit without the new colour's photos; held-out layouts both times. Empty: safe to save.
+    misses: held_out's, for the fit on everything."""
+    old = {n: v for n, v in looks.items() if set(truth[n].values()) <= known}
+    mine = tuple(f"{folder} layout {number} " for folder, number in {layout_of(n) for n in old})
+    after = by_part(old, truth, {k: n for k, n in misses.items() if k.startswith(mine)})
+    before = by_part(old, truth, held_out(old, truth)[1]) if old else {}
+    return {p: c["wrong"] - before[p]["wrong"] for p, c in after.items() if c["wrong"] > before[p]["wrong"]}
+
+
 def report(title, score, misses):
     print(title)
     for who, c in score.items():
@@ -117,7 +140,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("folders", type=Path, nargs="+")
     ap.add_argument("--score", type=Path, help="only score this saved model, no fitting: for photos it never saw")
-    ap.add_argument("--out", type=Path, help="save the model fitted on every layout here")
+    ap.add_argument("--out", type=Path, help="save the model fitted on every layout here; not if a new colour adds "
+                                             "wrong answers on the ones the file there already knows")
+    ap.add_argument("--force", action="store_true", help="save it anyway")
     args = ap.parse_args(argv)
     truth, paths = {}, []
     for folder in args.folders:
@@ -134,8 +159,20 @@ def main(argv=None):
         report(f"{len(looks)} photos, {args.score.name} as it is", *held_out(looks, truth, bayes.load(args.score)))
         return 0
     score, misses = held_out(looks, truth)
+    parts = by_part(looks, truth, misses)
     report(f"{len(looks)} photos of {len({layout_of(n) for n in looks})} layouts, each scored by a model that never "
            "saw it", score, misses)
+    print("  bayes, by what was in the hole (- is empty):")
+    for part, c in sorted(parts.items()):
+        print(f"    {part:12} right {c['right']}, not sure {c['not sure']}, wrong {c['wrong']} of {sum(c.values())}")
+    if args.out and args.out.exists():
+        known = set.intersection(*(set(look["classes"]) for look in bayes.load(args.out)["looks"].values()))
+        new = set(parts) - known
+        broke = newly_wrong(looks, truth, known, misses) if new else {}
+        if broke and not args.force:
+            print(f"not saved: with {', '.join(sorted(new))} added, more wrong answers on "
+                  + ", ".join(f"{p} (+{n})" for p, n in sorted(broke.items())) + ". Take more photos, or --force.")
+            return 1
     if args.out:
         args.out.write_text(json.dumps(fitted(looks, truth), indent=1) + "\n")
         print(f"saved {args.out}")

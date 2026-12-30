@@ -28,6 +28,7 @@ class Observation:
     occupied: dict        # slot -> Seen
     occluded: set         # slots we cannot judge (hand over it, or a low-confidence mask)
     scores: dict = field(default_factory=dict)   # slot -> the shape check's score of the strip that filled it (shape looks only)
+    loose: set = field(default_factory=set)      # slots whose wire is there but not pushed in all the way (shape.seat_gaps)
 
 
 def orientation_deg(mask):
