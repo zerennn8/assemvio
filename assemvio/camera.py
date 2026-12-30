@@ -3,12 +3,15 @@
 Moved verbatim from scripts/ in the Assemvio rename; bodies unchanged."""
 import argparse
 import json
+import logging
+import queue
 import time
 from pathlib import Path
 import cv2
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
+log = logging.getLogger("assemvio.camera")
 
 
 CAMERA_CONFIG = ROOT / "config" / "camera.json"
@@ -271,6 +274,113 @@ def open_camera(index, factory=cv2.VideoCapture, min_rows=MIN_ROWS, size=DEFAULT
     print(f"camera {index} delivered {w}x{h} {info['fourcc']} via {info['backend']} (asked {size[0]}x{size[1]})")
     apply_config(cap, settings_path)
     return cap
+
+
+READ_TIMEOUT_S = 5.0     # a read that takes longer than this is a hung driver, not a slow frame
+READ_TRIES = 3           # failed reads in a row that mean the camera is gone (one can be a hiccup)
+REOPEN_EVERY_S = 2.0     # pause between attempts to reopen a lost camera
+LOST_WAIT_S = 0.03       # how long read() waits while lost, so the caller's loop doesn't spin
+
+
+class _Reader:
+    """Owns one open capture. Reads run on its thread, so a read that hangs in the driver can be given up on,
+    and whatever happens the capture is released there, once the driver lets go."""
+
+    def __init__(self, cap):
+        self.cap, self._ask, self._got = cap, queue.SimpleQueue(), queue.SimpleQueue()
+        self._thread = threading.Thread(target=self._run, name="assemvio-camera", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        try:
+            while self._ask.get():
+                try:
+                    got = self.cap.read()
+                except Exception as e:
+                    log.info("camera read failed: %s: %s", type(e).__name__, e)
+                    got = (False, None)
+                self._got.put(got)
+        finally:
+            self.cap.release()
+
+    def read(self, timeout_s):
+        """(ok, frame), or None if the driver hung. After None this reader must be closed, not read again."""
+        self._ask.put(True)
+        try:
+            return self._got.get(timeout=timeout_s)
+        except queue.Empty:
+            return None
+
+    def close(self, wait_s=0.0):
+        self._ask.put(False)
+        self._thread.join(wait_s)
+
+
+class LiveCamera:
+    """An open capture that comes back after it drops out. read/set/get/release as cv2.VideoCapture's.
+
+    When the camera stops delivering (unplugged, or its driver hangs), read() returns (False, None), `lost` is
+    True, and a background thread calls reopen() every retry_s until it returns a capture; read() then delivers
+    from that one. reopen should be open_camera, so exposure, zoom and size are applied again. Except for the
+    one read that finds a hang (read_timeout_s), read() never blocks on a lost camera, so the window stays alive.
+    Call it from one thread."""
+
+    def __init__(self, cap, reopen, read_timeout_s=READ_TIMEOUT_S, retry_s=REOPEN_EVERY_S, lost_wait_s=LOST_WAIT_S):
+        self._reopen, self.read_timeout_s, self.retry_s, self.lost_wait_s = reopen, read_timeout_s, retry_s, lost_wait_s
+        self._lock, self._closed, self._opened = threading.Lock(), threading.Event(), queue.SimpleQueue()
+        self._reader = _Reader(cap)
+
+    @property
+    def lost(self):
+        return self._reader is None
+
+    def read(self):
+        if self._reader is None:
+            try:
+                self._reader = _Reader(self._opened.get(timeout=self.lost_wait_s))
+            except queue.Empty:
+                return False, None
+            log.info("camera is back")
+        for _ in range(READ_TRIES):
+            got = self._reader.read(self.read_timeout_s)
+            if got is None:
+                break
+            ok, frame = got
+            if ok and frame is not None:
+                return True, frame
+        log.info("camera %s; reopening", "read hung" if got is None else "stopped delivering frames")
+        reader, self._reader = self._reader, None
+        threading.Thread(target=self._reopen_until_open, args=(reader,), name="assemvio-reopen", daemon=True).start()
+        return False, None
+
+    def _reopen_until_open(self, reader):
+        reader.close(wait_s=self.read_timeout_s)   # let go of the old capture first; a hung one is left behind
+        while not self._closed.is_set():
+            try:
+                cap = self._reopen()
+            except Exception as e:   # RigError (not there yet), or whatever a half-plugged driver throws
+                log.info("camera not back yet: %s", e)
+                self._closed.wait(self.retry_s)
+                continue
+            with self._lock:   # against release(): the capture is handed over or released, never dropped
+                if not self._closed.is_set():
+                    self._opened.put(cap)
+                    return
+            cap.release()
+
+    def set(self, prop, value):
+        return self._reader.cap.set(prop, value) if self._reader is not None else False
+
+    def get(self, prop):
+        return self._reader.cap.get(prop) if self._reader is not None else 0.0
+
+    def release(self):
+        with self._lock:
+            self._closed.set()
+        if self._reader is not None:
+            self._reader.close(wait_s=2.0)
+        while not self._opened.empty():
+            self._opened.get().release()
 
 
 def list_cameras(factory=cv2.VideoCapture, indices=range(5), size=DEFAULT_SIZE):

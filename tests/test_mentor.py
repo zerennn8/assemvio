@@ -197,8 +197,8 @@ class ViewGateTests(unittest.TestCase):
         self.assertEqual(first.reason, "Camera zoomed out: fix zoom")
 
     def test_dim_paper_is_reported_but_does_not_block(self):
-        # LX-5: paper reading ~75 needs a gain of 2.5 (limit 2.2): colour will abstain; the status bar says so.
-        dim = (page_frame() * 0.3).astype(np.uint8)
+        # LX-5: paper reading ~70 needs a gain of 2.7 (limit 2.5): colour will abstain; the status bar says so.
+        dim = (page_frame() * 0.28).astype(np.uint8)
         _, view = self.assess_still(dim)
         self.assertTrue(view.dim)
         _, bright = self.assess_still(page_frame())

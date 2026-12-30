@@ -239,7 +239,7 @@ class DimLightTests(unittest.TestCase):
         self.assertTrue(obs.occupied)
 
     def test_any_one_channel_above_the_limit_abstains(self):
-        for gains in ([2.21, 1, 1], [1, 2.21, 1], [1, 1, 3.0]):
+        for gains in ([MAX_GAIN + 0.01, 1, 1], [1, MAX_GAIN + 0.01, 1], [1, 1, 3.0]):
             obs, rows = colour_observation(self.img, self.pose, BLOCK, PX, gains=np.array(gains))
             self.assertEqual((obs.occupied, obs.occluded, rows), ({}, set(), []), gains)
 
@@ -248,8 +248,8 @@ class DimLightTests(unittest.TestCase):
         self.assertTrue(obs.occupied)
 
     def test_too_dim_is_any_channel_above_the_limit(self):
-        self.assertFalse(too_dim(np.array([2.2, 2.2, 2.2])))
-        self.assertTrue(too_dim(np.array([1.0, 1.0, 2.2001])))
+        self.assertFalse(too_dim(np.array([MAX_GAIN] * 3)))
+        self.assertTrue(too_dim(np.array([1.0, 1.0, MAX_GAIN + 0.0001])))
         self.assertFalse(too_dim(None))
 
 
@@ -302,3 +302,67 @@ class YellowWitnessTests(unittest.TestCase):
         # the block reads H 43-87 (1st-99th percentile over every saved frame)
         for h in (43, 53, 72, 87):
             self.assertFalse(colour_mask(np.array([[[h, 150, 110]]], np.uint8), "yellow")[0, 0])
+
+
+class CyanLampTests(unittest.TestCase):
+    """Dec 22 audit: under the cyan lamp only red needed a gain of 2.22-2.42 (blue and green ~1.3-1.7), so the
+    old limit of 2.2 silenced colour on four real photos. RealPhotoTests don't pass gains, so they never saw it."""
+    CLEAN = ("oct29_144847.png", "oct29_145116.png")      # truth: red T3, blue T4
+    SMEARED = RealPhotoTests.BLURRED                     # colour misreads red as T2 at any light limit (known bug)
+
+    def prepared(self, name, dim=1.0):
+        from assemvio.normalize import normalize_paper, warp_board
+        from assemvio.vision.rig import _fit, _gray
+        img = cv2.imread(str(ROOT / "test_photos" / name), cv2.IMREAD_COLOR)
+        _, H_board2img = _fit(_gray(img), BOARD)
+        warped = np.rint(warp_board(img, H_board2img, BOARD, PX) * dim).astype(np.uint8)
+        norm, gains, _ = normalize_paper(warped, PX)
+        return colour_observation(norm, find_block(norm, PX, BOARD, BLOCK), BLOCK, PX, gains=gains)[0], gains
+
+    def verdict(self, first, colour, expected):
+        from assemvio.crosscheck import CrossCheckVerifier, Look
+        from assemvio.observe import Observation, Seen
+        from assemvio.plan import Plan
+        plan = Plan.from_dict({"steps": [{"id": 1, "instruction": "x", "verification": "visual", "place": [
+            {"slot": s, "part": p} for s, p in expected.items()]}]}, BOARD)
+        return CrossCheckVerifier(plan, 0).update(
+            Look(Observation({s: Seen(p, 0) for s, p in first.items()}, set()), colour)).state
+
+    TRUTH = {"T3": "red wire", "T4": "blue wire"}
+
+    def test_every_labelled_photo_reads_right_with_its_own_gains(self):
+        import json
+        truth = json.loads((ROOT / "test_photos" / "truth.json").read_text())
+        names = [n for n in truth if (ROOT / "test_photos" / n).is_file() and n not in self.SMEARED]
+        self.assertEqual(len(names), 14)
+        for name in names:
+            with self.subTest(name=name):
+                obs, _ = self.prepared(name)
+                self.assertEqual({s: o.part for s, o in obs.occupied.items()}, truth[name])
+
+    def test_a_right_build_now_passes(self):
+        for name in self.CLEAN:
+            with self.subTest(name=name):
+                self.assertEqual(self.verdict(self.TRUTH, self.prepared(name)[0], self.TRUTH), "PASS")
+
+    def test_a_wrong_wire_never_passes_even_if_the_first_witness_says_it_is_right(self):
+        wrong = ({"T3": "blue wire", "T4": "red wire"}, {"T2": "red wire", "T4": "blue wire"},
+                 {"T3": "red wire", "T5": "blue wire"}, {"T3": "yellow wire", "T4": "blue wire"})
+        for name in self.CLEAN:
+            colour = self.prepared(name)[0]
+            for plan in wrong:
+                with self.subTest(name=name, plan=plan):
+                    self.assertNotEqual(self.verdict(plan, colour, plan), "PASS")      # fooled first witness
+                    self.assertNotEqual(self.verdict(self.TRUTH, colour, plan), "PASS")   # honest one
+
+    def test_the_smeared_photos_still_do_not_pass(self):
+        for name in self.SMEARED:
+            with self.subTest(name=name):
+                self.assertEqual(self.verdict(self.TRUTH, self.prepared(name)[0], self.TRUTH), "VERIFYING")
+
+    def test_real_photos_darkened_past_the_limit_still_abstain(self):
+        for name in self.CLEAN:
+            with self.subTest(name=name):
+                obs, gains = self.prepared(name, dim=0.85)
+                self.assertGreater(gains.max(), MAX_GAIN)
+                self.assertEqual(obs.occupied, {})

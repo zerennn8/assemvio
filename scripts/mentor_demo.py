@@ -39,7 +39,7 @@ from assemvio.jobs import Worker  # noqa: E402
 from assemvio.mentor import Mentor, ViewGate  # noqa: E402
 from assemvio.perf import TIMINGS  # noqa: E402
 from assemvio.plan import Plan  # noqa: E402
-from assemvio.camera import CAMERA_CONFIG, RigError, load_camera_json, open_camera, set_zoom  # noqa: E402
+from assemvio.camera import CAMERA_CONFIG, LiveCamera, RigError, load_camera_json, open_camera, set_zoom  # noqa: E402
 from assemvio.vision.mentor_view import DEFAULT_PLAN, log, run  # noqa: E402
 from assemvio.vision.photo import SEG_PX_PER_MM, answer_crop, draw_terminal_debug, perceive  # noqa: E402
 from assemvio.stability import wire_ends  # noqa: E402
@@ -96,7 +96,7 @@ def main(argv=None):
     learn_look = lambda frame, prompts: look_at(frame, prompts, f"learn_{time.strftime('%Y%m%d-%H%M%S')}")
 
     try:
-        cap = open_camera(cam)
+        cap = LiveCamera(open_camera(cam), lambda: open_camera(cam))   # reopens it if it drops out
     except RigError as e:
         print(f"FAIL: {e}")
         return 1

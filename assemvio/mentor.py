@@ -71,6 +71,7 @@ PROBLEMS = {"FAIL", "INCOMPLETE", "UNKNOWN", "UNSURE"}
 
 # PL-1: the moment n (or voice "check") is pressed, before the view settles or SAM starts, the worker sees and
 # hears that it was taken. Shown with an ellipsis (still going), said as a plain word (TTS reads "…" oddly).
+CAMERA_LOST_SAID = "Camera lost. Reconnecting."
 CHECKING_SHOWN, CHECKING_SAID = "Checking…", "Checking."
 # The vote (SAM and colour disagreed): the worker hears and sees once that it is looking again.
 AGAIN_SHOWN, AGAIN_SAID = "Checking again…", "Checking again."
@@ -278,6 +279,10 @@ class ViewGate:
         self.board, self.block, self.still_s = board, block or Block.load(), still_s
         self.min_px_per_mm = _min_px_per_mm() if min_px_per_mm is None else min_px_per_mm
         self.stillness = Stillness(clock=clock)
+
+    def reset(self):
+        """Forget the view so far (the camera was gone): the still spell starts over with the next frame."""
+        self.stillness.ref = self.stillness.since = None
 
     def assess(self, frame):
         """View with the readiness verdict. Markers and the block are looked for on every frame (the live view
@@ -548,6 +553,24 @@ class Mentor:
                 self.message = ""
             log.info("cancelled jobs %s%s", hit, " (and a check waiting for a clear view)" if waiting else "")
         return bool(hit) or waiting
+
+    def camera_lost(self):
+        """The camera stopped. Any check asked for or running is dropped: the board can change unseen before the
+        camera is back, so nothing seen before the gap may settle a step after it."""
+        if self.jobs is not None:
+            self.jobs.cancel_kinds(("sam",))
+        self.wanted, self.voting, self.pending = False, None, None
+        if not self.done:
+            self.status = f"step {self.step.id}: camera lost, reconnecting"
+        self._out(CAMERA_LOST_SAID)
+
+    def camera_back(self):
+        if self.done:
+            self._out("Camera is back.")
+            return
+        key, what = ("c", "when you have done it") if self.step.verification == "human" else ("n", "to check")
+        self.status = f"step {self.step.id}/{len(self.plan.steps)}: press {key} when done"
+        self._out(f"Camera is back. Press {key} {what}.")
 
     def _looked(self, job, stamp):
         """on_done for a SAM job, on the camera loop's thread."""

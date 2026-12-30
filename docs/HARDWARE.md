@@ -91,11 +91,26 @@ zoom is right, so it left no headroom.
   re-applies that did not clear the gate, it stops and says `"Camera zoomed out: check Logi auto-framing"`
   (at most every `SAY_S = 10.0` s). Once the gate clears, the counters reset.
 
+## Camera dropouts
+
+- `camera.LiveCamera` treats 3 failed reads in a row, or one read over 5 s, as a lost camera. It reopens the same
+  index every 2 s with `open_camera`, so size, exposure and saved zoom are applied again.
+- The window stays up: `q` and typing work, `n` and `L` do nothing. A check asked for before the dropout is dropped
+  and the worker is told to press `n` again.
+- It reopens by index. If Windows gives that index to another camera, that one is opened; the marker gate then
+  refuses every check, but the right camera needs a restart.
+- `check_rig.py --live` still stops when the camera does.
+
 ## Light and color
 
 - Frame brightness at zoom 250: 108 (mean grey, whole frame). Sharpness (Laplacian variance): 24.
 - Paper gains to (190, 190, 190), BGR: **0.837, 0.929, 1.557**. The paper reads cyan: red is about 60% of
   blue. The same with `auto_wb` 1 or 0, so the lamp or the driver's white balance sets it, not the flag.
+- **Light limit** (`normalize.MAX_GAIN = 2.5`): if any channel needs a higher gain, the colour witness abstains and
+  the window says "Light too dim". It was 2.2, which the cyan lamp's red channel alone passed (2.22-2.42) on four
+  labelled photos. With the test photos darkened in software, a further photo starts to misread at 2.7.
+- **Known misread, any light:** the brown shadow beside a black shroud can join the red wire's blob and move its end
+  one terminal over (`oct29_144845`, `oct29_145611`). SAM disagrees there, so the step ends "not sure", not PASS.
 - Marker blacks look grey in the frame; contrast is enough for detection and the edge metric.
 
 ## Re-run
