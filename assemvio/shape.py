@@ -41,6 +41,12 @@ BOUNDARY = 0.08     # a strip within this fraction of a pitch of the line betwee
 BOUNDARY_3 = 0.2    # the same with a corner marker covered: hiding one in turn on 43 photos (Dec 29) moved a wire along
                     # the block by up to 0.9 mm (0.17 of a pitch), and once by 2.45 mm
 
+# A wire that isn't pushed in shows paper between the block's face and its black plug. A plug is 2.3 mm wide, so the
+# middle of a 1.6 mm window is dark on a seated one; the bare metal pin of a loose one is 0.64 mm and can't hide the paper.
+SEAT_MM = (0.2, 3.5)        # looked at, in front of the face
+SEAT_HALF_MM = 0.8
+SEAT_PAPER = 0.5            # brighter than this share of white paper is paper, not plug
+
 
 def _front(norm, pose, px_per_mm):
     """The paper in front of the block, straightened: row = mm from the face x PX, column = mm along x PX."""
@@ -139,3 +145,18 @@ def find_wires(norm, pose, block, px_per_mm, reach_mm=15.0, boundary=BOUNDARY):
                       "end_mm": tuple(end), "other_mm": tuple(to_board(cols[-1], ys[-1])), "dist_mm": dist,
                       "along_mm": along_mm, "hsv": hsv, "path_mm": np.array([to_board(c, y) for c, y in zip(cols, ys)])})
     return found
+
+
+def seat_gaps(norm, pose, rows, px_per_mm):
+    """For each of find_wires' rows: mm of bare paper between the block's face and the wire's plug. On the 6-hole row's
+    photos (Dec 30, 401 wires in 58 layouts, all taken as pushed in) 1 read 0.8 or more; the same photos with the
+    wires moved 1 mm out read 0.9 to 1.8. The moved wires are simulated: re-check on real ones."""
+    front = _front(norm, pose, px_per_mm).max(axis=2) / 190
+    ys, half = np.arange(round(SEAT_MM[0] * PX), round(SEAT_MM[1] * PX)), round(SEAT_HALF_MM * PX)
+    out = []
+    for r in rows:
+        rel = r["path_mm"] - pose.p0
+        cols = np.interp(ys, (rel @ pose.n) * PX, (rel @ pose.u + MARGIN_MM) * PX).round().astype(int)
+        out.append(sum(float(np.median(front[y, max(c - half, 0):c + half + 1])) > SEAT_PAPER
+                       for y, c in zip(ys, cols)) / PX)
+    return out

@@ -9,7 +9,7 @@ import numpy as np
 from assemvio import bayes, hardware
 from assemvio.crosscheck import CrossCheckVerifier, Look
 from assemvio.observe import Observation, Seen
-from assemvio.shape import find_wires
+from assemvio.shape import find_wires, seat_gaps
 from tests import test_shape as drawn
 
 CENTRES = {"-": (0.0, 0.0, 0.1, 0.5), "red wire": (-0.1, 1.5, 0.6, 0.1), "blue wire": (-1.0, -0.6, 0.6, 0.1),
@@ -114,6 +114,50 @@ class FuseTests(unittest.TestCase):
         a, b = obs({"T2": "wire"}), obs({"T2": "blue wire"})
         bayes.fuse(a, b, [strip("T2", CENTRES["-"])], PAIR)
         self.assertEqual((a.occupied["T2"].part, b.occupied["T2"].part), ("wire", "blue wire"))
+
+
+class NotPushedInTests(unittest.TestCase):
+    """A wire standing off the block can't pass, and the worker is told to push it in."""
+
+    def gap(self, start, pin=False):
+        img = drawn.paper()
+        drawn.lead(img, 2, drawn.RED, start=start)
+        if pin:
+            x, y = drawn.POSE.hole_center(2, drawn.BLOCK)
+            drawn.line(img, [(x, y), (x, y + start)], (70, 70, 70), 0.64)
+        rows = find_wires(img, drawn.POSE, drawn.BLOCK, drawn.PX)
+        return seat_gaps(img, drawn.POSE, rows, drawn.PX)[0]
+
+    def test_the_gap_is_measured_with_or_without_the_pin_showing(self):
+        self.assertLess(self.gap(0.0), 0.3)
+        for pin in (False, True):
+            self.assertAlmostEqual(self.gap(2.2, pin), 1.2, delta=0.45)   # drawn lines have round ends: ~1 mm less
+
+    def fuse(self, gap, seat_gap=0.8):
+        return bayes.fuse(obs({"T2": "red wire"}), obs({"T2": "red wire"}),
+                          [{**strip("T2", CENTRES["red wire"]), "gap": gap}], PAIR, seat_gap=seat_gap)
+
+    def test_a_loose_wire_never_passes_and_the_words_say_push(self):
+        from assemvio.board import Board
+        from assemvio.mentor import say_instruction
+        from assemvio.plan import Plan
+        plan = Plan.from_dict({"steps": [{"id": 1, "instruction": "", "verification": "visual",
+                                          "place": [{"slot": "T2", "part": "red wire"}]}]},
+                              Board.load(hardware.CONFIG / "board_paper.json"))
+        v = CrossCheckVerifier(plan, 0).update(Look(*self.fuse(1.0)))
+        self.assertEqual(v.state, "UNSURE")
+        self.assertEqual(say_instruction(plan.steps[0], v), "Push the wire at terminal 2 fully in.")
+        self.assertEqual(CrossCheckVerifier(plan, 0).slot_results(Look(*self.fuse(1.0)))["T2"][0], "UNSURE")
+        self.assertEqual(CrossCheckVerifier(plan, 0).update(Look(*self.fuse(0.5))).state, "PASS")
+        wrong = Plan.from_dict({"steps": [{"id": 1, "instruction": "", "verification": "visual",
+                                           "place": [{"slot": "T2", "part": "blue wire"}]}]},
+                               Board.load(hardware.CONFIG / "board_paper.json"))
+        v = CrossCheckVerifier(wrong, 0).update(Look(*self.fuse(1.0)))   # never told to push in the wrong wire
+        self.assertEqual((v.state, say_instruction(wrong.steps[0], v)), ("UNSURE", "Not sure about terminal 2. Check it."))
+
+    def test_a_connector_without_the_setting_is_not_checked(self):
+        self.assertEqual(self.fuse(3.0, seat_gap=None)[0].loose, set())
+        self.assertIsNone(hardware.load_seat_gap(hardware.CONFIG / "terminal_block.json"))
 
 
 class FeatureTests(unittest.TestCase):

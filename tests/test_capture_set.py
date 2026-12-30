@@ -1,10 +1,12 @@
 """scripts/capture_set.py: the wiring layouts it asks for. No camera."""
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.capture_set import COLOURS, layouts, marker_note, record
+from scripts.capture_set import COLOURS, layouts, main, marker_note, record
 
 
 class LayoutTests(unittest.TestCase):
@@ -46,6 +48,25 @@ class FocusTests(LayoutTests):
             self.assertEqual({t for s in self.sets for t, k in s.items() if k == c}, {f"T{i}" for i in range(1, 7)})
         self.assertTrue(all({"green", "blue"} <= set(s.values()) for s in self.sets))
         self.assertEqual({c for s in self.sets for c in s.values()}, set(COLOURS))   # the others still turn up
+
+
+class NewColourTests(unittest.TestCase):
+    """--colours: teaching orange and black, in as few layouts as cover every hole."""
+    SIX = (*COLOURS, "orange", "black")
+
+    def test_new_colours_visit_every_hole(self):
+        new = layouts(15, 6, focus=("orange", "black"), colours=self.SIX)
+        self.assertEqual(len({tuple(sorted(s.items())) for s in new}), 15)
+        for c in ("orange", "black"):
+            self.assertEqual({t for s in new for t, k in s.items() if k == c}, {f"T{i}" for i in range(1, 7)})
+
+    def test_a_hole_is_always_left_free(self):
+        for s in layouts(40, 6, colours=self.SIX):
+            self.assertLess(len(s), 6)
+
+    def test_a_colour_it_has_no_name_for_is_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main(["--colours", "red,mauve"])
 
 
 class NewLayoutTests(unittest.TestCase):

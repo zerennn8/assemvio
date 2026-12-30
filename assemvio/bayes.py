@@ -23,7 +23,7 @@ import numpy as np
 
 from . import hardware
 from .observe import Observation, Seen
-from .shape import COLOUR_MM, CONTRAST_CAP, FAINT, MARGIN_MM, PX, SOLID, _edge_contrast, _front
+from .shape import COLOUR_MM, CONTRAST_CAP, FAINT, MARGIN_MM, PX, SOLID, _edge_contrast, _front, seat_gaps
 
 NOT_A_WIRE = "-"
 SURE = 0.95                 # fixed before any result was seen
@@ -188,7 +188,7 @@ def posterior(x, model):
     return {c: float(v / total) for c, v in p.items()}
 
 
-def fuse(shape, colour, strips, model, dark=None):
+def fuse(shape, colour, strips, model, dark=None, seat_gap=hardware.SEAT_GAP_MM):
     """(shape, colour) Observations with each strip's class in place of both witnesses' reading at its terminal.
 
     strips: shape rows with their features as "x". Each measurement reads the strip on its own, and only the same sure
@@ -197,7 +197,10 @@ def fuse(shape, colour, strips, model, dark=None):
     shape score (a faint strip, or one between two holes) is kept: colour can't settle where a wire goes.
     A terminal with no strip is left alone, so a wire only the colour check sees is still a disagreement.
     dark: plug_area(). A terminal that would come out empty but isn't clearly bare paper (model["paper"]) is not sure
-    instead: on Dec 30 a plug beside a dark shadow was never traced, and the hole passed as empty."""
+    instead: on Dec 30 a plug beside a dark shadow was never traced, and the hole passed as empty.
+    seat_gap: a wire with at least this much paper between the block and its plug ("gap") is not sure too, and is
+    listed in the shape Observation's loose, so the worker is told to push it in."""
+    loose = set()
     seen, scores, other = dict(shape.occupied), dict(shape.scores), dict(colour.occupied)
     best = {}
     for s in strips:
@@ -218,20 +221,27 @@ def fuse(shape, colour, strips, model, dark=None):
         if not sure:
             name = max((c for c in looks[0] if c != NOT_A_WIRE), key=lambda c: sum(p[c] for p in looks))
             scores[t] = min(scores.get(t, 1.0), weakest * hardware.SHAPE_MIN_SCORE)   # always under it
+        if seat_gap is not None and s.get("gap", 0) >= seat_gap:
+            loose.add(t)
+            scores[t] = min(scores.get(t, 1.0), 0.9 * hardware.SHAPE_MIN_SCORE)   # under it, so it can't pass
         seen[t] = Seen(name, seen[t].theta_deg, seen[t].direction_deg)
         other[t] = Seen(name, seen[t].theta_deg)
     for t, level in (dark or {}).items():
         if t not in seen and level <= model.get("paper", -1):
             seen[t] = other[t] = Seen("wire", 0.0)
             scores[t] = level * hardware.SHAPE_MIN_SCORE   # always under it: level is well below 1
-    return (Observation(seen, set(shape.occluded), scores),
+    return (Observation(seen, set(shape.occluded), scores, loose),
             Observation(other, set(colour.occluded), dict(colour.scores)))
+
+
+def strips_of(norm, pose, rows, px_per_mm):
+    """fuse()'s strips from shape.find_wires' rows."""
+    return [{"terminal": r["terminal"], "score": r["score"], "x": x, "gap": gap} for r, x, gap in
+            zip(rows, features(norm, pose, rows, px_per_mm), seat_gaps(norm, pose, rows, px_per_mm))]
 
 
 def apply(shape, colour, rows, norm, pose, px_per_mm, model, block):
     """fuse() for one live look. No model (the connector's config names none): both observations come back untouched."""
     if model is None:
         return shape, colour
-    strips = [{"terminal": r["terminal"], "score": r["score"], "x": x}
-              for r, x in zip(rows, features(norm, pose, rows, px_per_mm))]
-    return fuse(shape, colour, strips, model, plug_area(norm, pose, block, px_per_mm))
+    return fuse(shape, colour, strips_of(norm, pose, rows, px_per_mm), model, plug_area(norm, pose, block, px_per_mm))
