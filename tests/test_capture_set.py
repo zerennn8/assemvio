@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.capture_set import COLOURS, layouts, record
+from scripts.capture_set import COLOURS, layouts, marker_note, record
 
 
 class LayoutTests(unittest.TestCase):
@@ -46,6 +46,31 @@ class FocusTests(LayoutTests):
             self.assertEqual({t for s in self.sets for t, k in s.items() if k == c}, {f"T{i}" for i in range(1, 7)})
         self.assertTrue(all({"green", "blue"} <= set(s.values()) for s in self.sets))
         self.assertEqual({c for s in self.sets for c in s.values()}, set(COLOURS))   # the others still turn up
+
+
+class NewLayoutTests(unittest.TestCase):
+    """--avoid: a test set must not repeat layouts the checker was fitted on."""
+
+    def test_nothing_already_photographed_comes_back(self):
+        old = layouts(30, 6) + layouts(15, 6, focus=("green", "blue"))
+        new = layouts(15, 6, avoid=old)
+        self.assertEqual(len(new), 15)
+        self.assertFalse([s for s in new if s in old])
+        self.assertEqual(new, layouts(15, 6, avoid=old))
+        for c in COLOURS:   # still a fair test of every colour
+            self.assertGreaterEqual(len({t for s in new for t, k in s.items() if k == c}), 3, c)   # 15 placements at most
+
+
+class MarkerTests(unittest.TestCase):
+    def test_the_first_layout_needs_all_four_and_later_ones_three(self):
+        at = {0: (1400, 80), 1: (1380, 760), 2: (700, 730), 3: (710, 50)}
+        some = lambda *ids: {m: at[m] for m in ids}
+        self.assertIsNone(marker_note(at, first=True))
+        self.assertIn("top left", marker_note(some(0, 1, 2), first=True))       # placed from the other three
+        self.assertIn("bottom right", marker_note(some(0, 2, 3), first=True))
+        self.assertIsNone(marker_note(some(0, 1, 2), first=False))     # a wire may cover one
+        self.assertIsNotNone(marker_note(some(0, 1), first=False))
+        self.assertIsNotNone(marker_note({}, first=True))
 
 
 class RecordTests(unittest.TestCase):
