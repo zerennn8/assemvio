@@ -24,6 +24,8 @@ from .verifier import StepVerifier, Verdict
 DISAGREE = "shape and colour disagree:"   # Verdict.reason prefix; the slots follow, first one first
 # UNSURE (P2-8): Verdict.reason is UNSURE_PREFIX, the terminals (first one first), then why in brackets.
 UNSURE_PREFIX = "not sure about:"
+NOT_SEATED = "not pushed in all the way"
+NOT_RECOGNISED = "a wire unlike any it was taught"
 SCENE_CHANGED = "scene changed during check"   # a vote whose looks are not of the same scene
 
 
@@ -175,6 +177,13 @@ class CrossCheckVerifier:
             return Verdict("UNKNOWN", reason=f"can't see: {slots}", expected=expected)
         order = lambda s: (len(s), s)
         low = sorted((s for s in obs.occupied if look.shape.scores.get(s, 1.0) < hardware.SHAPE_MIN_SCORE), key=order)
+        loose = [s for s in low if s in look.shape.loose and s in self.expected
+                 and self.expected[s].part == obs.occupied[s].part]   # never tell them to push in a wrong wire
+        if loose:   # said first: pushing it in may settle the rest
+            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(loose)} ({NOT_SEATED})", expected=expected)
+        strange = [s for s in low if s in look.shape.unknown]
+        if strange:   # a wire is there, so this must not sound like an empty or unreadable hole
+            return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(strange)} ({NOT_RECOGNISED})", expected=expected)
         if low:   # a strip the shape check itself doubts: another look at the same still view won't settle it
             why = ", ".join(f"{s} {look.shape.scores[s]:.2f}" for s in low)
             return Verdict("UNSURE", reason=f"{UNSURE_PREFIX} {', '.join(low)} (shape score {why} < "

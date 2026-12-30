@@ -9,7 +9,7 @@ import numpy as np
 from assemvio import bayes, hardware
 from assemvio.crosscheck import CrossCheckVerifier, Look
 from assemvio.observe import Observation, Seen
-from assemvio.shape import find_wires
+from assemvio.shape import find_wires, seat_gaps
 from tests import test_shape as drawn
 
 CENTRES = {"-": (0.0, 0.0, 0.1, 0.5), "red wire": (-0.1, 1.5, 0.6, 0.1), "blue wire": (-1.0, -0.6, 0.6, 0.1),
@@ -114,6 +114,105 @@ class FuseTests(unittest.TestCase):
         a, b = obs({"T2": "wire"}), obs({"T2": "blue wire"})
         bayes.fuse(a, b, [strip("T2", CENTRES["-"])], PAIR)
         self.assertEqual((a.occupied["T2"].part, b.occupied["T2"].part), ("wire", "blue wire"))
+
+
+class UnfamiliarTests(unittest.TestCase):
+    """A wire unlike every taught colour is "not sure" with its own words: not a colour, not an empty hole."""
+    ORANGE = (0.6, 0.7, 0.65, 0.1)   # between red and yellow
+
+    def model(self, *stand_ins):
+        ex = {**scenes(), **{f"? {i}": {k: [list(np.add(x, k / 100)) for _ in range(5)] for k in range(-6, 6)}
+                             for i, x in enumerate(stand_ins)}}
+        m = bayes.fit(ex)
+        return {"sure": 0.95, "looks": {"edge": m, "across": m}}
+
+    def state(self, x, wanted, model):
+        from assemvio.board import Board
+        from assemvio.mentor import say_instruction
+        from assemvio.plan import Plan
+        plan = Plan.from_dict({"steps": [{"id": 1, "instruction": "", "verification": "visual",
+                                          "place": [{"slot": "T3", "part": wanted}]}]},
+                              Board.load(hardware.CONFIG / "board_paper.json"))
+        look = Look(*bayes.fuse(obs({"T3": "yellow wire"}), obs({"T3": "yellow wire"}), [strip("T3", x)], model))
+        v = CrossCheckVerifier(plan, 0).update(look)
+        return v.state, look.shape.unknown, say_instruction(plan.steps[0], v)
+
+    def test_a_stand_in_is_never_a_colour_and_the_words_say_so(self):
+        for wanted in ("yellow wire", "red wire"):
+            self.assertEqual(self.state(self.ORANGE, wanted, self.model(self.ORANGE)),
+                             ("UNSURE", {"T3"}, "I don't recognise the wire at terminal 3."))
+
+    def test_far_from_everything_needs_no_stand_in(self):
+        self.assertEqual(self.state((2.0, 0.2, 0.6, 0.1), "yellow wire", self.model())[:2], ("UNSURE", {"T3"}))
+        self.assertGreater(max(bayes.posterior((2.0, 0.2, 0.6, 0.1), MODEL).values()), 0.95)   # yet a sure answer before
+
+    def test_far_out_but_nearest_to_no_wire_is_not_an_empty_hole(self):
+        x = (0.0, 0.0, 0.1, 2.0)
+        self.assertEqual(max(p := bayes.posterior(x, MODEL), key=p.get), "-")
+        self.assertIn("T3", bayes.fuse(obs({"T3": "wire"}), obs({}), [strip("T3", x)], PAIR)[0].occupied)
+
+    def test_taught_colours_still_pass(self):
+        model = self.model(self.ORANGE)
+        for name in ("red wire", "blue wire", "yellow wire"):   # plans refuse green on this branch
+            self.assertEqual(self.state(CENTRES[name], name, model)[:2], ("PASS", set()), name)
+
+    def test_an_unknown_wire_is_not_told_to_be_pushed_in(self):
+        s, _ = bayes.fuse(obs({"T3": "yellow wire"}), obs({"T3": "yellow wire"}),
+                          [{**strip("T3", self.ORANGE), "gap": 2.0}], self.model(self.ORANGE), seat_gap=0.8)
+        self.assertEqual((s.unknown, s.loose), ({"T3"}, set()))
+
+    def test_tail_is_the_share_of_the_class_further_out(self):
+        rng, c = np.random.default_rng(0), MODEL["classes"]["red wire"]
+        chol = np.linalg.cholesky(np.array(c["scale"]))
+        draws = c["mean"] + (rng.normal(size=(20000, 4)) @ chol.T) / np.sqrt(rng.chisquare(c["df"], 20000) / c["df"])[:, None]
+        far = np.array([bayes.tail(x, c) for x in draws])
+        for share in (0.5, 0.1, 0.01):
+            self.assertAlmostEqual(float((far < share).mean()), share, delta=0.01)
+        self.assertAlmostEqual(bayes.tail(c["mean"], c), 1.0)
+
+
+class NotPushedInTests(unittest.TestCase):
+    """A wire standing off the block can't pass, and the worker is told to push it in."""
+
+    def gap(self, start, pin=False):
+        img = drawn.paper()
+        drawn.lead(img, 2, drawn.RED, start=start)
+        if pin:
+            x, y = drawn.POSE.hole_center(2, drawn.BLOCK)
+            drawn.line(img, [(x, y), (x, y + start)], (70, 70, 70), 0.64)
+        rows = find_wires(img, drawn.POSE, drawn.BLOCK, drawn.PX)
+        return seat_gaps(img, drawn.POSE, rows, drawn.PX)[0]
+
+    def test_the_gap_is_measured_with_or_without_the_pin_showing(self):
+        self.assertLess(self.gap(0.0), 0.3)
+        for pin in (False, True):
+            self.assertAlmostEqual(self.gap(2.2, pin), 1.2, delta=0.45)   # drawn lines have round ends: ~1 mm less
+
+    def fuse(self, gap, seat_gap=0.8):
+        return bayes.fuse(obs({"T2": "red wire"}), obs({"T2": "red wire"}),
+                          [{**strip("T2", CENTRES["red wire"]), "gap": gap}], PAIR, seat_gap=seat_gap)
+
+    def test_a_loose_wire_never_passes_and_the_words_say_push(self):
+        from assemvio.board import Board
+        from assemvio.mentor import say_instruction
+        from assemvio.plan import Plan
+        plan = Plan.from_dict({"steps": [{"id": 1, "instruction": "", "verification": "visual",
+                                          "place": [{"slot": "T2", "part": "red wire"}]}]},
+                              Board.load(hardware.CONFIG / "board_paper.json"))
+        v = CrossCheckVerifier(plan, 0).update(Look(*self.fuse(1.0)))
+        self.assertEqual(v.state, "UNSURE")
+        self.assertEqual(say_instruction(plan.steps[0], v), "Push the wire at terminal 2 fully in.")
+        self.assertEqual(CrossCheckVerifier(plan, 0).slot_results(Look(*self.fuse(1.0)))["T2"][0], "UNSURE")
+        self.assertEqual(CrossCheckVerifier(plan, 0).update(Look(*self.fuse(0.5))).state, "PASS")
+        wrong = Plan.from_dict({"steps": [{"id": 1, "instruction": "", "verification": "visual",
+                                           "place": [{"slot": "T2", "part": "blue wire"}]}]},
+                               Board.load(hardware.CONFIG / "board_paper.json"))
+        v = CrossCheckVerifier(wrong, 0).update(Look(*self.fuse(1.0)))   # never told to push in the wrong wire
+        self.assertEqual((v.state, say_instruction(wrong.steps[0], v)), ("UNSURE", "Not sure about terminal 2. Check it."))
+
+    def test_a_connector_without_the_setting_is_not_checked(self):
+        self.assertEqual(self.fuse(3.0, seat_gap=None)[0].loose, set())
+        self.assertIsNone(hardware.load_seat_gap(hardware.CONFIG / "terminal_block.json"))
 
 
 class FeatureTests(unittest.TestCase):
@@ -242,7 +341,7 @@ class ConfigTests(unittest.TestCase):
     def test_the_taped_row_names_a_model_that_loads(self):
         model = bayes.load(hardware.wire_model_json(hardware.CONFIG / "terminal_block_6.json"))
         for look in ("edge", "across"):
-            self.assertEqual(set(model["looks"][look]["classes"]), set(CENTRES))
+            self.assertEqual(set(model["looks"][look]["classes"]), set(CENTRES) | {"? orange", "? brown"})
         self.assertEqual(model["sure"], 0.95)
         self.assertTrue(0.05 < model["paper"] < 0.5)
 
