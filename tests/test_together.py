@@ -12,6 +12,7 @@ from assemvio.vision import worker_view
 from assemvio.voice.control import VoiceControl
 from scripts.capture_set import BGR
 from tests.test_mentor import look
+from tests.test_override import Settling
 from tests.test_pilot_pack import Bench
 
 READY = View(True, "clear")
@@ -21,6 +22,32 @@ WITH_GREEN = ("red", "blue", "yellow", "green")
 def loose(seen, *slots):
     low = 0.9 * hardware.SHAPE_MIN_SCORE
     return replace(seen, shape=replace(seen.shape, scores={s: low for s in slots}, loose=set(slots)))
+
+
+def unknown(seen, *slots):
+    return replace(seen, shape=replace(seen.shape, scores={s: 0.1 for s in slots}, unknown=set(slots)))
+
+
+class ApprovedDoubtTests(Settling):
+    """A lead settles the doubt they were shown, and only that one, with the checker's own loose and unknown marks."""
+    ONE, BOTH = look(T2="red wire"), look(T2="red wire", T3="blue wire")
+
+    def test_the_doubt_the_lead_saw_passes_as_theirs(self):
+        for doubt in (loose, unknown):
+            with self.subTest(doubt.__name__):
+                self.unsure(*[doubt(self.ONE, "T2")] * 2)
+                self.assertTrue(self.approve())
+                row = self.saved()["steps"][0]
+                self.assertEqual((row["result"], row["by"], row["lead_terminals"]), ("APPROVED", "lead", {"T2": "Maria"}))
+
+    def test_another_doubt_later_ends_it(self):
+        for first, later in ((loose, unknown), (unknown, loose)):
+            with self.subTest(first.__name__):
+                self.unsure(*[first(self.ONE, "T2")] * 2, later(self.BOTH, "T2"))
+                self.approve()
+                self.check()
+                self.assertFalse(self.mentor.done)
+                self.assertEqual((self.mentor.last.state, self.mentor.approved), ("UNSURE", {}))
 
 
 class LooseWireTests(Bench):
