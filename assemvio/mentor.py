@@ -34,7 +34,7 @@ from .block import Block, BlockUnsure, find_block
 from .board import _dictionary
 from .budget import BudgetExceeded
 from .normalize import normalize_paper, too_dim, warp_board
-from . import hardware
+from . import hardware, memory
 from .crosscheck import DISAGREE, SCENE_CHANGED, UNSURE_PREFIX, CrossCheckVerifier
 from .observe import Seen
 from .verifier import Verdict
@@ -363,12 +363,24 @@ def _taken(look, slots):
     return replace(look, shape=put(look.shape), colour=put(look.colour))
 
 
+# Observation fields that name terminals with a doubt of their own, on versions that check for them
+DOUBTS = {"loose": "is not pushed in", "unknown": "holds a wire the camera doesn't know"}
+
+
+def _doubts(look, slot):
+    """What the shape check doubts about the wire at slot, beyond not reading it: a set of DOUBTS' words."""
+    return {words for field, words in DOUBTS.items() if slot in (getattr(look.shape, field, None) or ())}
+
+
 @dataclass(frozen=True)
 class Approval:
     """A lead looked at one terminal the camera wasn't sure of and said it is right."""
     lead: str
     placement: object     # the Placement the plan wants there, None if it should be empty
     named: frozenset      # the parts the checks named there when it was approved
+    step: int             # the step it was given in
+    scene: object         # memory.Scene of the look the lead was shown: the approval is about this and nothing else
+    doubts: frozenset     # what the camera already doubted there (DOUBTS), so the lead settled that too
 
 
 class Mentor:
@@ -394,7 +406,7 @@ class Mentor:
         if answer is None:
             from .answer import answer
         self.answer = answer
-        self.approved = {}      # slot -> Approval, for this unit
+        self._new_unit()
         self.rejected = None    # (lead, slots): a lead said the unsure terminals are wrong; until the next check
         self.done, self.status, self.last_look = False, "", None
         self.message = ""   # the last words said, drawn big on screen (mentor_demo.render)
@@ -402,12 +414,19 @@ class Mentor:
     def _tell(self, kind, **data):
         """Tell the unit record and the worker screen what happened: plan(plan), check(step, verdict, look) for a
         verdict the worker hears, done(steps, how "camera" | "worker" | "lead", look, taken {slot: lead} the camera
-        did not settle), lead(step, lead, right, slots, camera_said, look), finished(). An observer that fails
-        is logged; it never stops the build."""
+        did not settle), lead(step, lead, right, slots, camera_said, look), lead_ended(step, slot, lead, why),
+        wires(wires, look) after every verdict (memory.WireMemory), finished(). An observer that fails is logged;
+        it never stops the build."""
         try:
             self.observe(kind, **data)
         except Exception:
             log.exception("observer failed on %s", kind)
+
+    def _new_unit(self):
+        self.approved = {}      # slot -> Approval, while it holds
+        self.ended = {}         # slot -> (lead, why): an approval that stopped holding, until the hole is settled again
+        self.memory = memory.WireMemory()
+        self.judged = []        # the looks behind the last verdict, as the camera read them
 
     def _finish(self):
         self.done, self.status = True, "all steps done"
@@ -451,7 +470,7 @@ class Mentor:
         return self.plan.steps[self.k]
 
     def start(self):
-        self.approved = {}
+        self._new_unit()
         self._tell("plan", plan=self.plan)
         self._begin(0)
 
@@ -462,12 +481,12 @@ class Mentor:
         if self.jobs is not None:
             self.jobs.cancel_kinds(("shape", "answer"))
         self.pending, self.plan, self.done, self.last_look = None, plan, False, None
-        self.approved = {}
+        self._new_unit()
         self._out(said)
         self._tell("plan", plan=plan)
         self._begin(0)
 
-    def _ahead(self, look, v, lead=None):
+    def _ahead(self, look, v):
         """The worker built ahead of the plan. Code decides, on this same look, with each later step's own
         verifier: if step j's cumulative E_j passes, steps k..j are all done ("Steps 1 and 2 done.") and the
         mentor moves past j. Else, if every error is an unexpected part that is exactly some later steps'
@@ -483,8 +502,8 @@ class Mentor:
             if self.make_verifier(self.plan, j).update(near).state == "PASS":
                 first, last = steps[self.k].id, steps[j].id
                 self._out(f"Steps {first} and {last} done." if j == self.k + 1 else f"Steps {first} to {last} done.")
-                self._tell("done", steps=steps[self.k:j + 1], how="lead" if lead else "camera", look=look,
-                           taken=self._leads(lead))
+                self._remember(j)
+                self._passed(steps[self.k:j + 1], look)
                 if j + 1 < len(steps):
                     self._begin(j + 1)
                 else:
@@ -501,8 +520,7 @@ class Mentor:
         done = f"Step {ids[0]}" if len(ids) == 1 else f"Steps {', '.join(ids[:-1])} and {ids[-1]}"
         if not v.missing:   # step k itself is right; only a confirm step kept the jump from reaching the rest
             self._out(f"Step {self.step.id} done. {done} done early.")
-            self._tell("done", steps=[self.step], how="lead" if lead else "camera", look=look,
-                       taken=self._leads(lead))
+            self._passed([self.step], look)
             self._begin(self.k + 1)
             return True
         now = self.say(self.step)
@@ -625,7 +643,10 @@ class Mentor:
         if self.jobs is not None:
             self.jobs.cancel_kinds(("shape",))
         self.wanted, self.voting, self.pending = False, None, None
-        self.last, self.rejected, self.approved = None, None, {}   # a lead's word is about wires seen before the gap
+        self.last, self.rejected = None, None
+        for s in list(self.approved):   # a lead's word is about wires seen before the gap
+            self._end_approval(s, "the camera was gone for a while")
+        self.memory.disturbed("the camera was gone", self.step.id)
         if not self.done:
             self.status = f"step {self.step.id}: camera lost, reconnecting"
         self._out(CAMERA_LOST_SAID)
@@ -679,9 +700,9 @@ class Mentor:
                      look.step_id, look.frame_id, look.t_monotonic, self.step.id)
             return None
         self.last_look = look   # as the camera read it, for the screen and the model
-        look = self._with_approved(look)
         if self.voting is not None:
             return self._vote_look(look)
+        self.judged, look = [look], self._with_approved(look)
         v = self.last = (self.verifier.update(look, recheck=True) if self.rechecks
                          else self.verifier.update(look))
         return self._settle(look, v)
@@ -705,20 +726,24 @@ class Mentor:
 
     def approve(self, lead, verdict):
         """The lead has looked: every terminal in unsure() is as the plan wants it. verdict: the one they were
-        shown; if anything happened since, nothing is approved and this returns False. Only those terminals are
-        settled. The rest of the look is judged as always, so a mistake it also shows is still a mistake."""
+        shown; if anything happened since, nothing is approved and this returns False. Nothing passes here: a fresh
+        look follows, and the approval counts in it only if those terminals still look as they did. The rest of the
+        board is judged on that fresh look, so a mistake made meanwhile is still a mistake."""
         slots = self.unsure()
         if not slots or verdict is not self.last:
             return False
         for s, p in slots.items():
-            self.approved[s] = Approval(lead, p, frozenset(_named(self.last_look, s)))
+            self.approved[s] = Approval(lead, p, frozenset(_named(self.last_look, s)), self.step.id,
+                                        self.last_look.scene, frozenset(_doubts(self.last_look, s)))
+            self.ended.pop(s, None)
         log_event("override", self.step.id, right=True, terminals=list(slots), camera=verdict.reason)
         self._tell("lead", step=self.step, lead=lead, right=True, slots=slots, camera_said=verdict.reason,
                    look=self.last_look)
-        look = _taken(self.last_look, slots)
         self.verifier = self.make_verifier(self.plan, self.k)
-        self.last = v = self.verifier.update(self._with_approved(look))
-        self._settle(self._with_approved(look), v, lead={s: lead for s in slots})
+        self.wanted, self.rechecks = True, 0
+        self.status = f"step {self.step.id}: a lead approved, looking again"
+        self._out(CHECKING_SAID)
+        self.message = CHECKING_SHOWN
         return True
 
     def reject(self, lead, verdict):
@@ -735,8 +760,9 @@ class Mentor:
 
     def _with_approved(self, look):
         """look, with each approved terminal the camera still can't settle read as the lead said. An approval ends for
-        good once the plan wants something else there, either check names a part it didn't then, or both checks agree
-        the terminal is wrong or empty: the wire changed, and the camera's word counts again."""
+        good once the plan wants something else there, both checks agree the terminal is wrong or empty, either
+        check names a part it didn't then, the camera has a new doubt about the wire (DOUBTS), or the hole no
+        longer looks as it did (or there is no picture to tell by): the camera's word counts again."""
         if not self.approved:
             return look
         expected, states = self.plan.expected_after(self.k), self.verifier.slot_results(look)
@@ -744,37 +770,78 @@ class Mentor:
         for s, a in list(self.approved.items()):
             state = states.get(s, ("PASS",))[0]
             known = a.named | {"wire"} | ({a.placement.part} if a.placement else set())
-            if expected.get(s) != a.placement or state in ("FAIL", "INCOMPLETE") or _named(look, s) - known:
-                log.info("lead's approval of %s no longer holds (%s)", s, state)
-                del self.approved[s]
+            new, doubts = _named(look, s) - known, sorted(_doubts(look, s) - a.doubts)
+            why = ("the plan wants something else there" if expected.get(s) != a.placement else
+                   f"{_terminal(s)} is empty" if state == "INCOMPLETE" else
+                   f"{_terminal(s)} is wrong" if state == "FAIL" else
+                   f"{_terminal(s)} now reads as {', '.join(sorted(new))}" if new else
+                   f"{_terminal(s)} {doubts[0]}" if doubts else
+                   "there is no picture to compare" if a.scene is None or look.scene is None else
+                   f"{_terminal(s)} looks different" if memory.changed(a.scene, look.scene, s) else None)
+            if why:
+                self._end_approval(s, why)
             elif state != "PASS":
                 slots[s] = a.placement
         return _taken(look, slots) if slots else look
 
-    def _leads(self, now):
-        """{slot: lead} for the approved terminals the camera did not settle itself in the last look, and now's
-        ({slot: lead} just approved, or None)."""
-        states = self.verifier.slot_results(self.last_look) if self.approved else {}
-        taken = {s: a.lead for s, a in self.approved.items() if states.get(s, ("PASS",))[0] != "PASS"}
-        return {**taken, **(now or {})}
+    def _end_approval(self, slot, why):
+        """It stops counting; the unit's record keeps that it was given, and when and why it ended."""
+        a = self.approved.pop(slot)
+        self.ended[slot] = (a.lead, why)
+        log_event("override", self.step.id, ended=why, terminals=[slot])
+        log.info("lead's approval of %s ended: %s", slot, why)
+        if not self.done:
+            self._tell("lead_ended", step=self.step, slot=slot, lead=a.lead, why=why)
 
-    def _settle(self, look, v, lead=None):
-        """Log, say and act on the verdict for this step's look. lead: {slot: lead} just approved, when this comes
-        from approve(); then it is not logged as a camera verdict. Returns v."""
+    def _leads(self):
+        """{slot: lead} for the approved terminals the camera did not settle itself in every look behind the verdict."""
+        if not self.approved:
+            return {}
+        states = [self.verifier.slot_results(look) for look in self.judged]
+        return {s: a.lead for s, a in self.approved.items()
+                if any(r.get(s, ("PASS",))[0] != "PASS" for r in states)}
+
+    def _by_lead(self, steps):
+        """True if these steps rest on an approval given in one of them; an older one is only noted beside the step."""
+        return any(self.approved[s].step in [st.id for st in steps] for s in self._leads())
+
+    def _passed(self, steps, look):
+        self._tell("done", steps=steps, how="lead" if self._by_lead(steps) else "camera", look=look,
+                   taken=self._leads())
+
+    def _remember(self, k):
+        """Note what the looks behind this verdict showed at every wire up to step k (memory.py). It changes no verdict."""
+        verifier = self.verifier if k == self.k else self.make_verifier(self.plan, k)
+        if not self.judged or not hasattr(verifier, "slot_results"):
+            return
+        per, states = [verifier.slot_results(look) for look in self.judged], {}
+        expected = {s: p.part for s, p in self.plan.expected_after(k).items()}
+        for s in expected:   # more than half the looks, as the vote counts them
+            seen = [r[s][0] for r in per if s in r]
+            states[s] = next((st for st in seen if seen.count(st) * 2 > len(per)), "UNSURE")
+        if SCENE_CHANGED in self.last.reason:
+            states = {}   # the looks are of different scenes: none of them settles anything
+        self.memory.update(expected, states, self.judged[-1].scene, self.step.id, self._leads())
+        for s in [s for s, st in states.items() if st == "PASS"]:
+            self.ended.pop(s, None)
+        self._tell("wires", wires=self.memory.wires, look=self.judged[-1])
+
+    def _settle(self, look, v):
+        """Log, say and act on the verdict for this step's look (look: with any lead's word in it). A pass that rests
+        on a lead is not logged as a camera verdict. Returns v."""
+        self._remember(self.k)
         shape = {s: o.part for s, o in look.shape.occupied.items()}
         colour = {s: o.part for s, o in look.colour.occupied.items()}
         log.info("step %d check: %s (%s) shape %s colour %s", self.step.id, v.state, v.reason, shape, colour)
-        if lead is None or v.state != "PASS":
+        if v.state != "PASS" or not self._by_lead([self.step]):
             log_event("verdict", self.step.id, state=v.state, reason=v.reason, errors=v.errors, missing=v.missing)
         self.status = f"step {self.step.id}: {v.state} ({v.reason})"
-        if v.state in ("FAIL", "INCOMPLETE") and self._ahead(look, v, lead):
+        if v.state in ("FAIL", "INCOMPLETE") and self._ahead(look, v):
             return v
         if v.state == "PASS":
             self._out(self.say(self.step, v))
-            if lead is None:
-                self._tell("check", step=self.step, verdict=v, look=look)
-            self._tell("done", steps=[self.step], how="lead" if lead else "camera", look=look,
-                       taken=self._leads(lead))
+            self._tell("check", step=self.step, verdict=v, look=look)
+            self._passed([self.step], look)
             if self.k + 1 < len(self.plan.steps):
                 self._begin(self.k + 1)
             else:
@@ -823,12 +890,15 @@ class Mentor:
     def _vote_look(self, look):
         vote = self.voting
         vote.looks.append(look)
-        results = {s: r[0] for s, r in self.verifier.slot_results(look).items()}
+        results = {s: r[0] for s, r in self.verifier.slot_results(self._with_approved(look)).items()}
         log_event("vote", self.step.id, frame=len(vote.looks), frame_id=look.frame_id, results=results)
         if len(vote.looks) < VOTE_FRAMES:
             return None
         self.voting = None
-        v, tally = self.verifier.vote(vote.looks, before=vote.first)
+        # An approval that ended in any of these looks counts in none of them, so it is applied only now.
+        self.judged, looks = vote.looks, [self._with_approved(seen) for seen in vote.looks]
+        look = looks[-1]
+        v, tally = self.verifier.vote(looks, before=vote.first)
         log_event("vote", self.step.id, tally=tally, state=v.state, reason=v.reason)
         log.info("step %d vote: %s", self.step.id, "; ".join(tally))
         self.last = v
@@ -842,5 +912,5 @@ class Mentor:
                                      f"{VOTE_FRAMES} looks)",
                     expected={s: e.part for s, e in self.verifier.expected.items()})
         log_event("vote", self.step.id, tally=[], state=v.state, why=why)
-        self.last = v
+        self.last, self.judged = v, [self.last_look]
         return self._settle(self.last_look, v)

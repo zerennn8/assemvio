@@ -13,7 +13,9 @@ import numpy as np
 from .. import hardware
 from ..crosscheck import disagreements
 from ..geometry import board_to_image
-from ..mentor import unsure_slots
+from ..memory import RECHECK, REMEMBERED
+from ..mentor import _cap, _terminal, unsure_slots
+from ..unit_record import already_built
 
 W, H = 1280, 720
 PASS_S = 2.5   # how long "Right" stays up after a step passes, while the next step is already showing
@@ -131,7 +133,7 @@ class WorkerScreen:
             self.led_steps, self.led_slots = set(), {}
         elif kind == "done":
             ids = [s.id for s in data["steps"]]
-            self.already_built = len(ids) > 1 and len(ids) == len(self.mentor.plan.steps)
+            self.already_built = self.already_built or already_built(data["steps"], self.mentor.plan.steps)
             steps = f"Step {ids[0]}" if len(ids) == 1 else f"Steps {ids[0]} to {ids[-1]}"
             how = {"worker": "confirmed", "lead": f"approved by {', '.join(sorted(set(data['taken'].values())))}"}
             self.passed = (self.clock(), f"{steps} {how.get(data['how'], 'checked')}.", data["how"])
@@ -178,8 +180,7 @@ class WorkerScreen:
             return "missing", "Wire missing", m.say(m.step, v)
         if v is not None and v.state in ("UNSURE", "UNKNOWN", "VERIFYING"):
             slots = unsure_slots(v.reason)
-            where = f"terminal {slots[0][1:]}" if slots else "the wires"
-            return "unsure", "Not sure", f"Can't read {where}. Look closely, straighten the wire, press N." + (
+            return "unsure", "Not sure", f"{self._why_unsure(slots)} Look closely, straighten the wire, press N." + (
                 " Still not sure? Get a lead." if self.panel is not None and m.unsure() else "")
         if m.status == "block ends not sure":
             return "unsure", "Not sure", "Can't find the holes. Clear around the connector, press N."
@@ -190,6 +191,20 @@ class WorkerScreen:
         if m.step.verification == "human":
             return "confirm", "Your check", "The camera can't check this step. Press C when you have done it."
         return "ready", "Your turn", "Press N when it is in."
+
+    def _why_unsure(self, slots):
+        """The first terminal it can't read, with what was known about it before."""
+        if not slots:
+            return "Can't read the wires."
+        slot, m = slots[0], self.mentor
+        wire = m.memory.wires.get(slot)
+        if slot in m.ended:
+            return f"{_cap(_terminal(slot))} may have changed since {m.ended[slot][0]} approved it."
+        if wire is not None and wire.now == RECHECK:
+            return f"{_cap(_terminal(slot))} changed since step {wire.last['step']}."
+        if wire is not None and wire.now == REMEMBERED:
+            return f"Can't read {_terminal(slot)} now. It was right at step {wire.last['step']}."
+        return f"Can't read {_terminal(slot)}."
 
     def marks(self, state):
         """{slot: (mark, colour name or None)} for the connector picture. mark: placed, target, wrong, unsure, led."""
