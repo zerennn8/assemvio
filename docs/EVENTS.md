@@ -7,7 +7,7 @@
  "step_id": 2, "kind": "verdict", "payload": {"state": "FAIL", "errors": [{"slot": "T2", "kind": "missing"}]}}
 ```
 
-- `kind`: `check | verdict | speak | learn | key | cancel | vote | override`. Anything else is dropped with a warning.
+- `kind`: `check | verdict | speak | learn | key | cancel | vote | override | heard`. Anything else is dropped with a warning.
 - `payload` goes through `redact()`: values under key/token/secret/password/auth names, `Bearer ...`,
   `sk-...`, and runs of 32+ key-like characters become `[redacted]`.
 - A write error logs a warning and is dropped. It never raises into the mentor.

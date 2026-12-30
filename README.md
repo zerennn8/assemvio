@@ -25,6 +25,7 @@ Everything runs on the station's own computer: no camera image leaves it, and th
 | Shape check | Code in this repo, no model | Finds each plugged lead and its terminal on a checked frame | `assemvio/shape.py` |
 | Colour check | Code in this repo, no model | Second witness on the same frame | `assemvio/colour.py` |
 | Qwen3.5 9B | Open weights (Apache-2.0), through a local Ollama | Plan compile from narration, spoken answers, shift report | `assemvio/local_llm.py`, [docs/LOCAL_MODEL.md](docs/LOCAL_MODEL.md) |
+| Parakeet 110M | NVIDIA, open weights (CC-BY-4.0, credit required) | Spoken commands and questions, with `--voice` | `assemvio/voice/`, [docs/VOICE.md](docs/VOICE.md) |
 | Piper TTS | Open source (GPL-3.0) | Offline speech; default voice `en_US-ljspeech-medium` (public domain) | `assemvio/tts_piper.py` |
 
 ## Pipeline
@@ -41,7 +42,7 @@ flowchart LR
     XC --> V{Verdict<br/>PASS / FAIL / UNSURE}
     V --> SAY[Words<br/>code template]
     SAY --> TTS[Piper TTS<br/>speech lane]
-    KEYS[Keys n / c / r / ? / L] -->|check / confirm / repeat| V
+    KEYS[Keys n / c / r / ? / L<br/>or voice, except c and L] -->|check / confirm / repeat| V
     KEYS -->|? question| LLM[Local model answer]
     KEYS -->|L learn| NAR
     LLM --> TTS
@@ -108,6 +109,15 @@ bench and their PIN. The record shows it as Maria's approval, never as a camera 
 
 Only connectors with a file in `config/` work. A new connector still needs its geometry file, and its wire
 colours checked on real photos.
+
+## Hands-free
+
+```powershell
+python scripts/get_voice_models.py   # once, about 105 MB
+assemvio-mentor --voice              # "check", "repeat", "next unit", "cancel", "question, why is it wrong?"
+```
+
+A spoken command can ask for a camera check but can never pass a step. Audio stays on the computer. [docs/VOICE.md](docs/VOICE.md).
 
 ## Environment variables
 

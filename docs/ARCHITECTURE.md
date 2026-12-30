@@ -5,14 +5,14 @@ The verifier logic itself (belief tracker, states) is in `assemvio/verifier.py` 
 
 ## Threads and lanes
 
-Three threads in the live mentor (`scripts/mentor_demo.py`). Keys are the only control path; voice input was
-removed from the submission on Nov 4.
+Three threads in the live mentor (`scripts/mentor_demo.py`), and a fourth with `--voice` ([VOICE.md](VOICE.md)).
 
 | Thread | Created by | Runs | Never does |
 |---|---|---|---|
 | **Main (camera loop)** | the process | read frame, `ViewGate.assess`, `Mentor.frame`, `render()`, keys, `Worker.poll()` | wait on a model or on speech |
 | **Perception lane** (`assemvio-worker`) | `jobs = Worker()` | camera checks, model answers, learn look and learn compile | speak |
 | **Speech lane** (`assemvio-speech`) | `speech = Worker(name="assemvio-speech")` | `speak()`: Piper or SAPI5, one utterance at a time | queue behind a check |
+| **Ears** (`assemvio-ears`, only with `--voice`) | `Ears.start()` | microphone, speech detector, speech to text; the camera loop collects the text once per frame | act on what it heard |
 
 Rules (`assemvio/jobs.py`):
 
@@ -73,6 +73,7 @@ Without a speech worker, `speak` shares the perception lane (the P4 single-lane 
 | `learn` | a learned plan was accepted (step count) |
 | `key` | a key or voice command |
 | `cancel` | Esc cancelled a job |
+| `heard` | voice: the command, or only a word count when it wasn't one |
 
 - Any other kind is dropped with a warning. A write error warns and is dropped; it never raises into the mentor.
 - Values under key/token/secret/password/auth names, `Bearer ...`, `sk-...` and long key-like runs become

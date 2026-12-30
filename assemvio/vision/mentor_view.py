@@ -126,7 +126,7 @@ def _log_gate(prev, view):
 
 
 def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, zoom=None,
-        screen=None, keys=None, panel=None):
+        screen=None, keys=None, panel=None, voice=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
@@ -141,7 +141,8 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     jobs (assemvio/jobs.Worker, the mentor's too): learn's look and compile run on it, and each frame polls it
     first, so finished the shape check / the model / learn results are applied on this thread. Nothing here then waits on a job.
 
-    Keys are the only control path: voice input was removed from the submission on Nov 4.
+    voice (voice/control.VoiceControl, optional): what was heard since the last frame is a command, or, while
+    something is being typed, text for the typing box. Speech never sends the box: Enter does.
 
     screen (worker_view.WorkerScreen, optional) draws the window instead of render(); learn mode still uses render().
     keys: {key code: function} for extra commands, called with nothing.
@@ -215,6 +216,14 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             if zoom is not None:
                 zoom.update(getattr(view, "zoomed_out", False))
             mentor.frame(frame, view)   # blocks while it speaks and the shape check runs
+        if voice is not None:
+            for text in voice.heard():
+                if typing is None and panel is not None and panel.active:
+                    continue   # only a lead's typed keys settle a "not sure"; what they say meanwhile is dropped
+                if typing is None:
+                    voice.command(text, lost=lost)
+                else:
+                    typing = voice.dictate(typing, text, answering=answering)
         if typing is not None and on_typing:
             on_typing(typing)
         with TIMINGS.timed("render"):

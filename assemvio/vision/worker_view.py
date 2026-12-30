@@ -14,6 +14,7 @@ from .. import hardware
 from ..crosscheck import disagreements
 from ..geometry import board_to_image
 from ..mentor import unsure_slots
+from ..voice.control import say_check
 
 W, H = 1280, 720
 PASS_S = 2.5   # how long "Right" stays up after a step passes, while the next step is already showing
@@ -121,6 +122,7 @@ class WorkerScreen:
         self.panel = None       # override.OverridePanel, when leads can settle a "not sure"
         self.led_steps, self.led_slots = set(), {}   # step ids and {slot: lead} that rest on a lead's word
         self.on = True
+        self.voice = None       # voice/control.VoiceControl, when voice input is on
         self.passed = None      # (when, words) of the last step that passed
         self.already_built = False   # one look settled the whole unit (unit_record.ALREADY_BUILT)
         self.flipped = False    # the camera sees the sheet upside down: turn "Camera now" to match the picture
@@ -146,6 +148,11 @@ class WorkerScreen:
     # ---------------------------------------------------------------- what to say
 
     def card(self, view):
+        """_card's answer; while the microphone is listening, "press N" reads as what to say."""
+        state, title, detail = self._card(view)
+        return state, title, say_check(detail) if self.voice is not None and self.voice.listening else detail
+
+    def _card(self, view):
         """(state, title, detail) for the answer card. state is one of lost, done, again, checking, waiting,
         wrong, missing, unsure, pin, decide, sent_back, pass, approved, confirm, ready."""
         m = self.mentor
@@ -366,3 +373,7 @@ class WorkerScreen:
             _text(img, key, (x + wide // 2, 685), 24, CARD if strong else INK, 700, "center")
             _text(img, words, (x + wide + 12, 684), 22, INK if strong else QUIET, 700 if strong else 400)
             x += wide + 12 + _width(words, 22, 700 if strong else 400) + 44
+        if self.voice is not None:
+            size, words = _fit(self.voice.status(), W - 40 - x - 24, 22, 700, 1)
+            cv2.circle(img, (x + 6, 677), 7, GREEN if self.voice.listening else QUIET, -1, cv2.LINE_AA)
+            _text(img, words[0], (x + 24, 684), size, INK, 700)
