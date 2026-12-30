@@ -22,3 +22,6 @@ logs/
 
 # agent instructions stay local
 CLAUDE.md
+
+# photo record of every unit built
+records/

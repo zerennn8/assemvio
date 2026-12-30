@@ -85,6 +85,27 @@ python scripts/camera_settings.py save      # store the camera's UVC settings in
 assemvio-mentor                             # n = check step, c = confirm a human step, r = repeat, ? = ask, L = learn, q = quit
 ```
 
+## Build a job from a wire list
+
+Put one wire per row in a `.csv` or `.xlsx` file with a Colour column and a Terminal column (Step and Note are
+optional; `config/wire_list_example.csv` shows the shape). The file's name is the job's name.
+
+```powershell
+pip install -e .[dev]                                          # once: adds the Excel and PDF packages
+assemvio-mentor --plan "Pump panel A.xlsx" --preview           # its steps, or every row that can't be used
+assemvio-mentor --plan "Pump panel A.xlsx" --unit SN-1001      # build it; --unit is optional
+```
+
+The window shows the worker one step, a picture of the connector and one answer: right, wrong, wire missing or not
+sure. **v** switches to the setup view for aligning the camera. **u** starts the next unit once one is finished.
+
+Each unit gets a folder, `records/<job>/<unit>/`, with a photo per camera-checked step, `record.json`, and `record.pdf` once it
+is finished. A unit left early stays UNFINISHED. If every wire was already in place at the first check, the
+screen and the record say so, since that is also what the previous unit left on the bench looks like.
+
+Only connectors with a file in `config/` work. A new connector still needs its geometry file, and its wire
+colours checked on real photos.
+
 ## Environment variables
 
 | Name | What it does | Default |

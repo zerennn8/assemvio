@@ -348,18 +348,33 @@ class Mentor:
 
     def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
                  make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic, jobs=None, speech=None,
-                 vote=True):
+                 vote=True, observe=lambda kind, **data: None):
         self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
         self.jobs, self.pending = jobs, None   # pending: the shape check job in flight, if any
         self.speech = speech if speech is not None else jobs
         self.clock = clock
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
+        self.observe = observe   # told what happened, on the camera thread: see _tell
         self.vote, self.voting = vote, None   # voting: the Vote in progress after a disagreement, if any
         if answer is None:
             from .answer import answer
         self.answer = answer
         self.done, self.status, self.last_look = False, "", None
         self.message = ""   # the last words said, drawn big on screen (mentor_demo.render)
+
+    def _tell(self, kind, **data):
+        """Tell the unit record and the worker screen what happened: plan(plan), check(step, verdict, look) for a
+        verdict the worker hears, done(steps, how "camera" | "worker", look), finished(). An observer that fails
+        is logged; it never stops the build."""
+        try:
+            self.observe(kind, **data)
+        except Exception:
+            log.exception("observer failed on %s", kind)
+
+    def _finish(self):
+        self.done, self.status = True, "all steps done"
+        self._out("All steps done.")
+        self._tell("finished")
 
     def _out(self, text, instruction=False):
         """Say text. With a speech lane (P4b-3), lines still queued are never dropped: they and this one
@@ -398,16 +413,18 @@ class Mentor:
         return self.plan.steps[self.k]
 
     def start(self):
+        self._tell("plan", plan=self.plan)
         self._begin(0)
 
-    def load_plan(self, plan):
+    def load_plan(self, plan, said="Using the learned plan."):
         """Run this plan from step 1 now (a plan just learned): no restart. A shape check or the model job still in flight
         belonged to the old plan's step and is cancelled, so its answer can never land on a new step with the
         same id. Camera loop thread only, like every other change of the mentor's state."""
         if self.jobs is not None:
             self.jobs.cancel_kinds(("shape", "answer"))
         self.pending, self.plan, self.done, self.last_look = None, plan, False, None
-        self._out("Using the learned plan.")
+        self._out(said)
+        self._tell("plan", plan=plan)
         self._begin(0)
 
     def _ahead(self, look, v):
@@ -426,11 +443,11 @@ class Mentor:
             if self.make_verifier(self.plan, j).update(near).state == "PASS":
                 first, last = steps[self.k].id, steps[j].id
                 self._out(f"Steps {first} and {last} done." if j == self.k + 1 else f"Steps {first} to {last} done.")
+                self._tell("done", steps=steps[self.k:j + 1], how="camera", look=look)
                 if j + 1 < len(steps):
                     self._begin(j + 1)
                 else:
-                    self.done, self.status = True, "all steps done"
-                    self._out("All steps done.")
+                    self._finish()
                 return True
         if not v.errors or any(e["kind"] != "unexpected" for e in v.errors):
             return False
@@ -443,6 +460,7 @@ class Mentor:
         done = f"Step {ids[0]}" if len(ids) == 1 else f"Steps {', '.join(ids[:-1])} and {ids[-1]}"
         if not v.missing:   # step k itself is right; only a confirm step kept the jump from reaching the rest
             self._out(f"Step {self.step.id} done. {done} done early.")
+            self._tell("done", steps=[self.step], how="camera", look=look)
             self._begin(self.k + 1)
             return True
         now = self.say(self.step)
@@ -455,11 +473,11 @@ class Mentor:
             self._out("This step is checked by the camera.")
             return
         self._out(f"Step {self.step.id} confirmed.")
+        self._tell("done", steps=[self.step], how="worker", look=None)
         if self.k + 1 < len(self.plan.steps):
             self._begin(self.k + 1)
         else:
-            self.done, self.status = True, "all steps done"
-            self._out("All steps done.")
+            self._finish()
 
     def _begin(self, k):
         self.k, self.verifier = k, self.make_verifier(self.plan, k)
@@ -635,11 +653,12 @@ class Mentor:
             return v
         if v.state == "PASS":
             self._out(self.say(self.step, v))
+            self._tell("check", step=self.step, verdict=v, look=look)
+            self._tell("done", steps=[self.step], how="camera", look=look)
             if self.k + 1 < len(self.plan.steps):
                 self._begin(self.k + 1)
             else:
-                self.done, self.status = True, "all steps done"
-                self._out("All steps done.")
+                self._finish()
         elif v.state == "VERIFYING" and self._can_vote():
             self._start_vote(look, v)
         elif v.state == "VERIFYING" and self.rechecks < self.max_rechecks:
@@ -647,6 +666,7 @@ class Mentor:
             self.wanted = True   # look again at the next clear frame, without being asked
         else:
             self._out(self.say(self.step, v))
+            self._tell("check", step=self.step, verdict=v, look=look)
         return v
 
     # ------------------------------------------------------------ the vote
