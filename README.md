@@ -103,6 +103,9 @@ Each unit gets a folder, `records/<job>/<unit>/`, with a photo per camera-checke
 is finished. A unit left early stays UNFINISHED. If every wire was already in place at the first check, the
 screen and the record say so, since that is also what the previous unit left on the bench looks like.
 
+When the camera keeps saying "not sure", a lead can settle it: `python scripts/leads.py add "Maria"` once, then `o` at the
+bench and their PIN. The record shows it as Maria's approval, never as a camera pass ([rules](docs/PILOT_PACK.md)).
+
 Only connectors with a file in `config/` work. A new connector still needs its geometry file, and its wire
 colours checked on real photos.
 

@@ -4,8 +4,9 @@
 
 UnitRecords is a Mentor observer (mentor._tell). record.json is rewritten after every event, so a crash loses at
 most the current step; record.pdf is written when the last step is done. A unit left before that stays
-"UNFINISHED". A step says who settled it: the camera, or the worker (steps the camera can't check).
-Records hold steps, parts and results, never who built.
+"UNFINISHED". A step says who settled it: the camera, the worker (steps the camera can't check), or a lead, by name,
+where the camera wasn't sure. A unit with any lead's approval in it never reads as a plain PASSED.
+Records hold steps, parts, results and who approved, never who built.
 """
 import json
 import logging
@@ -16,11 +17,11 @@ from pathlib import Path
 
 import cv2
 
-from .mentor import say_instruction
+from .mentor import _terminal, say_instruction
 
 log = logging.getLogger("assemvio.unit_record")
 
-UNFINISHED, PASSED = "UNFINISHED", "PASSED"
+UNFINISHED, PASSED, PASSED_BY_LEAD = "UNFINISHED", "PASSED", "PASSED WITH LEAD APPROVAL"
 LIMITS = ("Assemvio checks which wire is in which terminal, from a photo. It does not check crimps, seating, "
           "torque or electrical continuity.")
 # Also what a unit looks like when u was pressed without swapping it: one build must not pass quietly as two.
@@ -75,8 +76,10 @@ class UnitRecords:
         self.folder = folder
         self.data = {"job": self.job, "unit": unit, "attempt": n, "result": UNFINISHED, "started": self._stamp(),
                      "finished": None, "note": None, "limits": LIMITS,
+                     "decisions": [],
                      "steps": [{"id": s.id, "instruction": s.instruction, "result": "NOT DONE", "by": None,
-                                "at": None, "checks": 0, "problems": [], "photo": None, "seen_with": []}
+                                "at": None, "checks": 0, "problems": [], "photo": None, "seen_with": [],
+                                "lead_terminals": {}}
                                for s in plan.steps]}
         self._save()
 
@@ -90,28 +93,46 @@ class UnitRecords:
             row["problems"].append(_problem(step, verdict))
         self._save()
 
-    def _done(self, steps, how, look):
+    def _photo(self, name, look):
+        """The look's picture as name in the unit's folder; its name, or None without one."""
+        if look is None or look.crop is None:
+            return None
+        ok, jpg = cv2.imencode(".jpg", look.crop)   # not imwrite: it fails silently on non-ASCII Windows paths
+        if not ok:
+            return None
+        (self.folder / name).write_bytes(jpg.tobytes())
+        return name
+
+    def _lead(self, step, lead, right, slots, camera_said, look):
+        """A lead settled a "not sure": kept whichever way they decided, with the picture they decided on."""
+        n = len(self.data["decisions"]) + 1
+        self.data["decisions"].append(
+            {"step": step.id, "lead": lead, "decision": "right" if right else "wrong", "at": self._stamp(),
+             "terminals": {s: p.part if p else "empty" for s, p in slots.items()}, "camera_said": camera_said,
+             "photo": self._photo(f"lead_{n}.jpg", look)})
+        if not right:
+            self._row(step)["problems"].append(
+                f"Wrong: found by {lead} at {', '.join(_terminal(s) for s in slots)}")
+        self._save()
+
+    def _done(self, steps, how, look, taken):
         if len(steps) > 1 and len(steps) == len(self.data["steps"]):
             self.data["note"] = ALREADY_BUILT
-        photo = None
-        if look is not None and look.crop is not None:
-            name = f"step_{steps[0].id}.jpg"
-            ok, jpg = cv2.imencode(".jpg", look.crop)   # not imwrite: it fails silently on non-ASCII Windows paths
-            if ok:
-                (self.folder / name).write_bytes(jpg.tobytes())
-                photo = name
+        photo = self._photo(f"step_{steps[0].id}.jpg", look)
         for s in steps:
             row = self._row(s)
-            row.update(result="PASSED" if how == "camera" else "CONFIRMED", by=how, at=self._stamp(), photo=photo,
-                       seen_with=[o.id for o in steps if o.id != s.id])
-            if len(steps) > 1:   # one look settled several steps, so none of them had a check of its own
+            row.update(result={"camera": "PASSED", "lead": "APPROVED"}.get(how, "CONFIRMED"), by=how,
+                       at=self._stamp(), photo=photo, seen_with=[o.id for o in steps if o.id != s.id],
+                       lead_terminals=taken)
+            if len(steps) > 1 and how == "camera":   # one look settled them all, so none had a check of its own
                 row["checks"] += 1
         self._save()
 
     def _finished(self):
         self.data["finished"] = self._stamp()
-        if all(r["result"] in ("PASSED", "CONFIRMED") for r in self.data["steps"]):
-            self.data["result"] = PASSED
+        if all(r["result"] in ("PASSED", "CONFIRMED", "APPROVED") for r in self.data["steps"]):
+            led = any(r["by"] == "lead" or r["lead_terminals"] for r in self.data["steps"])
+            self.data["result"] = PASSED_BY_LEAD if led else PASSED
         self._save()
         write_pdf(self.data, self.folder)
 
@@ -122,11 +143,24 @@ class UnitRecords:
 
 
 def summary(data):
-    """The result line: how many steps the camera passed and how many only the worker confirmed."""
+    """The result line: how many steps the camera passed, and how many a person did."""
     camera = sum(r["by"] == "camera" for r in data["steps"])
     worker = sum(r["by"] == "worker" for r in data["steps"])
+    lead = sum(r["by"] == "lead" for r in data["steps"])
     words = f"{camera} of {len(data['steps'])} steps checked by camera"
+    words += f", {lead} approved by a lead" if lead else ""
     return words + (f", {worker} confirmed by the worker" if worker else "")
+
+
+def _result_words(row):
+    leads = ", ".join(sorted(set(row["lead_terminals"].values())))
+    where = ", ".join(s[1:] for s in row["lead_terminals"])
+    words = {"PASSED": "Passed by camera", "CONFIRMED": "Confirmed by worker",
+             "APPROVED": f"Approved by {leads}, not by the camera"}.get(row["result"], "Not done")
+    if row["lead_terminals"]:
+        words += f" (camera not sure of terminal {where})" if row["result"] == "APPROVED" else \
+                 f", except terminal {where}: {leads}'s word"
+    return words
 
 
 def write_pdf(data, folder):
@@ -149,9 +183,9 @@ def write_pdf(data, folder):
                   f"Finished {(data['finished'] or 'not finished').replace('T', ' ')}."), Spacer(1, 10)]
     if data["note"]:
         story += [text(f"Note: {data['note']}", "Heading4"), Spacer(1, 6)]
-    rows = [[text(h, "Heading5") for h in ("Step", "Instruction", "Result", "Checks", "Problems before it passed")]]
+    rows = [[text(h, "Heading5") for h in ("Step", "Instruction", "Result", "Checks", "Before it passed")]]
     for r in data["steps"]:
-        result = {"PASSED": "Passed by camera", "CONFIRMED": "Confirmed by worker"}.get(r["result"], "Not done")
+        result = _result_words(r)
         if r["seen_with"]:
             result += f" (same photo as step {', '.join(str(i) for i in r['seen_with'])})"
         rows.append([text(r["id"]), text(r["instruction"]), text(result), text(r["checks"]),
@@ -159,10 +193,22 @@ def write_pdf(data, folder):
     table = Table(rows, colWidths=[0.5 * inch, 2.2 * inch, 1.5 * inch, 0.75 * inch, 2.25 * inch], repeatRows=1)
     table.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                                ("BACKGROUND", (0, 0), (-1, 0), colors.whitesmoke)]))
-    story += [table, Spacer(1, 10), text(data["limits"]), Spacer(1, 14)]
+    story += [table, Spacer(1, 10)]
+    if data["decisions"]:
+        story.append(text("Decided by a person, where the camera was not sure", "Heading3"))
+    for d in data["decisions"]:
+        holes = ", ".join(f"{_terminal(s)} ({part})" for s, part in d["terminals"].items())
+        block = [text(f"Step {d['step']}, {d['at'].replace('T', ' ')}: {d['lead']} looked at {holes} and said it is "
+                      f"{d['decision']}.")]
+        if d["photo"]:
+            photo = Image(str(Path(folder) / d["photo"]))
+            photo._restrictSize(6.5 * inch, 2.6 * inch)
+            block += [Spacer(1, 4), photo]
+        story.append(KeepTogether(block + [Spacer(1, 10)]))
+    story += [text(data["limits"]), Spacer(1, 14)]
     shown = set()
     for r in data["steps"]:
-        if not r["photo"] or r["photo"] in shown:
+        if not r["photo"] or r["photo"] in shown or r["by"] == "lead":   # a lead's picture is shown above
             continue
         shown.add(r["photo"])
         photo = Image(str(Path(folder) / r["photo"]))

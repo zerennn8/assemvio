@@ -28,7 +28,7 @@ class Bench(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
-    def start(self, *looks, steps=STEPS, unit=None):
+    def start(self, *looks, steps=STEPS, unit=None, **mentor):
         looks = iter(looks)
         self.records = UnitRecords(self.root, "Pump panel A", unit=unit)
         self.now = 0.0
@@ -40,7 +40,7 @@ class Bench(unittest.TestCase):
 
         self.mentor = self.screen.mentor = Mentor(
             Plan.from_dict({"steps": steps}, None), speak=lambda text: None, observe=observe,
-            perceive=lambda frame: replace(next(looks), crop=np.full((40, 60, 3), 200, np.uint8)))
+            perceive=lambda frame: replace(next(looks), crop=np.full((40, 60, 3), 200, np.uint8)), **mentor)
         self.mentor.start()
 
     def check(self):
