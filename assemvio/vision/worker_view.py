@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from .. import hardware
-from ..crosscheck import DISAGREE, UNSURE_PREFIX
+from ..crosscheck import DISAGREE, UNSURE_PREFIX, disagreements
 from ..geometry import board_to_image
 
 W, H = 1280, 720
@@ -189,6 +189,8 @@ class WorkerScreen:
         for slot, p in m.step.place.items():
             out[slot] = ("target", p.part.split()[0])
         if state in ("wrong", "missing"):
+            if m.last_look is not None:   # a hole the two checks split on is not shown as settled
+                out.update({slot: ("unsure", None) for slot in disagreements(m.last_look.shape, m.last_look.colour)})
             for e in m.last.errors:
                 out[e["slot"]] = ("wrong", (e["observed"] or "").split()[0] if e["observed"] else None)
         elif state == "unsure" and m.last is not None:

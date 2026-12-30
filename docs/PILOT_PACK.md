@@ -19,3 +19,6 @@ that is what this does. The screen's words come from `WorkerScreen.card`, which 
 - An earlier unit's record is never overwritten. Records never hold a worker's name.
 
 **Left out.** Supervisor override for "not sure", languages, reading printed wire numbers, editing jobs on screen.
+
+![Wrong](images/worker_wrong.png)
+![Not sure](images/worker_not_sure.png)

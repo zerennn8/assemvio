@@ -12,7 +12,7 @@ from assemvio.plan import Plan
 from assemvio.unit_record import UNFINISHED, UnitRecords, next_unit, slug
 from assemvio.verifier import Verdict
 from assemvio.vision.worker_view import H, W, WorkerScreen, unsure_slots
-from tests.test_mentor import look
+from tests.test_mentor import look, split
 
 READY, FRAME = View(True, "clear"), np.zeros((90, 160, 3), np.uint8)
 STEPS = [{"id": 1, "instruction": "Red wire into terminal 2.", "place": [{"slot": "T2", "part": "red wire"}],
@@ -134,6 +134,13 @@ class ScreenTests(Bench):
             self.mentor.last = Verdict("UNSURE", reason=reason)
             self.assertEqual(self.state(), "unsure")
             self.assertEqual(self.screen.marks("unsure"), {"T2": ("unsure", None), "T3": ("unsure", None)})
+
+    def test_a_hole_the_checks_split_on_is_marked_beside_a_sure_mistake(self):
+        self.start(split({"T2": "red wire", "T5": "blue wire"}, {"T5": "blue wire"}))
+        self.mentor.last_look = split({"T2": "red wire", "T5": "blue wire"}, {"T5": "blue wire"})
+        self.mentor.last = Verdict("FAIL", errors=[{"slot": "T5", "kind": "unexpected", "expected": None,
+                                                    "observed": "blue wire"}])
+        self.assertEqual(self.screen.marks("wrong"), {"T2": ("unsure", None), "T5": ("wrong", "blue")})
 
     def test_long_words_still_draw(self):
         self.start()
