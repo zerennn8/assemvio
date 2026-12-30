@@ -97,11 +97,25 @@ class OpenCameraTest(unittest.TestCase):
         self.assertEqual((cap.sets[cv2.CAP_PROP_FRAME_WIDTH], cap.sets[cv2.CAP_PROP_FRAME_HEIGHT]), (3840, 2160))
         self.assertIn("3840x2160", out)
 
-    def test_fourcc_mjpg_is_set_before_width_and_height(self):
+    def test_fourcc_mjpg_is_set_before_and_again_after_width_and_height(self):
         cap = FakeCap([frame_of(3840, 2160)])
         capture(open_camera, 0, lambda i, b: cap)
-        self.assertEqual(cap.order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT])
+        self.assertEqual(cap.order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT,
+                                     cv2.CAP_PROP_FOURCC])
         self.assertEqual(cap.sets[cv2.CAP_PROP_FOURCC], cv2.VideoWriter_fourcc(*"MJPG"))
+
+    def test_a_driver_that_drops_mjpg_when_the_size_changes_still_ends_up_on_mjpg(self):
+        """The J1702C webcam (Dec 29): setting the size put it back on YUY2, which is 5 fps at 1080p, not 30."""
+        class DropsFormat(FakeCap):
+            def set(self, prop, value):
+                if prop == cv2.CAP_PROP_FOURCC:
+                    self.fourcc = int(value).to_bytes(4, "little").decode()
+                elif prop in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT):
+                    self.fourcc = "YUY2"
+                return super().set(prop, value)
+
+        _, out = capture(open_camera, 1, lambda i, b: DropsFormat([frame_of(1920, 1080)], fourcc="YUY2"))
+        self.assertIn("1920x1080 MJPG", out)
 
     def test_prints_the_delivered_fourcc_and_backend(self):
         _, out = capture(open_camera, 0, lambda i, b: FakeCap([frame_of(3840, 2160)], fourcc="MJPG"))
@@ -274,7 +288,7 @@ class ListCamerasTest(unittest.TestCase):
         result, out = capture(list_cameras, lambda i, b: caps[b] if i == 0 else FakeCap([], opened=False),
                               size=(3840, 2160))
         self.assertEqual(caps[cv2.CAP_DSHOW].order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH,
-                                                     cv2.CAP_PROP_FRAME_HEIGHT])
+                                                     cv2.CAP_PROP_FRAME_HEIGHT, cv2.CAP_PROP_FOURCC])
         self.assertEqual(caps[cv2.CAP_DSHOW].sets[cv2.CAP_PROP_FRAME_HEIGHT], 2160)
         self.assertEqual(result[0], {"size": (3840, 2160), "fourcc": "MJPG", "backend": "MSMF"})
         self.assertIn("1920x1080 YUY2 via DSHOW", out)   # DSHOW's answer is still shown
