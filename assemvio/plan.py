@@ -11,6 +11,17 @@ VERIFICATIONS = {"visual", "human"}
 ALLOWED_COLOURS = ("red", "blue", "yellow")
 UNVERIFIABLE_COLOURS = ("black", "green")
 COLOUR_WORDS = ALLOWED_COLOURS + UNVERIFIABLE_COLOURS + ("white", "orange", "brown", "grey", "gray", "purple", "violet", "pink", "cyan")
+
+def allowed_colours():
+    """ALLOWED_COLOURS, plus any the connector's fitted wire model (hardware.wire_model_json) has learned."""
+    path = hardware.wire_model_json()
+    if path is None:
+        return ALLOWED_COLOURS
+    looks = json.loads(path.read_text())["looks"].values()
+    learned = set.intersection(*({c.split()[0] for c in look["classes"] if c.endswith(" wire")} for look in looks))
+    return ALLOWED_COLOURS + tuple(sorted(learned - set(ALLOWED_COLOURS)))
+
+
 ANGLES = ("orientation_deg", "polarity_deg")
 
 
@@ -18,6 +29,7 @@ def validate_plan(plan, terminals=None):
     """Every reason plan (a plan dict, as loaded or as a model returned it) can't drive a build: a list of
     strings, empty if none. Never raises: anything malformed is an error in the list, not an exception.
     terminals: allowed slot ids (default hardware.TERMINALS)."""
+    allowed = allowed_colours()
     terminals = set(terminals if terminals is not None else hardware.TERMINALS)
     errors = []
     if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list) or not plan["steps"]:
@@ -58,14 +70,14 @@ def validate_plan(plan, terminals=None):
                 errors.append(f"{where}: empty part name")
             else:
                 words = part.lower().split()
-                bad = [w for w in words if w in COLOUR_WORDS and w not in ALLOWED_COLOURS]
+                bad = [w for w in words if w in COLOUR_WORDS and w not in allowed]
                 unverifiable = [w for w in bad if w in UNVERIFIABLE_COLOURS]
                 if unverifiable:
                     errors.append(f"{where}: Colour {unverifiable[0]} can't be verified on this rig.")
                 elif bad:
-                    errors.append(f"{where}: colour {bad[0]!r} is not one of {list(ALLOWED_COLOURS)}")
-                elif "wire" in words and not any(w in ALLOWED_COLOURS for w in words):
-                    errors.append(f"{where}: a wire needs a colour from {list(ALLOWED_COLOURS)}")
+                    errors.append(f"{where}: colour {bad[0]!r} is not one of {list(allowed)}")
+                elif "wire" in words and not any(w in allowed for w in words):
+                    errors.append(f"{where}: a wire needs a colour from {list(allowed)}")
             for k in ANGLES:
                 v = p.get(k)
                 if v is None:

@@ -202,8 +202,8 @@ def _fourcc_str(cap):
 
 
 def _negotiate_blocking(index, factory, name, backend, abandoned, size, set_fourcc):
-    """Open one backend, set MJPG BEFORE width/height (many UVC cameras only offer their big modes in MJPG;
-    skipped when set_fourcc is False), ask for `size` and read what is really delivered. (cap or None, info); info["size"] None if no frames.
+    """Open one backend, set MJPG before AND after width/height (many UVC cameras only offer their big modes in
+    MJPG, and some drop it when the size changes; skipped when set_fourcc is False), ask for `size` and read what is really delivered. (cap or None, info); info["size"] None if no frames.
 
     `abandoned` is set by the caller on timeout: the capture is then released here, once the driver lets go."""
     cap = factory(index, backend)
@@ -215,6 +215,8 @@ def _negotiate_blocking(index, factory, name, backend, abandoned, size, set_four
             cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
+        if set_fourcc:   # again: the J1702C webcam goes back to YUY2 when the size is set, 5 fps at 1080p instead of 30
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         frame = None
         for _ in range(3):   # the first frames after a mode change can still be the old size
             ok, f = cap.read()

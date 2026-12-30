@@ -22,3 +22,10 @@ logs/
 
 # agent instructions stay local
 CLAUDE.md
+
+# photo record of every unit built
+records/
+
+# names and PIN hashes of the leads at this bench
+config/leads.json
+config/leads.tmp

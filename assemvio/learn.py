@@ -203,6 +203,12 @@ class Learner:
             self._say("Can't look yet. Press L again.")
             self._show([f"Can't look yet: {view.reason}."])   # the reason is long: on screen, not spoken
             return False
+        if not getattr(view, "all_markers", True):
+            # With one covered, a wire can read one hole over. The questions ask the expert for its colour, never its
+            # hole, so that would be saved.
+            self._say("Uncover all the corner markers. Press L again.")
+            self._show(["Learning needs all the corner markers in view."])
+            return False
         try:
             look = self.look(frame)
         except Exception as e:   # budget, block ends not sure, a bad frame: the demo carries on

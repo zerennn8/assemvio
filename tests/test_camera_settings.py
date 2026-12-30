@@ -54,7 +54,8 @@ class SaveTest(unittest.TestCase):
         cap = PropsCap(REAL)
         with tempfile.TemporaryDirectory() as d:
             capture(save, factory=lambda i, b: cap, path=Path(d) / "camera.json")
-        self.assertEqual(cap.order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT])
+        self.assertEqual(cap.order, [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT,
+                                     cv2.CAP_PROP_FOURCC])
 
     def test_save_with_zoom_sets_it_reads_it_back_and_marks_it_explicit(self):
         cap = ZoomCap(lo=100, hi=500, now=100)

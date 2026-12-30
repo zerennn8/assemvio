@@ -29,8 +29,7 @@ import numpy as np
 
 from . import hardware
 
-ROOT = Path(__file__).resolve().parent.parent
-BLOCK_CONFIG = ROOT / "config" / "terminal_block.json"
+BLOCK_CONFIG = hardware.TERMINAL_BLOCK_JSON   # one file for the hole count and the geometry
 
 
 class BlockUnsure(Exception):
@@ -53,6 +52,9 @@ class Block:
     end_tol_mm: float      # body ends this far from L are suspect
     full_depth_frac: float
     block_depth_mm: float  # front face to back face; a wire end behind the face by up to this is still on the block
+    # Which way the row of holes runs. "long": along the block's long side, hole 1 nearer marker 0. "sheet": a small
+    # connector can be deeper than it is wide, so take the side closest to the sheet's x axis (wires toward +y).
+    holes_along: str = "long"
 
     @classmethod
     def load(cls, path=BLOCK_CONFIG):
@@ -60,7 +62,8 @@ class Block:
         return cls(float(d["pitch_mm"]), float(d["hole1_mm"]), int(d["holes"]), tuple(d["hsv_lo"]),
                    tuple(d["hsv_hi"]), float(d["close_mm"]), float(d["area_mm2"][0]), float(d["area_mm2"][1]),
                    float(d["body_length_mm"]), float(d["latch_mm"]), float(d["latch_tol_mm"]),
-                   float(d["end_tol_mm"]), float(d["full_depth_frac"]), float(d["block_depth_mm"]))
+                   float(d["end_tol_mm"]), float(d["full_depth_frac"]), float(d["block_depth_mm"]),
+                   d.get("holes_along", "long"))
 
 
 @dataclass
@@ -110,7 +113,11 @@ def find_block(norm, px_per_mm, board, block):
     u = np.array([np.cos(a), np.sin(a)])
     c = np.array([cx, cy])
     marker0 = np.array(board.markers[0], float)
-    if np.linalg.norm(c - length / 2 * u - marker0) > np.linalg.norm(c + length / 2 * u - marker0):
+    if block.holes_along == "sheet":
+        if abs(u[0]) < abs(u[1]):   # the long side is the depth: turn to the other side
+            u, length, depth = np.array([-u[1], u[0]]), depth, length
+        u = u if u[0] > 0 else -u
+    elif np.linalg.norm(c - length / 2 * u - marker0) > np.linalg.norm(c + length / 2 * u - marker0):
         u = -u   # hole 1 is the end nearer marker 0
     n = np.array([-u[1], u[0]])
     e0 = c - length / 2 * u                 # the mask's hole-1 end, on the center line

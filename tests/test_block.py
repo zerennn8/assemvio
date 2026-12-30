@@ -6,6 +6,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from dataclasses import replace
+
 from assemvio.block import Block, BlockPose, assign, find_block
 from assemvio.board import Board
 
@@ -114,6 +116,26 @@ class FindBlockTests(unittest.TestCase):
         pose = find_block(scene((64.0, 92.0), 0.0, eaten=3.5), PX, BOARD, BLOCK)
         self.assertRegex(str(pose), r"block p0 \(6\d\.\d, 9\d\.\d\) mm, angle -?0\.\d deg, body 43\.0 mm, "
                                     r"anchored on far end \(hole-1 end off by -3\.\d mm\)")
+
+
+class SmallConnectorTests(unittest.TestCase):
+    """A 2-hole plug is deeper (18 mm) than it is wide (11 mm), so its long side is not the row of holes."""
+    SMALL = replace(BLOCK, holes=2, body_length_mm=11.0, latch_mm=0.0, min_area_mm2=60.0, max_area_mm2=400.0,
+                    holes_along="sheet")
+
+    def test_the_row_of_holes_follows_the_sheet_not_the_long_side(self):
+        for angle in (0.0, 12.0, -20.0):
+            with self.subTest(angle=angle):
+                pose = find_block(scene((80.0, 92.0), angle, end_piece=0, latch=0, body=11.0), PX, BOARD, self.SMALL)
+                u, n = axes(angle)
+                self.assertTrue(pose.ok, pose.anchor_detail)
+                np.testing.assert_allclose(pose.p0, (80.0, 92.0), atol=0.5)
+                np.testing.assert_allclose(pose.u, u, atol=0.03)
+                np.testing.assert_allclose(pose.n, n, atol=0.03)
+                self.assertAlmostEqual(pose.depth_mm, DEPTH, delta=0.6)
+
+    def test_the_8_hole_block_still_uses_its_long_side(self):
+        self.assertEqual(BLOCK.holes_along, "long")
 
 
 def pose_at(p0=(59.0, 93.0), angle_deg=0.0):
