@@ -12,7 +12,7 @@ camera decides terminals and colours, the narration the order and a "why" per st
 config/plan_learned.json only if the result validates; never touches plan_demo.json.
 
 Camera index, size, exposure and zoom come from config/camera.json (as check_rig.py --live). On n, the next
-frame that is still for 1 s, shows all four markers and has no hand is checked (assemvio/mentor.py's
+frame that is still for 1 s, shows all four markers (three where the connector's config allows it) and has no hand is checked (assemvio/mentor.py's
 ViewGate) on this computer, through the same path as perceive_photo.py. Every checked frame is saved to frames/ and its wire-end
 debug image to debug/ (both gitignored) so a wrong verdict can be traced afterwards.
 """
@@ -26,7 +26,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from assemvio import config_env, events  # noqa: E402
+from assemvio import bayes, config_env, events, hardware  # noqa: E402
 from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
@@ -62,6 +62,8 @@ def main(argv=None):
     status = lambda: "checks run on this computer"
     board, block = Board.load(args.config), Block.load()
     plan = Plan.load(args.plan, board)
+    wire_model = hardware.wire_model_json()   # None: this connector has no fitted model, both checks as they are
+    wire_model = wire_model and bayes.load(wire_model)
     cam = args.cam if args.cam is not None else load_camera_json(CAMERA_CONFIG).get("camera", 0)
     from assemvio.tts_piper import speak   # Piper if voices/ has a model, else the pyttsx3 voice
     from assemvio.voice.cue import prewarm, tick
@@ -71,7 +73,8 @@ def main(argv=None):
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(PHOTO_DIR / f"{stem}.png"), frame)
         info = {}
-        obs, rows, norm, pose = perceive(frame, board, block=block, info=info)
+        obs, rows, norm, pose = perceive(frame, board, block=block, info=info,
+                                         min_markers=hardware.MIN_MARKERS)
         log.info("  %s", pose)
         DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(DEBUG_DIR / f"{stem}_ends.png"),
@@ -84,6 +87,10 @@ def main(argv=None):
         for r in colour_rows:
             log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
                      r["dist_mm"], r["area_mm2"])
+        obs, colour = bayes.apply(obs, colour, rows, norm, pose, SEG_PX_PER_MM, wire_model, block)
+        if wire_model:
+            log.info("  wire model: %s", ", ".join(f"{t} {s.part} ({obs.scores.get(t, 1.0):.2f})"
+                                                   for t, s in sorted(obs.occupied.items())) or "no wires")
         log.info("  saved frames/%s.png and debug/%s_ends.png", stem, stem)
         return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM),
                     ends=wire_ends(rows, colour_rows))   # the vote's scene guard compares them
@@ -110,7 +117,7 @@ def main(argv=None):
         recovery = None   # re-apply camera.json's zoom when the gate trips (at most once per 5 s)
         if zoom_saved is not None:
             recovery = ZoomRecovery(lambda: set_zoom(cap, zoom_saved), mentor._out)
-        return run(cap, ViewGate(board, block), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
+        return run(cap, ViewGate(board, block, min_markers=hardware.MIN_MARKERS), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
                    key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs,
                    zoom=recovery)
     finally:

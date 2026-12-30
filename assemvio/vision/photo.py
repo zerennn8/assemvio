@@ -7,7 +7,7 @@ from assemvio import hardware
 from assemvio.block import Block, BlockUnsure, find_block
 from assemvio.normalize import normalize_paper, warp_board
 from assemvio.observe import Observation, Seen
-from assemvio.shape import find_wires
+from assemvio.shape import BOUNDARY, BOUNDARY_3, find_wires
 from assemvio.camera import RigError
 from assemvio.vision.rig import _fit, _gray
 
@@ -23,11 +23,12 @@ PALETTE = [(0, 200, 255), (255, 0, 200), (0, 255, 0), (255, 128, 0), (128, 0, 25
 END_DOT, OTHER_DOT = (255, 0, 255), (160, 160, 160)   # debug image: the end that picks the terminal / the far end
 
 
-def perceive(image, board, px_per_mm=SEG_PX_PER_MM, block=None, info=None):
+def perceive(image, board, px_per_mm=SEG_PX_PER_MM, block=None, info=None, min_markers=None):
     """(Observation, rows, normalized board, block pose). rows: shape.find_wires' dicts, one per plugged lead.
-    info: a dict to fill with what else this frame knew ("gains": the paper-normalization gains)."""
+    info: a dict to fill with what else this frame knew ("gains": the paper-normalization gains).
+    min_markers: see rig._fit; None wants every marker."""
     block = block or Block.load()
-    _, H_board2img = _fit(_gray(image), board)
+    found, H_board2img = _fit(_gray(image), board, min_markers)
     norm, gains, why = normalize_paper(warp_board(image, H_board2img, board, px_per_mm), px_per_mm)
     if norm is None:
         raise RigError(f"paper normalization skipped this photo: {why}")
@@ -40,7 +41,8 @@ def perceive(image, board, px_per_mm=SEG_PX_PER_MM, block=None, info=None):
     print(pose)
     if not pose.ok:
         raise BlockUnsure(str(pose))   # don't assign wires to holes we can't number
-    rows, occupied, scores = find_wires(norm, pose, block, px_per_mm, REACH_MM), {}, {}
+    rows, occupied, scores = find_wires(norm, pose, block, px_per_mm, REACH_MM,
+                                            BOUNDARY if set(board.markers) <= set(found) else BOUNDARY_3), {}, {}
     for r in rows:
         slot = r["terminal"]
         if slot and (slot not in scores or r["score"] > scores[slot]):    # two strips at one hole: higher score
