@@ -27,7 +27,7 @@ SYSTEM = (
     "say: not sure. The verdict was decided by the checking code: explain it, never overrule it or say a "
     "step is done when the verdict says otherwise."
 )
-PART_WORDS = r"(?:(?:red|blue|black|green|yellow|white|orange|brown|grey|gray) wire|diode|resistor|LED|capacitor|battery holder)"
+PART_WORDS = r"(?:(?:red|blue|black|green|yellow|white|orange|brown|grey|gray|purple|violet|pink) wire|diode|resistor|LED|capacitor|battery holder)"
 # A sentence saying what a terminal holds NOW: it must match what was seen, never only the plan (P2-3).
 OCCUPANCY_RE = re.compile(r"\b(?:has|have|holds?|holding|contains?|containing|is in|are in|sits?|sitting|"
                           r"there is|there's|see|sees|seen|saw|plugged|inserted|occupied)\b", re.IGNORECASE)
@@ -35,7 +35,12 @@ TERMINAL_RE = re.compile(r"\b(?:terminal|slot|hole)s?\s+(\d+)\b|\bT(\d+)\b", re.
 PART_RE = re.compile(rf"\b{PART_WORDS}s?\b", re.IGNORECASE)
 # A claim that a step is finished. Only the verdict may say that: such a sentence survives only when the step it
 # is about passed (P2-2). A "not"/"n't"/"never"/"no" before the word makes it the opposite claim, which stays.
-DONE_RE = re.compile(r"\b(?:done|pass(?:ed|es)?|correct|complete[ds]?|finished|good to go)\b", re.IGNORECASE)
+# "Is it right?" answered with "Yes." is the same claim ("right" as a direction is not).
+DONE_RE = re.compile(
+    r"\b(?:done|pass(?:ed|es)?|correct|complete[ds]?|finished|good|fine|ok|okay|all set"
+    r"|(?<!the )right(?!\s+(?:side|hand|end|edge|of|now)\b)|the right (?:wire|one|place|colou?r|terminal|hole)"
+    r"|nothing (?:is |looks )?wrong|no (?:mistakes?|problems?|errors?))\b"
+    r"|^\W*(?:yes|yep|yeah)(?:\W+(?:it|that|this|they)\W+(?:is|are|does|do|looks?))?\W*$", re.IGNORECASE)
 NEGATION_RE = re.compile(r"\b(?:not|never|no)\b|n't\b", re.IGNORECASE)
 STEP_RE = re.compile(r"\bsteps?\s+(\d+)\b", re.IGNORECASE)
 

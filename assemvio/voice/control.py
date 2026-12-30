@@ -11,12 +11,12 @@ import re
 import time
 
 from ..events import log_event
+from ..plan import allowed_colours
 from . import commands, ears
 
 ASK_S = 12.0     # after "question" on its own, how long the next thing said is taken as the question
 SHOW_S = 3.0     # how long "Heard" stays on the screen
 SHORT = 4        # an utterance this short was probably meant as a command: say it wasn't understood
-COLOURS = ("red", "blue", "yellow", "none")   # learn.Learner.answer's words
 
 
 def say_check(text):
@@ -76,7 +76,7 @@ class VoiceControl:
         only one of its answers is taken, and it replaces what was there."""
         if answering:
             said = commands.words(text)
-            return said[0] if len(said) == 1 and said[0] in COLOURS else typing
+            return said[0] if len(said) == 1 and said[0] in (*allowed_colours(), "none") else typing
         return f"{typing.rstrip()} {text}".strip()
 
     def command(self, text, lost=False):

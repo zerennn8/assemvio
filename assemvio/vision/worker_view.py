@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from .. import hardware
-from ..crosscheck import disagreements
+from ..crosscheck import NOT_SEATED, disagreements
 from ..geometry import board_to_image
 from ..mentor import unsure_slots
 from ..voice.control import say_check
@@ -23,7 +23,9 @@ PASS_S = 2.5   # how long "Right" stays up after a step passes, while the next s
 PAGE, CARD, INK, QUIET, LINE = (247, 248, 248), (255, 255, 255), (40, 32, 28), (120, 108, 100), (214, 208, 204)
 GREEN, RED, AMBER, BLUE = (74, 140, 30), (44, 44, 200), (0, 128, 214), (190, 96, 24)
 PURPLE = (160, 50, 120)   # a lead said so, not the camera
-WIRE = {"red": (52, 52, 214), "blue": (200, 104, 30), "yellow": (40, 200, 240), "green": (80, 160, 50)}
+WIRE = {"red": (52, 52, 214), "blue": (200, 104, 30), "yellow": (40, 200, 240), "green": (80, 160, 50),
+        "orange": (20, 130, 250), "black": (30, 30, 30), "white": (238, 238, 238), "brown": (40, 75, 120),
+        "purple": (170, 60, 130), "grey": (150, 150, 150)}
 
 # View.reason (mentor.ViewGate) up to its bracket -> what the worker can do about it
 WAITING = {
@@ -162,7 +164,9 @@ class WorkerScreen:
             p = self.panel
             if p.stage == "pin":
                 return "pin", "Lead's PIN", p.note or "Type it, then press Enter."
-            return "decide", p.lead, "Look at the connector, not the screen. Is it as listed on the left?"
+            loose = p.verdict is not None and NOT_SEATED in p.verdict.reason
+            return "decide", p.lead, "Look at the connector, not the screen. Is it as listed on the left" + (
+                " and pushed fully in?" if loose else "?")
         if m.done and self.already_built:
             return "again", "Already built?", "Every wire was in at the first check. Same unit? Swap it, press U."
         if m.done and (self.led_steps or self.led_slots):
@@ -184,10 +188,12 @@ class WorkerScreen:
         if v is not None and v.state == "INCOMPLETE":
             return "missing", "Wire missing", m.say(m.step, v)
         if v is not None and v.state in ("UNSURE", "UNKNOWN", "VERIFYING"):
+            lead = " Still not sure? Get a lead." if self.panel is not None and m.unsure() else ""
+            if NOT_SEATED in v.reason:   # the same words as the voice: there is nothing to straighten
+                return "unsure", "Not pushed in", f"{m.say(m.step, v)} Then press N.{lead}"
             slots = unsure_slots(v.reason)
             where = f"terminal {slots[0][1:]}" if slots else "the wires"
-            return "unsure", "Not sure", f"Can't read {where}. Look closely, straighten the wire, press N." + (
-                " Still not sure? Get a lead." if self.panel is not None and m.unsure() else "")
+            return "unsure", "Not sure", f"Can't read {where}. Look closely, straighten the wire, press N.{lead}"
         if m.status == "block ends not sure":
             return "unsure", "Not sure", "Can't find the holes. Clear around the connector, press N."
         if m.status == "check failed":

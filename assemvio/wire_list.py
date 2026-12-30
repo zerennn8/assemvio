@@ -24,7 +24,7 @@ COLUMNS = {
 }
 # IEC 60757 letter codes, as wire lists often print them
 CODES = {"rd": "red", "bu": "blue", "ye": "yellow", "gn": "green", "bk": "black", "wh": "white", "og": "orange",
-         "bn": "brown", "gy": "grey", "vt": "violet", "pk": "pink"}
+         "bn": "brown", "gy": "grey", "vt": "purple", "pk": "pink", "gray": "grey", "violet": "purple"}   # one name per colour, as capture_set.py has them
 TERMINAL = re.compile(r"(?:t|terminal|hole|pin)?\s*0*(\d+)(?:\.0+)?", re.IGNORECASE)
 
 
