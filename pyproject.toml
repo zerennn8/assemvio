@@ -19,6 +19,8 @@ dependencies = [
     "piper-tts==1.8.0",
     "openpyxl==3.1.5",
     "reportlab==5.2.0",
+    "onnx-asr==0.13.0",
+    "onnxruntime==1.32.0",
 ]
 
 [project.optional-dependencies]

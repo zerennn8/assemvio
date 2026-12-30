@@ -9,7 +9,11 @@
 The window is the worker's screen (assemvio/vision/worker_view.py); v switches to the setup view and back. Each
 unit built gets a folder in records/ with a photo per step and a PDF (assemvio/unit_record.py); u starts the next.
 
-Keys are the only control path (voice input was removed from the submission on Nov 4); the mentor still speaks.
+    python scripts/mentor_demo.py --voice        (hands-free: say "check", "repeat", "next unit", "cancel",
+                                                  "question, why is it wrong?"; docs/VOICE.md)
+
+With --voice the microphone is on and the keys still work; m switches it off and on. A step the camera can't check
+is still confirmed with c: a misheard word must never pass a step.
 
 L (assemvio/learn.py): the expert has built the job; one look (the shape check and the colour
 witness), then type what you did and press Enter (one call to the local language model). The
@@ -39,9 +43,10 @@ from assemvio.learn import Learner  # noqa: E402
 from assemvio.local_llm import warm_in_background  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.jobs import Worker  # noqa: E402
-from assemvio.mentor import Mentor, ViewGate  # noqa: E402
+from assemvio.mentor import Mentor, ViewGate, say_instruction  # noqa: E402
 from assemvio.perf import TIMINGS  # noqa: E402
 from assemvio.unit_record import UnitRecords  # noqa: E402
+from assemvio.voice.control import VoiceControl, say_check  # noqa: E402
 from assemvio.vision import worker_view  # noqa: E402
 from assemvio.vision.worker_view import WorkerScreen  # noqa: E402
 from assemvio.plan import Plan  # noqa: E402
@@ -60,6 +65,7 @@ def parser():
     ap.add_argument("--unit", help="the first unit's serial number (default: the next free number)")
     ap.add_argument("--preview", action="store_true", help="print the plan's steps and stop; no camera")
     ap.add_argument("--config", default=str(DEFAULT_CONFIG), help="board config (default config/board_paper.json)")
+    ap.add_argument("--voice", action="store_true", help="listen for spoken commands (docs/VOICE.md)")
     ap.add_argument("--cam", type=int, help="camera index (default: camera.json's)")
     return ap
 
@@ -96,6 +102,11 @@ def main(argv=None):
     cam = args.cam if args.cam is not None else load_camera_json(CAMERA_CONFIG).get("camera", 0)
     from assemvio.tts_piper import speak   # Piper if voices/ has a model, else the pyttsx3 voice
     from assemvio.voice.cue import prewarm, tick
+    if args.voice:
+        from assemvio.voice import models
+        if models.missing():
+            print("Voice input needs its models once: python scripts/get_voice_models.py")
+            return 1
     prewarm()   # opens the audio device now, not on the first tick
 
     def look_at(frame, stem):
@@ -144,7 +155,13 @@ def main(argv=None):
         screen(kind, **data)   # first: a full disk must not blank the screen
         records(kind, **data)
 
-    mentor = screen.mentor = Mentor(plan, perceive=check, speak=speak, cue=tick, jobs=jobs, speech=speech,
+    voice = None
+
+    def say(step, verdict=None):
+        words = say_instruction(step, verdict)   # a fix or "not sure" may say "press n": the hands are busy
+        return say_check(words) if verdict is not None and voice is not None and voice.listening else words
+
+    mentor = screen.mentor = Mentor(plan, perceive=check, speak=speak, say=say, cue=tick, jobs=jobs, speech=speech,
                                     observe=observe)
 
     def next_unit():
@@ -152,24 +169,34 @@ def main(argv=None):
             mentor.load_plan(mentor.plan, said="Next unit.")
         else:
             mentor._out("Finish this unit first.")
+    if args.voice:
+        from assemvio.voice.ears import Ears
+        voice = screen.voice = VoiceControl(Ears(models.Recognizer, models.SileroVad), mentor, next_unit)
     # learn mode's words go on screen big and into the speech queue, as the mentor's do
     learner = Learner(board, look=learn_look, speak=mentor._out)
     log.info("event log: %s", events.start_session(ROOT / "logs").path)   # logs/<session>.jsonl, gitignored
     print("n = step done, check it; r = repeat; ? = ask (type, Enter); u = next unit; v = setup view; L = learn; "
-          "q = quit.")
+          "q = quit." + (' Or say: check, repeat, next unit, cancel, question. m = microphone off / on.'
+                          if voice else ""))
     cv2.namedWindow("Assemvio mentor", cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
     cv2.resizeWindow("Assemvio mentor", worker_view.W, worker_view.H)
     mentor.start()
+    if voice is not None:
+        voice.ears.start()
     try:
         zoom_saved = load_camera_json(CAMERA_CONFIG).get("props", {}).get("zoom")
+        keys = {ord("u"): next_unit, ord("U"): next_unit, ord("v"): screen.toggle, ord("V"): screen.toggle}
+        if voice is not None:
+            keys.update({ord("m"): voice.toggle, ord("M"): voice.toggle})
         recovery = None   # re-apply camera.json's zoom when the gate trips (at most once per 5 s)
         if zoom_saved is not None:
             recovery = ZoomRecovery(lambda: set_zoom(cap, zoom_saved), mentor._out)
         return run(cap, ViewGate(board, block, min_markers=hardware.MIN_MARKERS), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
                    key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs,
-                   zoom=recovery, screen=screen,
-                   keys={ord("u"): next_unit, ord("U"): next_unit, ord("v"): screen.toggle, ord("V"): screen.toggle})
+                   zoom=recovery, screen=screen, voice=voice, keys=keys)
     finally:
+        if voice is not None:
+            voice.ears.stop()
         jobs.stop()
         speech.stop()
         log.info("timings (ms):\n%s", TIMINGS.table())

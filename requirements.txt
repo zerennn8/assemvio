@@ -11,3 +11,6 @@ piper-tts==1.8.0
 # assemvio/wire_list.py: Excel wire lists; assemvio/unit_record.py: the PDF per unit
 openpyxl==3.1.5
 reportlab==5.2.0
+# assemvio/voice/ears.py: speech to text on this computer (onnx-asr and onnxruntime are both MIT)
+onnx-asr==0.13.0
+onnxruntime==1.32.0
