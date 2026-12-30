@@ -4,7 +4,7 @@
                      with credit to NVIDIA.
     voice activity   Silero VAD v4. MIT.
 
-scripts/get_voice_models.py downloads them into voices/ (gitignored). They run on onnxruntime through onnx-asr (both MIT).
+scripts/get_voice_models.py downloads them into voices/ (gitignored). They run on onnxruntime; onnx-asr supplies the sound features (both MIT).
 """
 import hashlib
 import shutil

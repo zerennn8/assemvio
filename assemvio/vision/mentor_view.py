@@ -126,7 +126,7 @@ def _log_gate(prev, view):
 
 
 def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs=None, zoom=None,
-        screen=None, keys=None, voice=None):
+        screen=None, keys=None, panel=None, voice=None):
     """Frame loop. Each frame is assessed and offered to the mentor, then shown; then one key is read.
     '?' (or '/') starts a typed question: printable keys are text (q and n too), Backspace deletes, Enter
     asks it (mentor.ask), Esc drops it. L / l (with a learner, assemvio/learn.py) takes the one learn look on
@@ -146,6 +146,8 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
 
     screen (worker_view.WorkerScreen, optional) draws the window instead of render(); learn mode still uses render().
     keys: {key code: function} for extra commands, called with nothing.
+
+    panel (override.OverridePanel, optional): while it is open every key goes to it, and none is a command.
 
     zoom (zoomfix.ZoomRecovery, optional): told every frame whether the gate says zoomed out, it re-applies
     camera.json's zoom. Every change of the gate's state is logged with the px/mm."""
@@ -216,6 +218,8 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             mentor.frame(frame, view)   # blocks while it speaks and the shape check runs
         if voice is not None:
             for text in voice.heard():
+                if typing is None and panel is not None and panel.active:
+                    continue   # only a lead's typed keys settle a "not sure"; what they say meanwhile is dropped
                 if typing is None:
                     voice.command(text, lost=lost)
                 else:
@@ -224,7 +228,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             on_typing(typing)
         with TIMINGS.timed("render"):
             plan_lines = learner.showing if learner else None
-            if screen is not None and screen.on and not (learning or answering or plan_lines):
+            if screen is not None and (screen.on or panel is not None and panel.active) and not (learning or answering or plan_lines):
                 show(screen.draw(frame, view, typing))
             else:
                 show(render(frame, view, mentor, status, typing, block=getattr(gate, "block", None),
@@ -232,6 +236,9 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                             plan_lines=plan_lines,
                             question=getattr(learner, "question", None) if answering else None))
         k = key()
+        if panel is not None and typing is None and panel.active:
+            panel.key(k)
+            continue
         if typing is not None:
             if k in ENTER:
                 if answering:

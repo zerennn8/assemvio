@@ -49,12 +49,32 @@ narration) speech fills the box instead, and Enter sends it.
 | Phrases; what each may do | this repo | `assemvio/voice/commands.py`, `control.py` |
 
 **Considered.** Whisper: slower on the CPU, and known to invent words in silence. The sherpa-onnx package: ready-made, but
-its builds normally include espeak-ng (GPL-3.0), which is a problem for selling closed software. Piper, the voice that
+its text-to-speech half uses espeak-ng (GPL-3.0), which could be a problem for selling closed software. Piper, the voice that
 talks, is GPL-3.0 already and still has to be replaced before that.
 
 Written from scratch on Dec 30, 2026. The prototype removed in the Nov 4 authorship audit was not read or reused.
 
-@@RESULTS@@
+## How well it hears
+
+Measured Dec 30, 2026 with the real speech model, on computer-made voices (Piper, up to 904 speakers) with computer-made noise.
+Phrases, thresholds and the detector were set on one batch; these numbers are from a second batch with new sentences.
+
+| Noise (level under the voice) | Commands understood | Taken for a different command |
+|---|---|---|
+| None | 14 of 15 | 0 |
+| Motor hum, 15 dB / 8 dB | 23 of 23 / 12 of 13 | 0 / 0 |
+| Metal clanks, 10 dB | 14 of 17 | 0 |
+| Three people talking, 20 dB / 12 dB | 7 of 8 / 13 of 17 | 0 / 0 |
+| **All** | **83 of 93 (89%)** | **0** |
+
+Of 204 other sentences, picked to be hard ("Chuck it", "Not done yet", "Next Tuesday"), 11 were taken for "check" or "done",
+mostly "Dan", "Gone", "Read that" and "Chuck it". Each would cost one extra camera look. None became any other command.
+Computer-made voices are clearer than people, so expect worse until this is measured at a real bench.
+
+The recognizer often spells short words badly ("Canil." for "Cancel."), so a short utterance is also scored against each phrase on
+the model's own probabilities (`assemvio/voice/match.py`). On the first batch that raised the commands it got right without letting other
+speech in: commands scored within 8 of the best free spelling, other speech 16 or more away.
+
 ## Not done
 
 English only. No wake word. Not tried yet on a real microphone, on Windows, or in a real shop.

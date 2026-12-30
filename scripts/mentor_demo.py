@@ -8,6 +8,7 @@
 
 The window is the worker's screen (assemvio/vision/worker_view.py); v switches to the setup view and back. Each
 unit built gets a folder in records/ with a photo per step and a PDF (assemvio/unit_record.py); u starts the next.
+When a check comes back "not sure", o lets a lead settle it with a PIN (assemvio/override.py; scripts/leads.py).
 
     python scripts/mentor_demo.py --voice        (hands-free: say "check", "repeat", "next unit", "cancel",
                                                   "question, why is it wrong?"; docs/VOICE.md)
@@ -35,7 +36,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from assemvio import bayes, config_env, events, hardware, wire_list  # noqa: E402
+from assemvio import bayes, config_env, events, hardware, leads, wire_list  # noqa: E402
 from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
@@ -44,6 +45,7 @@ from assemvio.local_llm import warm_in_background  # noqa: E402
 from assemvio.board import Board  # noqa: E402
 from assemvio.jobs import Worker  # noqa: E402
 from assemvio.mentor import Mentor, ViewGate, say_instruction  # noqa: E402
+from assemvio.override import OverridePanel  # noqa: E402
 from assemvio.perf import TIMINGS  # noqa: E402
 from assemvio.unit_record import UnitRecords  # noqa: E402
 from assemvio.voice.control import VoiceControl, say_check  # noqa: E402
@@ -164,6 +166,8 @@ def main(argv=None):
     mentor = screen.mentor = Mentor(plan, perceive=check, speak=speak, say=say, cue=tick, jobs=jobs, speech=speech,
                                     observe=observe)
 
+    panel = screen.panel = OverridePanel(mentor, leads.load())
+
     def next_unit():
         if mentor.done:
             mentor.load_plan(mentor.plan, said="Next unit.")
@@ -175,7 +179,7 @@ def main(argv=None):
     # learn mode's words go on screen big and into the speech queue, as the mentor's do
     learner = Learner(board, look=learn_look, speak=mentor._out)
     log.info("event log: %s", events.start_session(ROOT / "logs").path)   # logs/<session>.jsonl, gitignored
-    print("n = step done, check it; r = repeat; ? = ask (type, Enter); u = next unit; v = setup view; L = learn; "
+    print("n = step done, check it; r = repeat; ? = ask (type, Enter); u = next unit; o = lead; v = setup view; L = learn; "
           "q = quit." + (' Or say: check, repeat, next unit, cancel, question. m = microphone off / on.'
                           if voice else ""))
     cv2.namedWindow("Assemvio mentor", cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
@@ -185,7 +189,8 @@ def main(argv=None):
         voice.ears.start()
     try:
         zoom_saved = load_camera_json(CAMERA_CONFIG).get("props", {}).get("zoom")
-        keys = {ord("u"): next_unit, ord("U"): next_unit, ord("v"): screen.toggle, ord("V"): screen.toggle}
+        keys = {ord("o"): panel.open, ord("O"): panel.open, ord("u"): next_unit, ord("U"): next_unit,
+                ord("v"): screen.toggle, ord("V"): screen.toggle}
         if voice is not None:
             keys.update({ord("m"): voice.toggle, ord("M"): voice.toggle})
         recovery = None   # re-apply camera.json's zoom when the gate trips (at most once per 5 s)
@@ -193,7 +198,7 @@ def main(argv=None):
             recovery = ZoomRecovery(lambda: set_zoom(cap, zoom_saved), mentor._out)
         return run(cap, ViewGate(board, block, min_markers=hardware.MIN_MARKERS), mentor, show=lambda img: cv2.imshow("Assemvio mentor", img),
                    key=lambda: cv2.waitKey(1) & 0xFF, status=status, learner=learner, jobs=jobs,
-                   zoom=recovery, screen=screen, voice=voice, keys=keys)
+                   zoom=recovery, screen=screen, voice=voice, panel=panel, keys=keys)
     finally:
         if voice is not None:
             voice.ears.stop()

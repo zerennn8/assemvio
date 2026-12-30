@@ -16,7 +16,7 @@ import numpy as np
 from assemvio import events
 from assemvio.vision import mentor_view
 from assemvio.vision.worker_view import H, W
-from assemvio.voice import commands, control, ears, models
+from assemvio.voice import commands, control, ears, match, models
 from assemvio.voice.commands import parse
 from assemvio.voice.control import VoiceControl, say_check
 from assemvio.voice.ears import BLOCK, END_BLOCKS, MAX_BLOCKS, Ears, Utterances
@@ -47,9 +47,45 @@ class PhraseTests(unittest.TestCase):
         self.assertEqual(parse("Okay, question: is it red?").question, "is it red?")
         self.assertEqual((parse("Question.").kind, parse("Question.").question), ("ask", ""))
 
+    def test_a_badly_spelled_question(self):
+        self.assertEqual(parse("Quion. Why is terminal three wrong?").question, "Why is terminal three wrong?")
+        self.assertIsNone(parse("Quick, hand me that."))
+        self.assertIsNone(parse("Quiet, please."))
+
     def test_no_phrase_means_two_things(self):
         phrases = [p for ps in commands.PHRASES.values() for p in ps]
         self.assertEqual(len(phrases), len(set(phrases)))
+
+
+class MatchTests(unittest.TestCase):
+    """A made-up vocabulary: each frame says how likely each token is."""
+    VOCAB = ["\u2581ch", "eck", "\u2581can", "cel", "\u2581Ch", "il", ".", "\u2581it", "<blk>"]
+
+    def hear(self, *frames):
+        """frames: {token: probability}; what is left is spread over the rest."""
+        rows = []
+        for f in frames:
+            rest = (1 - sum(f.values())) / (len(self.VOCAB) - len(f))
+            rows.append([np.log(f.get(t, rest)) for t in self.VOCAB])
+        blank = len(self.VOCAB) - 1
+        table = [match.Phrase(p, k, self.VOCAB, blank) for p, k in (("check", "check"), ("check it", "check"),
+                                                                    ("cancel", "cancel"))]
+        return match.match(np.array(rows), table)
+
+    def test_a_bad_ending_is_forgiven(self):
+        self.assertEqual(self.hear({"\u2581can": .9}, {"<blk>": .9}, {"il": .6, "cel": .3}, {".": .9}), "cancel")
+
+    def test_capitals_repeats_and_blanks(self):
+        self.assertEqual(self.hear({"<blk>": .9}, {"\u2581Ch": .9}, {"\u2581Ch": .9}, {"eck": .9}, {"<blk>": .9}), "check")
+        self.assertEqual(self.hear({"\u2581ch": .9}, {"eck": .9}, {"\u2581it": .9}, {".": .9}), "check it")
+
+    def test_another_word_is_not_a_command(self):
+        sure = .9999
+        self.assertIsNone(self.hear({"\u2581can": sure}, {"il": sure}, {"\u2581it": sure}))
+        self.assertIsNone(self.hear({"\u2581ch": sure}, {"eck": sure}, {"\u2581can": sure}))   # one word too many
+
+    def test_torn_between_two_meanings_is_neither(self):
+        self.assertIsNone(self.hear({"\u2581ch": .45, "\u2581can": .45}, {"eck": .45, "cel": .45}))
 
 
 class FakeVad:
@@ -85,6 +121,13 @@ class UtteranceTests(unittest.TestCase):
 
     def test_a_short_pause_does_not_split_it(self):
         self.assertEqual(len(feed(Utterances(FakeVad()), (1, 10), (0, END_BLOCKS - 1), (1, 10), (0, END_BLOCKS))), 1)
+
+    def test_people_further_away_do_not_keep_it_open_or_stay_on_its_front(self):
+        class Always(FakeVad):
+            def __call__(self, block):
+                return 1.0
+        got = feed(Utterances(Always()), (.1, 60), (1, 10), (.1, END_BLOCKS))
+        self.assertEqual([len(a) // BLOCK for a in got], [10 + 10 + END_BLOCKS])
 
     def test_endless_speech_is_handed_over_in_pieces(self):
         self.assertGreaterEqual(len(feed(Utterances(FakeVad()), (1, 2 * MAX_BLOCKS + 5))), 2)
@@ -281,7 +324,7 @@ class ControlTests(Bench):
         self.voice.command("Question.")
         self.assertEqual(self.voice.status(), "Heard: ask")
         self.now += control.SHOW_S
-        self.assertEqual(self.voice.status(), "Ask your question.")
+        self.assertEqual(self.voice.status(), "Ask your question")
         self.voice.command("Which hole is next?")
         self.voice.command("Which hole is next?")   # the window closed with the question
         self.assertEqual(self.asked, ["why is it wrong?", "Which hole is next?"])
@@ -300,11 +343,11 @@ class ControlTests(Bench):
         self.begin()
         with mock.patch.object(control, "log_event") as log:
             self.voice.command("Did you hear about Dave?")
-            self.assertEqual(self.voice.status(), "Listening.")
+            self.assertEqual(self.voice.status(), "Listening")
             self.voice.command("Hand me that")
         self.assertEqual([c.kwargs for c in log.call_args_list],
                          [{"intent": "ignored", "text": "(5 words)"}, {"intent": "ignored", "text": "(3 words)"}])
-        self.assertIn("not a command", self.voice.status())
+        self.assertIn("Not a command", self.voice.status())
         self.assertIn("heard", events.KINDS)
 
     def test_stop_listening_and_the_key(self):
@@ -330,7 +373,7 @@ class ControlTests(Bench):
 
     # ------------------------------------------------------------ in the frame loop
 
-    def loop(self, script, learner=None):
+    def loop(self, script, learner=None, panel=None):
         """script: per frame, a key code or a str said just before that frame."""
         script = iter(script)
 
@@ -341,13 +384,32 @@ class ControlTests(Bench):
                 return -1
             return step
         return mentor_view.run(FakeCap(), FakeGate(), self.mentor, show=lambda img: None, key=key,
-                               status=lambda: "", voice=self.voice, learner=learner)
+                               status=lambda: "", voice=self.voice, learner=learner, panel=panel)
 
     def test_said_in_the_loop(self):
         self.begin(RIGHT)
         self.mentor.key = mock.Mock()
         self.assertEqual(self.loop(["check it", -1, ord("q")]), 0)
         self.mentor.key.assert_called_once_with("n")
+
+    def test_nothing_said_reaches_the_leads_panel_or_acts_while_it_is_open(self):
+        self.begin()
+        self.mentor.key, panel = mock.Mock(), mock.Mock(active=True)
+        words = [p for ps in commands.PHRASES.values() for p in ps] + ["yes", "why", "one two three four"]
+        q = iter([*words, -1])
+
+        def key():
+            step = next(q, None)
+            if step is None:
+                panel.active = False
+                return ord("q")
+            self.voice.ears.queue.append(step) if isinstance(step, str) else None
+            return -1
+        mentor_view.run(FakeCap(), FakeGate(), self.mentor, show=lambda img: None, key=key, status=lambda: "",
+                        voice=self.voice, panel=panel)
+        self.mentor.key.assert_not_called()
+        self.assertEqual((self.units, self.asked, {c.args for c in panel.key.call_args_list}), ([], [], {(-1,)}))
+        panel.open.assert_not_called()
 
     def test_while_typing_speech_fills_the_box_and_only_enter_sends_it(self):
         self.begin()
@@ -381,7 +443,7 @@ class ModelTests(unittest.TestCase):
     def test_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "voices" / "m"
-            self.assertEqual(len(models.missing(folder)), 4)
+            self.assertEqual(len(models.missing(folder)), 3)
             models.install(folder, self.fetch(["a/model.int8.onnx", "a/tokens.txt", "../../evil.txt"]))
             self.assertEqual(models.missing(folder), [])
             self.assertEqual(sorted(p.name for p in Path(tmp).rglob("*") if p.is_file()), sorted(models.FILES))

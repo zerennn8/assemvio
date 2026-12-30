@@ -46,18 +46,18 @@ class VoiceControl:
     def status(self):
         """One short line for the screen."""
         if self.ears.state == ears.OFF or not self.ears.on:
-            return "Microphone off. M turns it on."
+            return "Mic off: press M"
         if self.ears.state == ears.NO_MIC:
-            return "No microphone found."
+            return "No microphone"
         if self.ears.state == ears.FAILED:
-            return "Voice isn't working. Use the keys."
+            return "Voice failed: use keys"
         if self.ears.state == ears.LOADING:
-            return "Voice is starting."
+            return "Voice starting"
         if self.clock() < self._shown_until:
             return self._shown
         if self.asking:
-            return "Ask your question."
-        return "Hearing you." if self.ears.state == ears.HEARING else "Listening."
+            return "Ask your question"
+        return "Hearing you" if self.ears.state == ears.HEARING else "Listening"
 
     def toggle(self):
         self._asking_until = 0.0
@@ -90,7 +90,7 @@ class VoiceControl:
             n = len(commands.words(text))
             log_event("heard", step, intent="ignored", text=f"({n} words)")
             if n <= SHORT:
-                self._show("Heard something, but not a command.")
+                self._show("Not a command")
             return
         log_event("heard", step, intent=found.kind)
         self._show(f"Heard: {found.kind}")

@@ -7,12 +7,15 @@
  "step_id": 2, "kind": "verdict", "payload": {"state": "FAIL", "errors": [{"slot": "T2", "kind": "missing"}]}}
 ```
 
-- `kind`: `check | verdict | speak | learn | key | cancel`. Anything else is dropped with a warning.
+- `kind`: `check | verdict | speak | learn | key | cancel | vote | override | heard`. Anything else is dropped with a warning.
 - `payload` goes through `redact()`: values under key/token/secret/password/auth names, `Bearer ...`,
   `sk-...`, and runs of 32+ key-like characters become `[redacted]`.
 - A write error logs a warning and is dropped. It never raises into the mentor.
 - `log_event` is a no-op until `events.configure(path)` is called, so tests and tools that never
   configure it write nothing.
+
+`override`: a lead settled a "not sure" (`right` true or false, `terminals`, what the `camera` said). It names no one;
+the unit record does. A step passed this way logs no PASS verdict.
 
 Readers: `assemvio.shift_report.event_stats(read_events(path))` gives verdict counts (PASS / FAIL / UNSURE),
 time per step, and mistakes caught, per `session_id`. `scripts/blind_eval.py summary eval/nov2.csv --events

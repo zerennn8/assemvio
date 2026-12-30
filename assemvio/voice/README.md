@@ -1,7 +1,7 @@
 # assemvio/voice
 
-Assemvio's spoken output: every instruction, fix and answer is said aloud. There is no voice input; keys are
-the only control path (`scripts/mentor_demo.py`: n, c, r, ?, L, q).
+Assemvio's voice, out and in. Out: every instruction, fix and answer is said aloud (this page). In: spoken commands and
+questions with `--voice` ([docs/VOICE.md](../../docs/VOICE.md)).
 
 ```python
 from assemvio.tts_piper import speak    # Piper if voices/ has the model, else pyttsx3
@@ -33,6 +33,7 @@ assemvio/voice/
   __init__.py     speak re-export (pyttsx3)
   tts.py          speak() via pyttsx3, a fresh engine per line (SAPI5 goes silent on a reused one)
   mic_state.py    "speaking" flag with a 0.3 s tail; set by both speak paths
+  ears.py, models.py, match.py, commands.py, control.py   voice input
   cue.py          the short tick played during each shape check
 tests/test_tts.py, tests/test_tts_piper.py, tests/test_speak_path.py, tests/test_cue.py
 ```

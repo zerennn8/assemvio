@@ -4,7 +4,6 @@ WorkerScreen is a Mentor observer (mentor._tell) and draws the window for mentor
 turns the mentor's state into words, and every state has its own word and mark, so colour is never the only sign.
 The setup view (mentor_view.render, key v) keeps the gate's details for whoever is aligning the camera.
 """
-import re
 import time
 from functools import lru_cache
 
@@ -12,8 +11,9 @@ import cv2
 import numpy as np
 
 from .. import hardware
-from ..crosscheck import DISAGREE, UNSURE_PREFIX, disagreements
+from ..crosscheck import disagreements
 from ..geometry import board_to_image
+from ..mentor import unsure_slots
 from ..voice.control import say_check
 
 W, H = 1280, 720
@@ -22,6 +22,7 @@ PASS_S = 2.5   # how long "Right" stays up after a step passes, while the next s
 # BGR
 PAGE, CARD, INK, QUIET, LINE = (247, 248, 248), (255, 255, 255), (40, 32, 28), (120, 108, 100), (214, 208, 204)
 GREEN, RED, AMBER, BLUE = (74, 140, 30), (44, 44, 200), (0, 128, 214), (190, 96, 24)
+PURPLE = (160, 50, 120)   # a lead said so, not the camera
 WIRE = {"red": (52, 52, 214), "blue": (200, 104, 30), "yellow": (40, 200, 240), "green": (80, 160, 50)}
 
 # View.reason (mentor.ViewGate) up to its bracket -> what the worker can do about it
@@ -106,14 +107,6 @@ def _inside(img, picture, x0, y0, x1, y1):
     img[y:y + nh, x:x + nw] = cv2.resize(picture, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
 
 
-def unsure_slots(reason):
-    """The terminals an UNSURE, UNKNOWN or VERIFYING verdict names, in its order."""
-    for prefix in (UNSURE_PREFIX, DISAGREE, "can't see:"):
-        if reason.startswith(prefix):
-            return [s for s in re.findall(r"\bT\d+\b", reason[len(prefix):].split("(")[0]) if s in hardware.TERMINALS]
-    return []
-
-
 def waiting_words(reason, dim=False):
     key = reason.split(" (")[0].lower()
     if key.startswith("markers"):
@@ -126,6 +119,8 @@ class WorkerScreen:
     def __init__(self, job, unit=lambda: "", clock=time.monotonic):
         """unit() -> the serial of the unit being built. Set mentor before the first draw."""
         self.job, self.unit, self.clock, self.mentor = job, unit, clock, None
+        self.panel = None       # override.OverridePanel, when leads can settle a "not sure"
+        self.led_steps, self.led_slots = set(), {}   # step ids and {slot: lead} that rest on a lead's word
         self.on = True
         self.voice = None       # voice/control.VoiceControl, when voice input is on
         self.passed = None      # (when, words) of the last step that passed
@@ -135,11 +130,17 @@ class WorkerScreen:
     def __call__(self, kind, **data):
         if kind == "plan":
             self.passed, self.already_built = None, False
+            self.led_steps, self.led_slots = set(), {}
         elif kind == "done":
             ids = [s.id for s in data["steps"]]
             self.already_built = len(ids) > 1 and len(ids) == len(self.mentor.plan.steps)
             steps = f"Step {ids[0]}" if len(ids) == 1 else f"Steps {ids[0]} to {ids[-1]}"
-            self.passed = (self.clock(), f"{steps} {'confirmed' if data['how'] == 'worker' else 'checked'}.")
+            how = {"worker": "confirmed", "lead": f"approved by {', '.join(sorted(set(data['taken'].values())))}"}
+            self.passed = (self.clock(), f"{steps} {how.get(data['how'], 'checked')}.", data["how"])
+            if data["how"] != "worker":   # a look settles every wire so far, so the last one says what still rests on a lead
+                self.led_slots = data["taken"]
+            if data["how"] == "lead":
+                self.led_steps.update(ids)
 
     def toggle(self):
         self.on = not self.on
@@ -153,12 +154,19 @@ class WorkerScreen:
 
     def _card(self, view):
         """(state, title, detail) for the answer card. state is one of lost, done, again, checking, waiting,
-        wrong, missing, unsure, pass, confirm, ready."""
+        wrong, missing, unsure, pin, decide, sent_back, pass, approved, confirm, ready."""
         m = self.mentor
         if view.reason.startswith("camera lost"):
             return "lost", "Camera lost", "Reconnecting. Check the camera cable."
+        if self.panel is not None and self.panel.active:
+            p = self.panel
+            if p.stage == "pin":
+                return "pin", "Lead's PIN", p.note or "Type it, then press Enter."
+            return "decide", p.lead, "Look at the connector, not the screen. Is it as listed on the left?"
         if m.done and self.already_built:
             return "again", "Already built?", "Every wire was in at the first check. Same unit? Swap it, press U."
+        if m.done and (self.led_steps or self.led_slots):
+            return "led", "Unit finished", "With a lead's approval. Swap in the next unit first, then press U."
         if m.done:
             return "done", "Unit finished", "Swap in the next unit first, then press U."
         if m.pending is not None or m.voting is not None or (m.wanted and view.ready):
@@ -166,6 +174,10 @@ class WorkerScreen:
             return "checking", "Checking again" if again else "Checking", "Keep your hands clear."
         if m.wanted:
             return "waiting", "Waiting to check", waiting_words(view.reason, view.dim)
+        if m.rejected is not None:
+            lead, slots = m.rejected
+            where = ", ".join(s[1:] for s in slots)
+            return "sent_back", "Fix it", f"{lead} found terminal{'s' * (len(slots) > 1)} {where} wrong. Fix it, press N."
         v = m.last
         if v is not None and v.state == "FAIL":
             return "wrong", "Wrong", m.say(m.step, v)
@@ -174,23 +186,24 @@ class WorkerScreen:
         if v is not None and v.state in ("UNSURE", "UNKNOWN", "VERIFYING"):
             slots = unsure_slots(v.reason)
             where = f"terminal {slots[0][1:]}" if slots else "the wires"
-            return "unsure", "Not sure", f"Can't read {where}. Look closely, straighten the wire, press N."
+            return "unsure", "Not sure", f"Can't read {where}. Look closely, straighten the wire, press N." + (
+                " Still not sure? Get a lead." if self.panel is not None and m.unsure() else "")
         if m.status == "block ends not sure":
             return "unsure", "Not sure", "Can't find the holes. Clear around the connector, press N."
         if m.status == "check failed":
             return "unsure", "Not checked", "Something went wrong during the check. Press N to try again."
         if self.passed is not None and self.clock() - self.passed[0] < PASS_S:
-            return "pass", "Right", self.passed[1]
+            return ("approved", "Approved", self.passed[1]) if self.passed[2] == "lead" else ("pass", "Right", self.passed[1])
         if m.step.verification == "human":
             return "confirm", "Your check", "The camera can't check this step. Press C when you have done it."
         return "ready", "Your turn", "Press N when it is in."
 
     def marks(self, state):
-        """{slot: (mark, colour name or None)} for the connector picture. mark: placed, target, wrong, unsure."""
+        """{slot: (mark, colour name or None)} for the connector picture. mark: placed, target, wrong, unsure, led."""
         m, out = self.mentor, {}
         last = len(m.plan.steps) - 1 if m.done else m.k - 1   # done may have jumped past m.k
         for slot, p in (m.plan.expected_after(last) if last >= 0 else {}).items():
-            out[slot] = ("placed", p.part.split()[0])
+            out[slot] = ("led" if slot in self.led_slots else "placed", p.part.split()[0])
         if m.done:
             return out
         for slot, p in m.step.place.items():
@@ -200,6 +213,10 @@ class WorkerScreen:
                 out.update({slot: ("unsure", None) for slot in disagreements(m.last_look.shape, m.last_look.colour)})
             for e in m.last.errors:
                 out[e["slot"]] = ("wrong", (e["observed"] or "").split()[0] if e["observed"] else None)
+        elif state in ("pin", "decide"):
+            out.update({slot: ("unsure", None) for slot in self.panel.slots})
+        elif state == "sent_back":
+            out.update({slot: ("wrong", None) for slot in m.rejected[1]})
         elif state == "unsure" and m.last is not None:
             for slot in unsure_slots(m.last.reason):
                 out[slot] = ("unsure", None)
@@ -213,8 +230,11 @@ class WorkerScreen:
         state, title, detail = self.card(view)
         self._see_direction(view)
         self._header(img)
-        _block(img, "All steps are done." if m.done else m.step.instruction or m.say(m.step), (40, 142), 760, 46,
-               weight=700, lines=3)
+        words = "All steps are done." if m.done else m.step.instruction or m.say(m.step)
+        if state in ("pin", "decide"):
+            words = "Should be: " + ", ".join(f"terminal {s[1:]} {p.part if p else 'empty'}"
+                                              for s, p in self.panel.slots.items()) + "."
+        _block(img, words, (40, 142), 760, 46, weight=700, lines=3)
         self._connector(img, self.marks(state), 40, 330, 800, 560)
         self._progress(img, state)
         self._answer(img, state, title, detail)
@@ -249,8 +269,11 @@ class WorkerScreen:
             cx = int(x0 + pitch * (i + 0.5))
             mark, colour = marks.get(slot, (None, None))
             fill = WIRE.get(colour, QUIET)
-            if mark == "placed":
+            if mark in ("placed", "led"):
                 cv2.circle(img, (cx, cy), r, fill, -1, cv2.LINE_AA)
+                if mark == "led":   # L: a lead's word, not the camera's
+                    cv2.circle(img, (cx, cy), r, PURPLE, 8, cv2.LINE_AA)
+                    _text(img, "L", (cx, cy + r * 0.4), int(r * 1.1), CARD, 800, "center")
             elif mark == "target":
                 cv2.circle(img, (cx, cy), r, _tint(fill, 0.25), -1, cv2.LINE_AA)
                 cv2.circle(img, (cx, cy), r, fill, 6, cv2.LINE_AA)
@@ -275,30 +298,33 @@ class WorkerScreen:
         m, n = self.mentor, len(self.mentor.plan.steps)
         gap = 8 if n <= 30 else 2
         w = (760 - gap * (n - 1)) / n
-        now = {"wrong": RED, "missing": RED, "unsure": AMBER}.get(state, BLUE)
+        now = {"wrong": RED, "missing": RED, "sent_back": RED, "unsure": AMBER, "pin": PURPLE, "decide": PURPLE}.get(state, BLUE)
         for i in range(n):
             x = 40 + i * (w + gap)
-            color = GREEN if m.done or i < m.k else now if i == m.k else LINE
+            color = (PURPLE if m.plan.steps[i].id in self.led_steps else GREEN) if m.done or i < m.k else now if i == m.k else LINE
             cv2.rectangle(img, (int(x), 590), (int(x + w), 604), color, -1)
 
     def _answer(self, img, state, title, detail):
-        color = {"wrong": RED, "missing": RED, "unsure": AMBER, "again": AMBER, "lost": RED, "pass": GREEN, "done": GREEN,
+        color = {"wrong": RED, "missing": RED, "sent_back": RED, "pin": PURPLE, "decide": PURPLE, "approved": PURPLE,
+                 "led": PURPLE, "unsure": AMBER, "again": AMBER, "lost": RED, "pass": GREEN, "done": GREEN,
                  "checking": BLUE, "waiting": BLUE}.get(state)
         x0, y0, x1, y1 = 840, 96, W - 40, 326
         _panel(img, x0, y0, x1, y1, _tint(color) if color else CARD, color or LINE, 4 if color else 2)
         self._mark(img, state, (x0 + 48, y0 + 56), color or QUIET)
         size, words = _fit(title, x1 - x0 - 120, 42, 800, 1)
         _text(img, words[0], (x0 + 96, y0 + 71), size, INK, 800)
+        if state == "pin" and self.panel.pin:
+            detail = "* " * len(self.panel.pin)
         _block(img, detail, (x0 + 28, y0 + 126), x1 - x0 - 56, 25, lines=3)
 
     def _mark(self, img, state, c, color):
         x, y = c
-        if state in ("pass", "done"):
+        if state in ("pass", "done", "approved", "led"):
             cv2.polylines(img, [np.array([[x - 20, y], [x - 6, y + 14], [x + 20, y - 16]])], False, color, 9, cv2.LINE_AA)
-        elif state in ("wrong", "missing", "lost"):
+        elif state in ("wrong", "missing", "lost", "sent_back"):
             cv2.line(img, (x - 16, y - 16), (x + 16, y + 16), color, 9, cv2.LINE_AA)
             cv2.line(img, (x - 16, y + 16), (x + 16, y - 16), color, 9, cv2.LINE_AA)
-        elif state in ("unsure", "again"):
+        elif state in ("unsure", "again", "pin", "decide"):
             cv2.circle(img, c, 26, color, 5, cv2.LINE_AA)
             _text(img, "?", (x, y + 13), 36, INK, 800, "center")
         elif state in ("checking", "waiting"):
@@ -311,7 +337,7 @@ class WorkerScreen:
         """What the camera saw at the check when there is a problem to look at; the live camera otherwise."""
         x0, y0, x1, y1 = 840, 346, W - 40, 604
         look = self.mentor.last_look
-        seen = state in ("wrong", "missing", "unsure") and look is not None and look.crop is not None
+        seen = state in ("wrong", "missing", "unsure", "pin", "decide") and look is not None and look.crop is not None
         _panel(img, x0, y0, x1, y1, (232, 230, 228), LINE, 2)
         now = cv2.rotate(frame, cv2.ROTATE_180) if self.flipped and not seen else frame
         _inside(img, look.crop if seen else now, x0 + 4, y0 + 34, x1 - 4, y1 - 4)
@@ -326,19 +352,27 @@ class WorkerScreen:
             _text(img, f"Ask: {tail}_", (40, 685), 26)
             _text(img, "Enter to ask, Esc to cancel", (W - 40, 684), 20, QUIET, 400, "right")
             return
-        if self.mentor.done:
+        others = (("R", "Say it again"), ("?", "Ask"), ("V", "Setup view"), ("Q", "Quit"))
+        if state == "pin":
+            main, others = ("Enter", "Use this PIN"), (("Esc", "Leave"),)
+        elif state == "decide":
+            main, others = ("Y", "It is right"), (("X", "It is wrong"), ("Esc", "Leave"))
+        elif self.mentor.done:
             main = ("U", "Next unit")
         elif self.mentor.step.verification == "human":
             main = ("C", "I did it")
         else:
             main = ("N", "Check it")
+            if state == "unsure" and self.panel is not None and self.mentor.unsure():
+                others = (("O", "Lead"),) + others
         x = 40
-        for i, (key, words) in enumerate((main, ("R", "Say it again"), ("?", "Ask"), ("V", "Setup view"), ("Q", "Quit"))):
+        for i, (key, words) in enumerate((main, *others)):
             strong = i == 0
-            _panel(img, x, 656, x + 40, 696, INK if strong else CARD, INK if strong else QUIET, 2)
-            _text(img, key, (x + 20, 685), 24, CARD if strong else INK, 700, "center")
-            _text(img, words, (x + 52, 684), 22, INK if strong else QUIET, 700 if strong else 400)
-            x += 52 + _width(words, 22, 700 if strong else 400) + 44
+            wide = max(40, _width(key, 24, 700) + 20)
+            _panel(img, x, 656, x + wide, 696, INK if strong else CARD, INK if strong else QUIET, 2)
+            _text(img, key, (x + wide // 2, 685), 24, CARD if strong else INK, 700, "center")
+            _text(img, words, (x + wide + 12, 684), 22, INK if strong else QUIET, 700 if strong else 400)
+            x += wide + 12 + _width(words, 22, 700 if strong else 400) + 44
         if self.voice is not None:
             size, words = _fit(self.voice.status(), W - 40 - x - 24, 22, 700, 1)
             cv2.circle(img, (x + 6, 677), 7, GREEN if self.voice.listening else QUIET, -1, cv2.LINE_AA)
