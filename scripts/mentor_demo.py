@@ -1,25 +1,23 @@
 """Mentor demo: the voice says each step, n = "done, check it", r = "say that again", ? = type a question
-(Muse Spark answers from the last look; Enter asks, Esc cancels), L = learn, q / Esc quits.
+(the local language model answers from the last look; Enter asks, Esc cancels), L = learn, q / Esc quits.
 
-    python scripts/mentor_demo.py [--plan config/plan_demo.json] [--cam N] [--prompts wire]
+    python scripts/mentor_demo.py [--plan config/plan_demo.json] [--cam N]
     python scripts/mentor_demo.py --plan config/plan_learned.json     (run what L learned, as any plan)
 
 Keys are the only control path (voice input was removed from the submission on Nov 4); the mentor still speaks.
 
-L (assemvio/learn.py): the expert has built the job; one look (one SAM prompt per allowed wire colour, so at
-most 3 paid calls, plus the colour witness), then type what you did and press Enter (one compile call). The
+L (assemvio/learn.py): the expert has built the job; one look (the shape check and the colour
+witness), then type what you did and press Enter (one call to the local language model). The
 camera decides terminals and colours, the narration the order and a "why" per step. Writes
 config/plan_learned.json only if the result validates; never touches plan_demo.json.
 
 Camera index, size, exposure and zoom come from config/camera.json (as check_rig.py --live). On n, the next
-frame that is still for 1 s, shows all four markers and has no hand goes to SAM 3.1 (assemvio/mentor.py's
-ViewGate), through the same path as perceive_photo.py: one paid call per prompt, cached, counted in the
-shared daily ledger (MAX_API_CALLS in .env). Every checked frame is saved to frames/ and its wire-end
+frame that is still for 1 s, shows all four markers and has no hand is checked (assemvio/mentor.py's
+ViewGate) on this computer, through the same path as perceive_photo.py. Every checked frame is saved to frames/ and its wire-end
 debug image to debug/ (both gitignored) so a wrong verdict can be traced afterwards.
 """
 import argparse
 import logging
-import os
 import sys
 import time
 from pathlib import Path
@@ -33,8 +31,8 @@ from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
 from assemvio.learn import Learner  # noqa: E402
+from assemvio.local_llm import warm_in_background  # noqa: E402
 from assemvio.board import Board  # noqa: E402
-from assemvio.budget import BUDGET_ENV, DailyBudget  # noqa: E402
 from assemvio.jobs import Worker  # noqa: E402
 from assemvio.mentor import Mentor, ViewGate  # noqa: E402
 from assemvio.perf import TIMINGS  # noqa: E402
@@ -52,7 +50,6 @@ def parser():
     ap.add_argument("--plan", default=str(DEFAULT_PLAN))
     ap.add_argument("--config", default=str(DEFAULT_CONFIG), help="board config (default config/board_paper.json)")
     ap.add_argument("--cam", type=int, help="camera index (default: camera.json's)")
-    ap.add_argument("--prompts", nargs="+", default=["wire"], help="SAM prompts, one paid call each per check")
     return ap
 
 
@@ -61,9 +58,8 @@ def main(argv=None):
     args = parser().parse_args(argv[1:])
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
-    config_env.load()   # the same budget SamClient reads; shown in the window
-    budget = DailyBudget(int(os.environ.get(BUDGET_ENV, 0) or 0))
-    status = lambda: f"SAM calls today {budget.used}/{budget.max_calls}"
+    config_env.load()
+    status = lambda: "checks run on this computer"
     board, block = Board.load(args.config), Block.load()
     plan = Plan.load(args.plan, board)
     cam = args.cam if args.cam is not None else load_camera_json(CAMERA_CONFIG).get("camera", 0)
@@ -71,42 +67,43 @@ def main(argv=None):
     from assemvio.voice.cue import prewarm, tick
     prewarm()   # opens the audio device now, not on the first tick
 
-    def look_at(frame, prompts, stem):
+    def look_at(frame, stem):
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(PHOTO_DIR / f"{stem}.png"), frame)
         info = {}
-        obs, rows, norm, _, pose = perceive(frame, board, prompts, block=block, info=info)
+        obs, rows, norm, pose = perceive(frame, board, block=block, info=info)
         log.info("  %s", pose)
         DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(DEBUG_DIR / f"{stem}_ends.png"),
                     draw_terminal_debug(norm, pose, block, rows, SEG_PX_PER_MM))
         for r in rows:
-            log.info("  %s (score %.2f): terminal %s, %s mm in front", r["part"], r["score"], r["zone"] or "none",
+            log.info("  %s (score %.2f): terminal %s, %s mm in front", r["part"], r["score"], r["terminal"] or "none",
                      "n/a" if r["dist_mm"] is None else f"{r['dist_mm']:.1f}")
-        colour, colour_rows = colour_observation(norm, pose, block, SEG_PX_PER_MM,   # same frame, no API call
+        colour, colour_rows = colour_observation(norm, pose, block, SEG_PX_PER_MM,   # same frame
                                                  gains=info.get("gains"))   # abstains in dim light
         for r in colour_rows:
             log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
                      r["dist_mm"], r["area_mm2"])
-        log.info("  saved frames/%s.png and debug/%s_ends.png; %s", stem, stem, status())
+        log.info("  saved frames/%s.png and debug/%s_ends.png", stem, stem)
         return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM),
                     ends=wire_ends(rows, colour_rows))   # the vote's scene guard compares them
 
-    check = lambda frame: look_at(frame, args.prompts, f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}")
-    learn_look = lambda frame, prompts: look_at(frame, prompts, f"learn_{time.strftime('%Y%m%d-%H%M%S')}")
+    check = lambda frame: look_at(frame, f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}")
+    learn_look = lambda frame: look_at(frame, f"learn_{time.strftime('%Y%m%d-%H%M%S')}")
 
     try:
         cap = LiveCamera(open_camera(cam), lambda: open_camera(cam))   # reopens it if it drops out
     except RigError as e:
         print(f"FAIL: {e}")
         return 1
-    jobs = Worker()   # SAM, Spark and learn run here; the window never waits on them (P4)
-    speech = Worker(name="assemvio-speech")   # words never wait behind a SAM call (P4b-2)
+    warm_in_background()   # the first model call is slow; checks don't wait for this
+    jobs = Worker()   # the shape check, the model and learn run here; the window never waits on them (P4)
+    speech = Worker(name="assemvio-speech")   # words never wait behind a shape check (P4b-2)
     mentor = Mentor(plan, perceive=check, speak=speak, cue=tick, jobs=jobs, speech=speech)
     # learn mode's words go on screen big and into the speech queue, as the mentor's do
     learner = Learner(board, look=learn_look, speak=mentor._out)
     log.info("event log: %s", events.start_session(ROOT / "logs").path)   # logs/<session>.jsonl, gitignored
-    print(f"{status()}. n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
+    print("n = step done, check it; r = repeat; ? = ask (type, Enter); L = learn; q = quit.")
     mentor.start()
     try:
         zoom_saved = load_camera_json(CAMERA_CONFIG).get("props", {}).get("zoom")

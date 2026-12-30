@@ -9,9 +9,9 @@ class TimingsTest(unittest.TestCase):
         t = iter([0.0, 0.010, 1.0, 1.030])   # two calls: 10 ms and 30 ms
         tm = Timings(clock=lambda: next(t))
         for _ in range(2):
-            with tm.timed("sam"):
+            with tm.timed("shape"):
                 pass
-        n, p50, p95, mx = tm.report()["sam"]
+        n, p50, p95, mx = tm.report()["shape"]
         self.assertEqual(n, 2)
         self.assertAlmostEqual(p50, 20.0, places=6)
         self.assertAlmostEqual(p95, 29.0, places=6)

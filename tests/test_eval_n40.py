@@ -1,6 +1,6 @@
 """The N = 40 blind evaluation (eval/*_n40*, rounds_yellow.csv, cards.md, teach_plans.md) and its dry run.
 
-Synthetic events only: no camera, no SAM, no Spark, no voice. Every file is written by eval/make_n40.py from the
+Synthetic events only: no camera, no shape check, no model, no voice. Every file is written by eval/make_n40.py from the
 seed on the first line of eval/schedule_n40.csv; the tests rebuild them from that seed and check the constraints."""
 import csv
 import importlib.util

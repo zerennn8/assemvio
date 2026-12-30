@@ -8,7 +8,7 @@
   cards.md                     one card per planted mistake, round order
   teach_plans.md               the expert's build per round + the Copy-Item line that saves its plan
   plan_A.json ... plan_P.json  each round's plan written straight from the schedule, in the format learn mode
-                               saves (config/plan_learned.json), so a round can run with no paid SAM call
+                               saves (config/plan_learned.json), so a round can run with no paid shape check
 
 Round A-L: step 1 red, step 2 blue, terminals T1-T7. 16 planted mistakes over the 24 steps:
   adjacent x8  the step's wire one terminal off (5.08 mm)

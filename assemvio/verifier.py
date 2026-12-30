@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 @dataclass
 class Verdict:
     state: str
-    errors: list = field(default_factory=list)   # structured, for Muse Spark to put into words
+    errors: list = field(default_factory=list)   # structured, for the language model to put into words
     missing: list = field(default_factory=list)
     p_error: dict = field(default_factory=dict)
     reason: str = ""

@@ -1,22 +1,22 @@
 """Mentor: say a step, wait for "done", check it with the camera, say the fix or the next step.
 
-    say_instruction(step, verdict) -> words     the only place words are made (Muse Spark replaces it)
-    ViewGate.assess(frame) -> View               may we spend a SAM call on this frame?
+    say_instruction(step, verdict) -> words     the only place words are made (the language model replaces it)
+    ViewGate.assess(frame) -> View               is this frame good enough to check?
     Mentor.key("n" | "r" | "c"), Mentor.frame(frame, view)
 
 Steps with verification "human" advance only on key c ("I confirmed it"); n never checks them with the camera,
 and no auto-advance (ahead-of-plan included) passes an unconfirmed one.
 
-Spending rules (builder's calls, Oct 28): SAM runs only after the worker says the step is done (key n), and
+When it looks (builder's calls, Oct 28): the shape check runs only after the worker says the step is done (key n), and
 only on a frame that has been still for STILL_S, shows all four markers, and has no hand on the board. Each
 n press gets at most MAX_RECHECKS automatic re-looks; after that the worker presses n again. A short tick
-(voice/cue.py) starts as each SAM call does and plays during it, so the pause has a sound.
+(voice/cue.py) starts as each shape check does and plays during it, so the pause has a sound.
 
-One SAM look and the colour witness on the same frame decide (crosscheck.py; builder, Oct 29). Rechecks
+One shape check look and the colour witness on the same frame decide (crosscheck.py; builder, Oct 29). Rechecks
 only follow VERIFYING, which now means the two witnesses disagreed.
 INCOMPLETE is not rechecked here, unlike loop.CheckLoop: there the gate fires on any change, here the
 worker said "done", so an empty slot is an answer ("I don't see it yet"), and the same still scene would
-cost another call to say the same thing.
+only say the same thing again.
 """
 import hashlib
 import logging
@@ -39,8 +39,8 @@ from .vote import Vote
 
 log = logging.getLogger("assemvio.mentor")
 
-MAX_RECHECKS = 1      # per n press (builder, Oct 29): one more look when SAM and colour disagree.
-STILL_S = 1.0         # the frame must have been still this long before SAM sees it
+MAX_RECHECKS = 1      # per n press (builder, Oct 29): one more look when shape and colour disagree.
+STILL_S = 1.0         # the frame must have been still this long before the shape check sees it
 # Mean absolute grey-level change, on a 160 px wide copy, that counts as motion. Sensor noise averages
 # out to well under 1 level at that size; a hand moving through the view is tens. A guess: tune on the rig.
 STILL_TAU = 3.0
@@ -69,13 +69,13 @@ HAND_MIN_MM2 = 400
 
 PROBLEMS = {"FAIL", "INCOMPLETE", "UNKNOWN", "UNSURE"}
 
-# PL-1: the moment n (or voice "check") is pressed, before the view settles or SAM starts, the worker sees and
+# PL-1: the moment n (or voice "check") is pressed, before the view settles or the shape check starts, the worker sees and
 # hears that it was taken. Shown with an ellipsis (still going), said as a plain word (TTS reads "…" oddly).
 CAMERA_LOST_SAID = "Camera lost. Reconnecting."
 CHECKING_SHOWN, CHECKING_SAID = "Checking…", "Checking."
-# The vote (SAM and colour disagreed): the worker hears and sees once that it is looking again.
+# The vote (shape and colour disagreed): the worker hears and sees once that it is looking again.
 AGAIN_SHOWN, AGAIN_SAID = "Checking again…", "Checking again."
-VOTE_FRAMES = 3       # fresh full looks per disagreement: at most this many extra SAM calls
+VOTE_FRAMES = 3       # fresh full looks per disagreement: at most this many extra looks
 VOTE_GAP_S = 0.3      # each fresh frame at least this long after the previous capture
 VOTE_WAIT_S = 5.0     # all the time the vote may spend waiting for a clear view; then UNSURE
 
@@ -121,7 +121,7 @@ def _fix(verdict):
 def say_instruction(step, verdict=None):
     """The words for a step: its instruction (verdict None), or what the verdict on it means.
 
-    Templates for now. Muse Spark replaces this function with the same arguments and a string back; the
+    Templates for now. The language model replaces this function with the same arguments and a string back; the
     verdict's structured errors and expected map are what it puts into words. Code has already decided
     everything said here. A fix is one action of at most 8 words; the worker hears the next one after the
     next check."""
@@ -272,7 +272,7 @@ def marker_px_per_mm(gray, found, board, baseline_w=None):
 
 
 class ViewGate:
-    """Is this frame worth a SAM call? Still for still_s, all markers visible, paper patch readable, the
+    """Is this frame worth a shape check? Still for still_s, all markers visible, paper patch readable, the
     terminal block found, no hand. The cheap test runs first: the rest only once the view has settled."""
 
     def __init__(self, board, block=None, still_s=STILL_S, clock=time.monotonic, min_px_per_mm=None):
@@ -328,24 +328,24 @@ def _without(look, parts):
     """look with every slot whose seen part is parts[slot] dropped from both witnesses."""
     def drop(o):
         return replace(o, occupied={s: v for s, v in o.occupied.items() if parts.get(s) != v.part})
-    return replace(look, sam=drop(look.sam), colour=drop(look.colour))
+    return replace(look, shape=drop(look.shape), colour=drop(look.colour))
 
 
 class Mentor:
-    """perceive(frame) -> crosscheck.Look: SAM's Observation (one paid call unless cached) and the colour
+    """perceive(frame) -> crosscheck.Look: the shape check's Observation and the colour
     witness's on the same frame; speak(text) blocks;
-    say(step, verdict) -> text; cue() starts a short sound without blocking, right before each SAM call. The plan's steps run in order; done is True after the last one passes.
+    say(step, verdict) -> text; cue() starts a short sound without blocking, right before each shape check. The plan's steps run in order; done is True after the last one passes.
 
-    jobs (assemvio/jobs.Worker, optional): SAM, Spark and speech run on its thread and frame() / ask() return
+    jobs (assemvio/jobs.Worker, optional): the shape check, the model and speech run on its thread and frame() / ask() return
     at once; results are applied when the camera loop calls jobs.poll(). Without it, every call blocks.
-    speech (another Worker, optional; P4b-2): speech gets its own lane, so words never wait behind a SAM call.
+    speech (another Worker, optional; P4b-2): speech gets its own lane, so words never wait behind a shape check.
     Without it, speech shares jobs' lane."""
 
     def __init__(self, plan, perceive, speak, say=say_instruction, cue=lambda: None, max_rechecks=MAX_RECHECKS,
                  make_verifier=CrossCheckVerifier, answer=None, clock=time.monotonic, jobs=None, speech=None,
                  vote=True):
         self.plan, self.perceive, self.speak, self.say, self.cue = plan, perceive, speak, say, cue
-        self.jobs, self.pending = jobs, None   # pending: the SAM job in flight, if any
+        self.jobs, self.pending = jobs, None   # pending: the shape check job in flight, if any
         self.speech = speech if speech is not None else jobs
         self.clock = clock
         self.max_rechecks, self.make_verifier = max_rechecks, make_verifier
@@ -396,11 +396,11 @@ class Mentor:
         self._begin(0)
 
     def load_plan(self, plan):
-        """Run this plan from step 1 now (a plan just learned): no restart. A SAM or Spark job still in flight
+        """Run this plan from step 1 now (a plan just learned): no restart. A shape check or the model job still in flight
         belonged to the old plan's step and is cancelled, so its answer can never land on a new step with the
         same id. Camera loop thread only, like every other change of the mentor's state."""
         if self.jobs is not None:
-            self.jobs.cancel_kinds(("sam", "spark"))
+            self.jobs.cancel_kinds(("shape", "answer"))
         self.pending, self.plan, self.done, self.last_look = None, plan, False, None
         self._out("Using the learned plan.")
         self._begin(0)
@@ -481,13 +481,13 @@ class Mentor:
             self._out(self.say(self.step, self.last if self.last and self.last.state in PROBLEMS else None))
 
     def ask(self, question):
-        """ANSWER mode: Spark explains the last look and verdict for this step; nothing it says changes them.
+        """ANSWER mode: the model explains the last look and verdict for this step; nothing it says changes them.
         Speaks and returns the guarded answer."""
         expected = {s: p.part for s, p in self.plan.expected_after(self.k).items()}
         context = build_context(self.step, expected, self.last_look, self.last)
         crop = self.last_look.crop if self.last_look else None
-        if self.jobs is not None:   # Spark on the worker; the answer is spoken when the loop polls
-            self.jobs.submit("spark", lambda: self.answer(question, context, crop=crop), step_id=self.step.id,
+        if self.jobs is not None:   # the model on the worker; the answer is spoken when the loop polls
+            self.jobs.submit("answer", lambda: self.answer(question, context, crop=crop), step_id=self.step.id,
                              on_done=lambda job: self._answered(question, job))
             return None
         text = self.answer(question, context, crop=crop)
@@ -516,20 +516,20 @@ class Mentor:
         if self.pending is not None and self.pending.polled:
             self.pending = None   # the worker's poll dropped it (stale step); free to look again
         if self.pending is not None:
-            return None   # one SAM job at a time; this frame is only shown
+            return None   # one shape check job at a time; this frame is only shown
         self.wanted = False
         return self._look(frame)
 
     def _look(self, frame, **logged):
-        """One full check of this frame (SAM + colour), on the jobs lane if there is one. Returns the Verdict
+        """One full check of this frame (the shape check + colour), on the jobs lane if there is one. Returns the Verdict
         when it ran here, else None (the poll applies it)."""
         stamp = {"step_id": self.step.id, "frame_id": frame_id(frame), "t_monotonic": self.clock()}
-        self.cue()   # returns at once; the tick plays while SAM runs
+        self.cue()   # returns at once; the tick plays while the shape check runs
         log_event("check", self.step.id, frame_id=stamp["frame_id"], **logged)
         if self.jobs is not None:
             frame = frame.copy()   # the camera may reuse its buffer while the worker reads this one
             self.status = f"step {self.step.id}: checking"
-            self.pending = self.jobs.submit("sam", lambda: self.perceive(frame), step_id=stamp["step_id"],
+            self.pending = self.jobs.submit("shape", lambda: self.perceive(frame), step_id=stamp["step_id"],
                                             frame_id=stamp["frame_id"], on_done=lambda job: self._looked(job, stamp))
             return None
         try:
@@ -539,10 +539,10 @@ class Mentor:
         return self._stamped(look, stamp)
 
     def cancel(self):
-        """Esc during a job, or while an n press still waits for a clear view: the SAM check and any Spark
+        """Esc during a job, or while an n press still waits for a clear view: shape check and any model
         answer in flight are cancelled and their results discarded, and "Checking…" leaves the screen. Press n
         to check again. True if anything was cancelled."""
-        hit = self.jobs.cancel_kinds(("sam", "spark")) if self.jobs is not None else []
+        hit = self.jobs.cancel_kinds(("shape", "answer")) if self.jobs is not None else []
         waiting = self.wanted or self.voting is not None
         self.voting = None
         self.pending = None
@@ -558,7 +558,7 @@ class Mentor:
         """The camera stopped. Any check asked for or running is dropped: the board can change unseen before the
         camera is back, so nothing seen before the gap may settle a step after it."""
         if self.jobs is not None:
-            self.jobs.cancel_kinds(("sam",))
+            self.jobs.cancel_kinds(("shape",))
         self.wanted, self.voting, self.pending = False, None, None
         if not self.done:
             self.status = f"step {self.step.id}: camera lost, reconnecting"
@@ -573,7 +573,7 @@ class Mentor:
         self._out(f"Camera is back. Press {key} {what}.")
 
     def _looked(self, job, stamp):
-        """on_done for a SAM job, on the camera loop's thread."""
+        """on_done for a shape job, on the camera loop's thread."""
         if job is self.pending:
             self.pending = None
         if job.error is not None:
@@ -621,9 +621,9 @@ class Mentor:
 
     def _settle(self, look, v):
         """Log, say and act on the verdict for this step's look. Returns v."""
-        sam = {s: o.part for s, o in look.sam.occupied.items()}
+        shape = {s: o.part for s, o in look.shape.occupied.items()}
         colour = {s: o.part for s, o in look.colour.occupied.items()}
-        log.info("step %d check: %s (%s) SAM %s colour %s", self.step.id, v.state, v.reason, sam, colour)
+        log.info("step %d check: %s (%s) shape %s colour %s", self.step.id, v.state, v.reason, shape, colour)
         log_event("verdict", self.step.id, state=v.state, reason=v.reason, errors=v.errors, missing=v.missing)
         self.status = f"step {self.step.id}: {v.state} ({v.reason})"
         if v.state in ("FAIL", "INCOMPLETE") and self._ahead(look, v):
@@ -650,7 +650,7 @@ class Mentor:
         return self.vote and hasattr(self.verifier, "vote")
 
     def _start_vote(self, look, v):
-        """SAM and colour disagreed: instead of one more look, three fresh ones (see _vote_frame)."""
+        """shape and colour disagreed: instead of one more look, three fresh ones (see _vote_frame)."""
         split = v.reason[len(DISAGREE):].strip() if v.reason.startswith(DISAGREE) else ""
         self.voting = Vote(self.clock(), look.t_monotonic, split=split, first=look)
         self.status = f"step {self.step.id}: checking again"

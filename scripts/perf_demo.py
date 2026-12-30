@@ -1,11 +1,11 @@
-"""Timing run of the mentor demo's frame loop on a replayed photo, with fakes for every paid or slow call.
+"""Timing run of the mentor demo's frame loop on a replayed photo, with fakes for every slow call.
 
-    python scripts/perf_demo.py [--seconds 60] [--sam-s 0.5] [--photo test_photos/oct29_144847.png]
+    python scripts/perf_demo.py [--seconds 60] [--look-s 0.5] [--photo test_photos/oct29_144847.png]
 
 Real: ViewGate (markers, block, hand check) and render() on a 1920x1080 photo, Mentor, Learner (LF-2's
-camera-only fallback, since the fake compiler always fails). Fake: the camera (the photo at 30 fps), SAM
-(sleeps --sam-s, then sees exactly what the step expects), Spark (sleeps --spark-s), speak (sleeps 50 ms per
-character, mic muted meanwhile), the window (no imshow: headless). No API call, no .env.
+camera-only fallback, since the fake compiler always fails). Fake: the camera (the photo at 30 fps), the shape check
+(sleeps --look-s, then sees exactly what the step expects), the model (sleeps --answer-s), speak (sleeps 50 ms per
+character, mic muted meanwhile), the window (no imshow: headless). No model, no .env.
 Keys are scripted on the clock: n every 5 s, a typed "?why" every 20 s, L at 35 s and its narration at 40 s.
 Prints p50/p95 per item (assemvio/perf.py) as a markdown table for docs/PERF.md.
 """
@@ -85,10 +85,10 @@ def schedule_for(seconds):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--seconds", type=float, default=60.0)
-    ap.add_argument("--sam-s", type=float, default=0.5, help="fake SAM call time (default 0.5 s)")
-    ap.add_argument("--spark-s", type=float, default=0.8, help="fake Spark answer time (default 0.8 s)")
+    ap.add_argument("--look-s", type=float, default=0.5, help="fake shape check time (default 0.5 s)")
+    ap.add_argument("--answer-s", type=float, default=0.8, help="fake answer time (default 0.8 s)")
     ap.add_argument("--async", dest="use_jobs", action="store_true",
-                    help="SAM, Spark and learn on the perception lane, speech on its own (assemvio/jobs.py)")
+                    help="the shape check, the model and learn on the perception lane, speech on its own (assemvio/jobs.py)")
     ap.add_argument("--photo", default=str(ROOT / "test_photos" / "oct29_144847.png"))
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
@@ -105,15 +105,15 @@ def main(argv=None):
         return Look(Observation(dict(parts), set()), Observation(dict(parts), set()))
 
     def perceive(_frame):
-        time.sleep(args.sam_s)
+        time.sleep(args.look_s)
         return expected_look(mentor)
 
     def answer(question, context, crop=None):
-        time.sleep(args.spark_s)
+        time.sleep(args.answer_s)
         return "The red wire goes into terminal 2."
 
-    def learn_look(_frame, _prompts):
-        time.sleep(args.sam_s)
+    def learn_look(_frame):
+        time.sleep(args.look_s)
         return expected_look(mentor)
 
     def no_compiler(messages, **kw):
@@ -122,9 +122,9 @@ def main(argv=None):
     jobs = Worker() if args.use_jobs else None   # the worker times each job under its kind
     speech = Worker(name="assemvio-speech") if args.use_jobs else None   # P4b-2: speech on its own lane
     wrap = (lambda name, fn: fn) if jobs else TIMINGS.wrap
-    mentor = Mentor(plan, perceive=wrap("sam", perceive), speak=wrap("speak", fake_speak),
-                    answer=wrap("spark", answer), jobs=jobs, speech=speech)
-    mentor.ask = TIMINGS.wrap("spark_ask", mentor.ask)   # with the worker: only the submit
+    mentor = Mentor(plan, perceive=wrap("shape", perceive), speak=wrap("speak", fake_speak),
+                    answer=wrap("answer", answer), jobs=jobs, speech=speech)
+    mentor.ask = TIMINGS.wrap("answer_submit", mentor.ask)   # with the worker: only the submit
 
     learned = Path(tempfile.mkdtemp()) / "plan_learned.json"
     learner = Learner(board, look=wrap("learn_look", learn_look), speak=mentor._out, ask=no_compiler, path=learned)

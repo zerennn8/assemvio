@@ -3,7 +3,7 @@
 apparent  = mean marker side in px / marker size in mm (what the camera really delivers per board mm)
 corrected = the same, times edge_w_1x / measured edge width (the old rho_eff the gate used to compare)
 
-No SAM, no Spark, no camera: it only reads the saved frames. Run: python scripts/zoom_report.py [--dir frames]
+No shape check, no model, no camera: it only reads the saved frames. Run: python scripts/zoom_report.py [--dir frames]
 """
 import argparse
 import sys
@@ -20,7 +20,7 @@ from assemvio.mentor import find_board, marker_px_per_mm  # noqa: E402
 from assemvio.vision.rig import DEFAULT_CONFIG  # noqa: E402
 
 
-DERIVED = ("_ends", "_overlay", "_sam")
+DERIVED = ("_ends", "_overlay", "_shape", "_sam")   # _sam: overlays saved before Dec 22, 2026
 
 
 def measure(path, board, baseline_w):

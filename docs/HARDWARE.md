@@ -110,7 +110,7 @@ zoom is right, so it left no headroom.
   the window says "Light too dim". It was 2.2, which the cyan lamp's red channel alone passed (2.22-2.42) on four
   labelled photos. With the test photos darkened in software, a further photo starts to misread at 2.7.
 - **Known misread, any light:** the brown shadow beside a black shroud can join the red wire's blob and move its end
-  one terminal over (`oct29_144845`, `oct29_145611`). SAM disagrees there, so the step ends "not sure", not PASS.
+  one terminal over (`oct29_144845`, `oct29_145611`). The shape check disagrees there, so the step ends "not sure", not PASS.
 - Marker blacks look grey in the frame; contrast is enough for detection and the edge metric.
 
 ## Re-run

@@ -1,4 +1,4 @@
-"""Timing logs in ms: TIMINGS.timed("sam") around a call, TIMINGS.report() -> p50/p95 per item.
+"""Timing logs in ms: TIMINGS.timed("shape") around a call, TIMINGS.report() -> p50/p95 per item.
 
 Used by scripts/perf_demo.py (docs/PERF.md) and the real demo's log. Thread-safe: the worker thread records
 its jobs while the camera loop records frames.

@@ -1,6 +1,6 @@
 """The terminal block's pose from its color, so it can move on the paper; wires are assigned to its holes.
 
-Each look (no SAM call): HSV threshold for the block's green on the paper-normalized board -> small close
+Each look (no shape check): HSV threshold for the block's green on the paper-normalized board -> small close
 (the darker mounting ears drop out without it) -> largest blob -> cv2.minAreaRect. From the rectangle:
   u   unit long axis, pointing from hole 1 toward hole N; hole 1 is the end nearer marker 0 (builder, Oct 29)
   n   unit normal out of the front face, n = (-u_y, u_x) (y grows downward), the side the wires come from

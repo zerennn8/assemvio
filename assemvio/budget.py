@@ -1,4 +1,5 @@
-"""Paid-call budget shared by every Meta API client (SAM 3.1, Muse Spark, ...).
+"""Paid-call budget for any client that costs money per call. Nothing in the repo does today: both checks and
+the language model run on this computer. Kept so that a paid client, if one is added, starts capped.
 
 CLAUDE.md rule 1: no budget stated in the session means zero calls. The cap is MAX_API_CALLS in .env, counted
 per calendar day in one JSON ledger, so restarts don't reset it and every client draws from the same pool.
@@ -13,11 +14,10 @@ from pathlib import Path
 
 BUDGET_ENV = "MAX_API_CALLS"
 ROOT = Path(__file__).resolve().parent.parent
-# Lives under cache/sam/ because SAM was the first paid client; kept there so counts already spent today carry over.
-LEDGER = ROOT / "cache" / "sam" / "calls.json"     # gitignored
+LEDGER = ROOT / "cache" / "calls.json"     # gitignored
 
 
-# One lock per ledger file, shared by every DailyBudget on it (SAM and Spark each make their own), so a
+# One lock per ledger file, shared by every DailyBudget on it (each client makes its own), so a
 # read-modify-write in one thread can't interleave with another's. Other processes are covered only by
 # the atomic replace in _write: a reader sees the old file or the new one, never a truncated one.
 _locks = {}

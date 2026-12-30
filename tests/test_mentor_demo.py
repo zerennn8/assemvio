@@ -216,15 +216,15 @@ class RealLearnerTests(unittest.TestCase):
         self.path = Path(self.tmp.name) / "plan_learned.json"
         self.looks, self.said = [], []
 
-    def learner(self, sam, colour):
+    def learner(self, shape, colour):
         from assemvio.crosscheck import Look
         from assemvio.learn import Learner
         from assemvio.observe import Observation, Seen
 
-        def look(frame, prompts):
-            self.looks.append(prompts)
+        def look(frame):
+            self.looks.append(frame)
             mk = lambda parts: Observation({s: Seen(p, 0.0) for s, p in parts.items()}, set(), {})
-            return Look(mk(sam), mk(colour))
+            return Look(mk(shape), mk(colour))
         return Learner(self.board, look=look, speak=self.said.append, ask=lambda *a, **k: 1 / 0, path=self.path)
 
     def drive(self, learner, script, max_s=10.0):
@@ -249,19 +249,18 @@ class RealLearnerTests(unittest.TestCase):
                    learner=learner, jobs=self.jobs)
         return code
 
-    def test_one_l_press_is_exactly_one_look_of_at_most_three_prompts(self):
+    def test_one_l_press_is_exactly_one_look(self):
         learner = self.learner({"T2": "red wire"}, {"T2": "red wire"})
         saved = lambda: ord("q") if self.path.exists() else -1
         self.drive(learner, [ord("L"), 13, saved])   # L, Enter on an empty narration, wait for the save
         self.assertEqual(len(self.looks), 1)
-        self.assertLessEqual(len(self.looks[0]), 3)
         self.assertTrue(self.path.exists())
 
     def test_enter_before_the_look_lands_still_gets_the_one_look_and_the_save(self):
         # Look and compile are different job kinds: the newest compile never makes poll() drop the look.
         learner = self.learner({"T2": "red wire"}, {"T2": "red wire"})
         slow = learner.look
-        learner.look = lambda f, p: (__import__("time").sleep(0.2), slow(f, p))[1]
+        learner.look = lambda f: (__import__("time").sleep(0.2), slow(f))[1]
         self.drive(learner, [ord("L"), ord("r"), 13, lambda: ord("q") if self.path.exists() else -1])
         self.assertEqual(len(self.looks), 1)
         self.assertTrue(self.path.exists())

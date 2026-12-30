@@ -28,7 +28,7 @@ class CompileTest(unittest.TestCase):
         self.assertEqual([s["verification"] for s in steps], ["visual", "human", "visual"])
         self.assertEqual(steps[1]["place"], [])
 
-    def test_instructions_are_left_empty_for_spark(self):
+    def test_instructions_are_left_empty_for_the_model(self):
         self.assertTrue(all(s["instruction"] == "" for s in compile_plan(MARKS)["steps"]))
 
     def test_output_passes_plan_validation(self):

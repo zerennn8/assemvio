@@ -1,9 +1,9 @@
 """Learn mode (key L in mentor_demo): the expert builds once, presses L, types what they did, and Assemvio
 writes config/plan_learned.json.
 
-One look decides WHAT is WHERE: SAM with one prompt per allowed wire colour (at most 3 paid calls) and the
-colour witness on the same frame, compared as crosscheck does. The narration decides only the ORDER and one
-"why" per step (compile_plan: Spark or Glimmer, one call). Code merges the two; where they contradict, the
+One look decides WHAT is WHERE: the shape check and the colour witness on the same frame,
+ compared as crosscheck does. The narration decides only the ORDER and one
+"why" per step (compile_plan: the local model, one call). Code merges the two; where they contradict, the
 camera wins and says so. Any terminal the look is unsure of stops the learn: nothing is saved.
 """
 import json
@@ -17,7 +17,7 @@ from . import hardware
 from .compile_text import compile_plan
 from .crosscheck import _colour_of, disagreements
 from .events import log_event
-from .plan import ALLOWED_COLOURS, Plan, PlanError, validate_plan
+from .plan import Plan, PlanError, validate_plan
 
 log = logging.getLogger("assemvio.learn")
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +25,6 @@ LEARNED_PLAN = ROOT / "config" / "plan_learned.json"
 DEMO_PLAN = ROOT / "config" / "plan_demo.json"   # the rehearsed plan: learn mode never writes it
 MAX_WORDS = 8   # a spoken line is short; anything longer goes on screen only
 SHOW_S = 5.0   # the learned plan (or why it wasn't saved) stays on screen this long
-LEARN_PROMPTS = tuple(f"{c} wire" for c in ALLOWED_COLOURS)[:3]   # one paid SAM call each
 
 
 def _order(slot):
@@ -38,13 +37,13 @@ def _number(slot):
 
 def observed_map(look):
     """({slot: part}, unsure slots in terminal order) from one crosscheck.Look, judged as a novice check is:
-    SAM's own parts (never filled in from the colour witness) against the colour witness. Where they split
-    on a terminal, the terminal is UNSURE: neither side wins. So are a bare SAM "wire" with no colour, a low
-    SAM score and an occluded slot. There is no second look in learn mode, so a split a recheck would settle
+    the shape check's own parts (never filled in from the colour witness) against the colour witness. Where they split
+    on a terminal, the terminal is UNSURE: neither side wins. So are a bare shape check "wire" with no colour, a low
+    the shape check score and an occluded slot. There is no second look in learn mode, so a split a recheck would settle
     in novice mode is also UNSURE here; the expert answers it (Learner.question)."""
-    obs = look.sam
+    obs = look.shape
     unsure = set(obs.occluded)
-    unsure |= {s for s in obs.occupied if look.sam.scores.get(s, 1.0) < hardware.SAM_MIN_SCORE}
+    unsure |= {s for s in obs.occupied if look.shape.scores.get(s, 1.0) < hardware.SHAPE_MIN_SCORE}
     unsure |= set(disagreements(obs, look.colour))
     unsure |= {s for s, seen in obs.occupied.items() if _colour_of(seen.part) is None}
     observed = {s: seen.part for s, seen in sorted(obs.occupied.items(), key=lambda kv: _order(kv[0]))
@@ -163,8 +162,8 @@ class Learner:
     """Key L. start(frame, view): the gate's hand/marker check, then the one look; True if it can be trusted.
     finish(narration): compile it (one call, none if empty), merge in code, validate. Nothing is saved
     unless both validate_plan and Plan.from_dict(board) accept the merged plan.
-    look(frame, prompts) -> crosscheck.Look; speak(text) says it (and puts it on screen);
-    ask: compile_plan's backend (None = ASSEMVIO_COMPILER's choice)."""
+    look(frame) -> crosscheck.Look; speak(text) says it (and puts it on screen);
+    ask: compile_plan's backend (None = the local model)."""
 
     def __init__(self, board, look, speak, ask=None, path=LEARNED_PLAN, clock=time.monotonic):
         self.board, self.look, self.speak, self.ask, self.clock = board, look, speak, ask, clock
@@ -205,7 +204,7 @@ class Learner:
             self._show([f"Can't look yet: {view.reason}."])   # the reason is long: on screen, not spoken
             return False
         try:
-            look = self.look(frame, LEARN_PROMPTS)
+            look = self.look(frame)
         except Exception as e:   # budget, block ends not sure, a bad frame: the demo carries on
             log.info("learn look failed: %s: %s", type(e).__name__, e)
             self._say("I couldn't look. Press L again.")
@@ -213,7 +212,7 @@ class Learner:
         observed, unsure = observed_map(look)
         log.info("learn look: observed %s, unsure %s", observed, unsure)
         self.observed, self.narration = observed, None
-        self.unsure = [(s, s in look.sam.occupied or s in look.colour.occupied) for s in unsure]   # (slot, saw a wire)
+        self.unsure = [(s, s in look.shape.occupied or s in look.colour.occupied) for s in unsure]   # (slot, saw a wire)
         return True
 
     @property

@@ -1,4 +1,4 @@
-"""assemvio/colour.py: wires found by HSV alone (no SAM), assigned to block holes, as SAM's second witness."""
+"""assemvio/colour.py: wires found by HSV alone (no shape check), assigned to block holes, as the shape check's second witness."""
 import unittest
 from pathlib import Path
 
@@ -152,11 +152,11 @@ class RealPhotoTests(unittest.TestCase):
 
     def test_slanted_wire_reads_its_own_hole(self):
         # Live bug, Oct 29: the single blob pixel nearest the block sat on the slanted wire's lower edge, so red
-        # in T3 read T2. The end is now the mean of the blob's pixels within 2 mm of the face, as SAM's is.
+        # in T3 read T2. The end is now the mean of the blob's pixels within 2 mm of the face, as the shape check's is.
         self.assertEqual(self.colour_obs("oct29_144847.png"), {"T3": "red wire", "T4": "blue wire"})
 
-    def test_slanted_wire_cross_check_agrees_with_sam(self):
-        # SAM's ends for this frame (tests/test_block.py, from the cache) put red in T3 and blue in T4; before the
+    def test_slanted_wire_cross_check_agrees_with_shape(self):
+        # the shape check's ends for this frame (tests/test_block.py, from the cache) put red in T3 and blue in T4; before the
         # tip-mean fix colour said T2, and the cross-check asked to look again at T2 and T3.
         from assemvio.block import assign
         from assemvio.crosscheck import disagreements
@@ -167,15 +167,15 @@ class RealPhotoTests(unittest.TestCase):
         _, H_board2img = _fit(_gray(img), BOARD)
         norm, _, _ = normalize_paper(warp_board(img, H_board2img, BOARD, PX), PX)
         pose = find_block(norm, PX, BOARD, BLOCK)
-        sam = Observation({assign(np.array(e), pose, BLOCK, 15)[0]: Seen(p, 0)
+        shape = Observation({assign(np.array(e), pose, BLOCK, 15)[0]: Seen(p, 0)
                            for e, p in [((75.5, 118.4), "red wire"), ((82.4, 110.5), "blue wire")]}, set())
         colour, _ = colour_observation(norm, pose, BLOCK, PX)
-        self.assertEqual(disagreements(sam, colour), [])
+        self.assertEqual(disagreements(shape, colour), [])
 
     # Oct 29 14:47-14:56, truth by eye (sockets counted from the hole-1 end). Stored as JPEG q90 at full size
     # (123-128 KB; PNG is 620-670 KB): same slots and ends within 0.5 mm as the PNG. Smaller sizes move the pose.
     BLURRED = ("oct29_144845.jpg", "oct29_145611.jpg")   # a red-brown smear (looks like a hand's shadow) sits left of the red wire
-    # SAM's wire ends for these frames, from the cached responses on the original PNGs (observe.wire_ends).
+    # the shape check's wire ends for these frames, from the cached responses on the original PNGs (observe.wire_ends).
     SAM_ENDS = {"oct29_144845.jpg": [((75.5, 117.9), "red wire"), ((82.3, 110.4), "blue wire")],
                 "oct29_145611.jpg": [((77.7, 111.1), "red wire"), ((83.3, 110.7), "blue wire")]}
 
@@ -185,7 +185,7 @@ class RealPhotoTests(unittest.TestCase):
     @unittest.expectedFailure
     def test_colour_alone_reads_truth_on_the_blurred_frames(self):
         """oct29_144845 and oct29_145611. Known open bug: red blob ~4–6 mm left of wire."""
-        # KNOWN BUG, not fixed here: colour reads red in T2 on both (blob at x ~71 mm, 4-6 mm from the wire SAM
+        # KNOWN BUG, not fixed here: colour reads red in T2 on both (blob at x ~71 mm, 4-6 mm from the wire the shape check
         # sees), with a margin of 2 mm to the hole boundary, so the error isn't a near miss. Remove the
         # expectedFailure when colour stops reading the smear.
         import json
@@ -195,7 +195,7 @@ class RealPhotoTests(unittest.TestCase):
                 self.assertEqual(self.colour_obs(name), truth[name])
 
     def test_cross_check_flags_colour_misreads_instead_of_passing_them(self):
-        # Colour is wrong on these (above) and SAM is right, so the witnesses must disagree on T2 and T3: the
+        # Colour is wrong on these (above) and the shape check is right, so the witnesses must disagree on T2 and T3: the
         # cross-check looks again (VERIFYING) and never settles on colour's wrong slot.
         from assemvio.block import assign
         from assemvio.crosscheck import disagreements
@@ -208,11 +208,11 @@ class RealPhotoTests(unittest.TestCase):
                 _, H_board2img = _fit(_gray(img), BOARD)
                 norm, _, _ = normalize_paper(warp_board(img, H_board2img, BOARD, PX), PX)
                 pose = find_block(norm, PX, BOARD, BLOCK)
-                sam = Observation({assign(np.array(e), pose, BLOCK, 15)[0]: Seen(p, 0)
+                shape = Observation({assign(np.array(e), pose, BLOCK, 15)[0]: Seen(p, 0)
                                    for e, p in self.SAM_ENDS[name]}, set())
                 colour, _ = colour_observation(norm, pose, BLOCK, PX)
-                self.assertEqual(sorted(sam.occupied), ["T3", "T4"])   # SAM is right (truth: red T3, blue T4)
-                self.assertEqual(disagreements(sam, colour), ["T2", "T3"])
+                self.assertEqual(sorted(shape.occupied), ["T3", "T4"])   # the shape check is right (truth: red T3, blue T4)
+                self.assertEqual(disagreements(shape, colour), ["T2", "T3"])
 
     def test_overnight_static_scene(self):
         self.assertEqual(self.colour_obs("03_overnight_static.png"), {"T2": "red wire", "T3": "blue wire"})
@@ -224,7 +224,7 @@ if __name__ == "__main__":
 
 class DimLightTests(unittest.TestCase):
     """LX-5: when the paper needs a gain above MAX_GAIN to reach its target, the colour threshold is guessing
-    from noise: the witness abstains (sees nothing), so every wire SAM found becomes UNSURE."""
+    from noise: the witness abstains (sees nothing), so every wire the shape check found becomes UNSURE."""
 
     def setUp(self):
         self.img = scene([(1, RED)])
@@ -254,10 +254,10 @@ class DimLightTests(unittest.TestCase):
 
 
 class YellowWitnessTests(unittest.TestCase):
-    """Nov 1 night: SAM saw the yellow wire (score 0.95) and colour never did. Real insulation under the lamp
+    """Nov 1 night: the shape check saw the yellow wire (score 0.95) and colour never did. Real insulation under the lamp
     reads H 11-20 (median 16, S ~150, V ~240 after paper normalization); the old range was H 20-35. Truth by
-    eye; SAM's terminals are from the cached responses on the original PNGs (docs/PERF.md has no part in this)."""
-    FRAMES = {   # fixture -> (truth, SAM's terminals from the cache)
+    eye; the shape check's terminals are from the cached responses on the original PNGs (docs/PERF.md has no part in this)."""
+    FRAMES = {   # fixture -> (truth, the shape check's terminals from the cache)
         "nov1_234824_yellow_t8.jpg": {"T1": "red wire", "T4": "blue wire", "T8": "yellow wire"},
         "nov1_235050_yellow_t7.jpg": {"T1": "red wire", "T4": "blue wire", "T7": "yellow wire"},
         "nov1_235101_yellow_t8.jpg": {"T1": "red wire", "T4": "blue wire", "T8": "yellow wire"},
@@ -278,13 +278,13 @@ class YellowWitnessTests(unittest.TestCase):
                 obs, _ = colour_observation(norm, pose, BLOCK, PX, gains=gains)
                 self.assertEqual({s: o.part for s, o in obs.occupied.items()}, truth)
 
-    def test_colour_agrees_with_sam_on_yellow_t8(self):
+    def test_colour_agrees_with_shape_on_yellow_t8(self):
         from assemvio.crosscheck import disagreements
         from assemvio.observe import Observation, Seen
         norm, pose, gains = self.prepared("nov1_234824_yellow_t8.jpg")
-        sam = Observation({"T1": Seen("red wire", 0), "T4": Seen("blue wire", 0), "T8": Seen("yellow wire", 0)}, set())
+        shape = Observation({"T1": Seen("red wire", 0), "T4": Seen("blue wire", 0), "T8": Seen("yellow wire", 0)}, set())
         colour, _ = colour_observation(norm, pose, BLOCK, PX, gains=gains)
-        self.assertEqual(disagreements(sam, colour), [])
+        self.assertEqual(disagreements(shape, colour), [])
 
     def test_yellow_insulation_pixels_are_yellow_not_red(self):
         # measured on the three fixtures: yellow H 11-20, median 16; red H 0-3 or 174-179

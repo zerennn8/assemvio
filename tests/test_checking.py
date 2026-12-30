@@ -37,10 +37,10 @@ class CheckingTests(unittest.TestCase):
         self.addCleanup(self.hold.set)
         self.said = []
 
-        def sam(frame):
-            self.hold.wait(3.0)   # the fake 3 s SAM call
+        def shape(frame):
+            self.hold.wait(3.0)   # the fake 3 s shape check
             return EMPTY
-        self.mentor = Mentor(PLAN, perceive=sam, speak=self.said.append, jobs=self.jobs, speech=self.speech)
+        self.mentor = Mentor(PLAN, perceive=shape, speak=self.said.append, jobs=self.jobs, speech=self.speech)
         self.mentor.start()
 
     def drive(self, keys, ready=True, release_at=None, frames=40):
@@ -65,7 +65,7 @@ class CheckingTests(unittest.TestCase):
     def test_checking_is_shown_on_the_next_frame_and_replaced_by_the_verdict(self):
         code, messages = self.drive([-1, ord("n")] + [-1] * 30, release_at=10)
         self.assertEqual(messages[2], CHECKING_SHOWN)        # frame right after the n press
-        self.assertEqual(messages[2:9], [CHECKING_SHOWN] * 7)   # held while the 3 s SAM call runs
+        self.assertEqual(messages[2:9], [CHECKING_SHOWN] * 7)   # held while the 3 s shape check runs
         self.speech.drain(2.0)
         self.assertIn(CHECKING_SAID, self.said)
         self.assertEqual(self.mentor.message, "Terminal 2 is empty: add red wire.")

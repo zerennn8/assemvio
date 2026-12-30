@@ -15,7 +15,7 @@ DEMO = json.loads((ROOT / "config" / "plan_demo.json").read_text())
 
 
 class FakeAsk:
-    """Stands in for spark.ask (or a local Muse Glimmer): returns `data` as the structured reply."""
+    """Stands in for local_llm.ask (or a local the local model): returns `data` as the structured reply."""
 
     def __init__(self, data):
         self.data, self.calls = data, []
@@ -69,6 +69,53 @@ class CompileTests(unittest.TestCase):
     def test_reply_without_parsed_json_falls_back_to_text(self):
         reply = lambda messages, image=None, json_schema=None: SimpleNamespace(text=json.dumps(DEMO), data=None)
         self.assertEqual(compile_plan(NARRATION, BOARD, ask=reply), DEMO)
+
+
+def human(instruction, **extra):
+    return {"id": 1, "instruction": instruction, "place": [], "verification": "human", **extra}
+
+
+def compiled(*steps):
+    data = {"steps": [{**s, "id": i} for i, s in enumerate(steps, 1)]}
+    return compile_plan(NARRATION, BOARD, ask=FakeAsk(data))["steps"]
+
+
+class WireStepMarkedHumanTests(unittest.TestCase):
+    """Qwen3.5 9B, first real run (Dec 22): both wire steps came back "human" with nothing placed, so the camera
+    would never have checked them."""
+
+    def test_the_real_reply_gives_the_demo_plan(self):
+        self.assertEqual(compiled(human("Red wire into terminal 2."), human("Blue wire into terminal 3.")),
+                         DEMO["steps"])
+
+    def test_the_why_is_kept(self):
+        self.assertEqual(compiled(human("Red wire into terminal 2.", why="it's power."))[0]["why"], "it's power.")
+
+    def test_common_wordings_are_read(self):
+        for text in ("red into T2", "Put the red wire into terminal 2.", "The red wire goes into terminal 2",
+                     "Insert red wire in terminal 2."):
+            step = compiled(human(text))[0]
+            self.assertEqual((step["place"], step["verification"]),
+                             ([{"slot": "T2", "part": "red wire"}], "visual"), text)
+
+    def test_real_human_steps_stay_human(self):
+        for text in ("Tighten the screws.", "Tighten the red wire in terminal 2.", "Tug the blue wire.",
+                     "Check that the red wire is in terminal 2."):
+            step = compiled(human(text))[0]
+            self.assertEqual((step["place"], step["verification"]), ([], "human"), text)
+
+    def test_a_placement_marked_human_is_checked_by_the_camera(self):
+        step = compiled(human("Red wire into terminal 2.") | {"place": [{"slot": "T2", "part": "red wire"}]})[0]
+        self.assertEqual(step["verification"], "visual")
+
+    def test_a_visual_step_with_nothing_to_look_at_is_refused(self):
+        with self.assertRaises(CompileError):
+            compiled(human("Do the wiring.") | {"verification": "visual"})
+
+    def test_a_terminal_not_on_the_block_and_an_uncheckable_colour_are_still_refused(self):
+        for text in ("Red wire into terminal 9.", "Black wire into terminal 2."):
+            with self.assertRaises(PlanError):
+                compiled(human(text))
 
 
 class SchemaTests(unittest.TestCase):

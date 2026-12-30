@@ -132,8 +132,8 @@ class EveryPlanSourceIsValidatedTests(unittest.TestCase):
             with self.assertRaises(PlanError):
                 Plan.load(p, Board.load(ROOT / "config" / "board_paper.json"))
 
-    def test_spark_and_glimmer_compile(self):
-        # compile_text.compile_plan is the one path for both backends (ASSEMVIO_COMPILER=spark|glimmer).
+    def test_compile_plan(self):
+        # compile_text.compile_plan, whatever model answers.
         # Duplicate ids must be caught before the canonical form renumbers them away.
         import json
         from types import SimpleNamespace

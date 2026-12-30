@@ -89,9 +89,9 @@ class SayInstructionTests(unittest.TestCase):
 
     def test_a_disagreement_left_after_the_recheck_names_the_terminal(self):
         # Builder, Oct 29: instead of looping VERIFYING, point the worker at the terminal.
-        v = Verdict("VERIFYING", reason="SAM and colour disagree: T2")
+        v = Verdict("VERIFYING", reason="shape and colour disagree: T2")
         self.assertEqual(say_instruction(PLAN.steps[0], v), "Not sure about terminal 2. Check it.")
-        v = Verdict("VERIFYING", reason="SAM and colour disagree: T3, T5")
+        v = Verdict("VERIFYING", reason="shape and colour disagree: T3, T5")
         self.assertEqual(say_instruction(PLAN.steps[1], v), "Not sure about terminal 3. Check it.")
 
     def test_every_fix_is_one_action_of_at_most_8_words(self):
@@ -244,7 +244,7 @@ class ViewGateTests(unittest.TestCase):
         self.assertFalse(view.ready)
         self.assertEqual(view.reason, "terminal block not found")
 
-    def test_block_ends_not_sure_blocks_before_any_sam_call(self):
+    def test_block_ends_not_sure_blocks_before_any_shape_call(self):
         # A 53 mm full-depth body with no latch: 10 mm off L and nothing vouches for the far end.
         _, view = self.assess_still(page_frame(body=53.0, latch=0.0))
         self.assertEqual((view.ready, view.reason), (False, "block ends not sure"))
@@ -308,13 +308,13 @@ class ViewGateTests(unittest.TestCase):
 # ---------------------------------------------------------------- mentor loop
 
 class FakePerceive:
-    """Plays back Looks (or exceptions); each call is one would-be paid SAM call."""
+    """Plays back Looks (or exceptions); each call is one would-be paid shape check."""
 
     def __init__(self, events, *results):
         self.events, self.results, self.calls = events, list(results), 0
 
     def __call__(self, frame):
-        self.events.append("SAM")
+        self.events.append("the shape check")
         self.calls += 1
         nxt = self.results[0] if len(self.results) == 1 else self.results.pop(0)   # the last one repeats
         if isinstance(nxt, BaseException):
@@ -323,13 +323,13 @@ class FakePerceive:
 
 
 def look(**slots):
-    """SAM and colour agree on these wires."""
+    """shape and colour agree on these wires."""
     return Look(obs(**slots), obs(**slots))
 
 
-def split(sam, colour):
-    """SAM sees sam (dict), colour sees colour (dict): the witnesses disagree."""
-    return Look(obs(**sam), obs(**colour))
+def split(shape, colour):
+    """The shape check sees shape (dict), colour sees colour (dict): the witnesses disagree."""
+    return Look(obs(**shape), obs(**colour))
 
 
 class MentorTests(unittest.TestCase):
@@ -353,7 +353,7 @@ class MentorTests(unittest.TestCase):
         self.run_frames(m, n)
 
     def said(self):
-        return [e for e in self.events if e not in ("SAM", "TICK")]
+        return [e for e in self.events if e not in ("the shape check", "TICK")]
 
     def test_start_says_step_one(self):
         self.make(look())
@@ -372,7 +372,7 @@ class MentorTests(unittest.TestCase):
         m.frame("frame", READY)
         self.assertEqual(self.perceive.calls, 1)
 
-    def test_n_is_refused_while_the_camera_is_zoomed_out_and_makes_no_sam_call(self):
+    def test_n_is_refused_while_the_camera_is_zoomed_out_and_makes_no_shape_call(self):
         # LX-6: not queued to fire later either: the worker fixes the zoom, then presses n again.
         m = self.make(look(T2="red wire"))
         zoomed = View(False, "Camera zoomed out: fix zoom", zoomed_out=True, px_per_mm=2.9)
@@ -387,22 +387,22 @@ class MentorTests(unittest.TestCase):
         self.run_frames(m)
         self.assertEqual(self.perceive.calls, 1)
 
-    def test_a_tick_starts_every_sam_call_and_checking_is_said_once_on_n(self):
-        # Builder, Oct 29: a short tick, played in parallel with the SAM call. PL-1 (Nov 2): n also says
-        # "Checking." once, at the press, not per SAM call.
+    def test_a_tick_starts_every_shape_call_and_checking_is_said_once_on_n(self):
+        # Builder, Oct 29: a short tick, played in parallel with the shape check. PL-1 (Nov 2): n also says
+        # "Checking." once, at the press, not per shape check.
         m = self.make(split({"T2": "red wire"}, {}), look(T2="red wire"))
         m.key("n")
         self.run_frames(m, 30)
-        self.assertEqual(self.events.count("TICK"), self.events.count("SAM"))
-        self.assertEqual(self.events.count("SAM"), 4)   # the look, then the vote's three fresh ones
+        self.assertEqual(self.events.count("TICK"), self.events.count("the shape check"))
+        self.assertEqual(self.events.count("the shape check"), 4)   # the look, then the vote's three fresh ones
         for i, e in enumerate(self.events):
-            if e == "SAM":
+            if e == "the shape check":
                 self.assertEqual(self.events[i - 1], "TICK")
         self.assertEqual(self.events.count("Checking."), 1)
         self.assertLess(self.events.index("Checking."), self.events.index("TICK"))
 
     def test_clean_step_passes_in_one_look_and_says_the_next_step(self):
-        # Builder, Oct 29: one SAM look + the colour cross-check replaces pass_frames = 3.
+        # Builder, Oct 29: one shape check look + the colour cross-check replaces pass_frames = 3.
         m = self.make(look(T2="red wire"))
         self.press_n(m)
         self.assertEqual(self.perceive.calls, 1)
@@ -591,8 +591,8 @@ class MentorTests(unittest.TestCase):
         self.assertEqual(self.said()[-1], "Terminal 3 has the blue wire.")
         self.assertEqual((m.last.state, m.k, self.perceive.calls), (state, k, 1))   # explaining changes nothing
 
-    def test_a_contradicting_spark_cannot_change_the_status_line(self):
-        # Spark says the step passed and claims a planned-but-unseen wire; the verdict says FAIL.
+    def test_a_contradicting_model_cannot_change_the_status_line(self):
+        # the model says the step passed and claims a planned-but-unseen wire; the verdict says FAIL.
         self.events = []
         self.perceive = FakePerceive(self.events, look(T2="blue wire"))
         m = Mentor(PLAN, perceive=self.perceive, speak=self.events.append,
@@ -604,7 +604,7 @@ class MentorTests(unittest.TestCase):
         self.assertTrue(status.startswith("step 1: FAIL"))
         self.assertEqual(m.ask("is it done?"), "not sure")
         self.assertEqual((m.status, m.last, m.k), (status, verdict, 0))
-        m.key("r")                                         # the spoken status is the template, not Spark
+        m.key("r")                                         # the spoken status is the template, not the model
         self.assertEqual(self.said()[-1], said)
         self.assertEqual(said, say_instruction(PLAN.steps[0], verdict))
 
@@ -651,7 +651,7 @@ class MentorTests(unittest.TestCase):
         self.assertIsNone(got[0][1])
 
     def test_out_of_budget_is_said_not_raised(self):
-        m = self.make(BudgetExceeded("SAM 3.1 refused: 20 of 20 calls already used today"))
+        m = self.make(BudgetExceeded("the shape check refused: 20 of 20 calls already used today"))
         self.press_n(m)
         self.assertEqual(self.perceive.calls, 1)
         self.assertEqual(self.said()[-1], "I can't check: today's API calls are used up.")

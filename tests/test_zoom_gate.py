@@ -66,7 +66,7 @@ class GateOnApparentScaleTests(unittest.TestCase):
         m = Mentor(PLAN, perceive=FakePerceive([], look()), speak=lambda t: None, cue=lambda: None)
         m.start()
         with mock.patch.object(cv2, "putText") as put:
-            render(frame, view, m, lambda: "SAM calls today 0/0")
+            render(frame, view, m, lambda: "shape check today 0/0")
         shown = [c.args[1] for c in put.call_args_list]
         self.assertIn(f"zoom {view.px_per_mm:.1f} px/mm", " | ".join(shown))
 
@@ -76,7 +76,7 @@ class SavedFramesTests(unittest.TestCase):
     def frames(self, *prefixes):
         return [p for pre in prefixes for p in sorted(FRAMES.glob(f"{pre}*.png"))]
 
-    def test_zoomed_out_frames_are_refused_with_no_sam_call(self):
+    def test_zoomed_out_frames_are_refused_with_no_shape_call(self):
         paths = self.frames("mentor_20261030-1201", "mentor_20261030-1202")
         self.assertTrue(paths)
         for path in paths:

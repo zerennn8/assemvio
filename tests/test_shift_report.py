@@ -1,4 +1,4 @@
-"""assemvio/shift_report.py: numbers from code, one Spark call for prose, guarded. Fake Spark only."""
+"""assemvio/shift_report.py: numbers from code, one model call for prose, guarded. Fake the model only."""
 import json
 import tempfile
 import unittest
@@ -32,7 +32,7 @@ EVENTS = [
 ]
 
 
-class FakeSpark:
+class FakeModel:
     def __init__(self, text=None, fail=False):
         self.calls, self.text, self.fail = [], text, fail
 
@@ -62,7 +62,7 @@ class StatsTests(unittest.TestCase):
         s = sr.stats(events)
         self.assertEqual((s["steps_done"], s["passed_checks"], s["unsure_checks"]), (0, 0, 2))
         self.assertEqual(sr.stats(EVENTS)["passed_checks"], 4)
-        self.assertIn("Unsure checks: 2", sr.shift_report(events, ask=FakeSpark("")))
+        self.assertIn("Unsure checks: 2", sr.shift_report(events, ask=FakeModel("")))
 
     def test_a_step_done_right_after_unsure_is_not_counted(self):
         events = [{"t": 0, "event": "step_start", "step": 1}, check(5, 1, "UNSURE"),
@@ -77,33 +77,33 @@ class StatsTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
-    def test_one_spark_call_and_its_prose_is_kept_when_it_holds_up(self):
-        spark = FakeSpark("A steady shift with 4 steps done. Terminal 3 drew 2 of the 3 mistakes, so show it again.")
-        text = sr.shift_report(EVENTS, ask=spark)
-        self.assertEqual(len(spark.calls), 1)
+    def test_one_model_call_and_its_prose_is_kept_when_it_holds_up(self):
+        model = FakeModel("A steady shift with 4 steps done. Terminal 3 drew 2 of the 3 mistakes, so show it again.")
+        text = sr.shift_report(EVENTS, ask=model)
+        self.assertEqual(len(model.calls), 1)
         self.assertIn("Steps done: 4", text)
         self.assertIn("Most-missed slot: T3 (2 mistakes)", text)
         self.assertIn("A steady shift with 4 steps done.", text)
         self.assertIn("Terminal 3 drew 2 of the 3 mistakes", text)
 
     def test_a_sentence_with_an_invented_number_is_dropped(self):
-        spark = FakeSpark("Errors fell 40 percent today. Most mistakes were at terminal 3.")
-        text = sr.shift_report(EVENTS, ask=spark)
+        model = FakeModel("Errors fell 40 percent today. Most mistakes were at terminal 3.")
+        text = sr.shift_report(EVENTS, ask=model)
         self.assertNotIn("40", text)
         self.assertIn("Most mistakes were at terminal 3.", text)
 
     def test_a_spelled_out_invented_number_is_dropped_too(self):
-        spark = FakeSpark("Seven workers trained today. Most mistakes were at terminal 3.")
-        text = sr.shift_report(EVENTS, ask=spark)
+        model = FakeModel("Seven workers trained today. Most mistakes were at terminal 3.")
+        text = sr.shift_report(EVENTS, ask=model)
         self.assertNotIn("Seven", text)
 
     def test_the_answer_guard_drops_a_part_in_a_terminal_nobody_saw(self):
-        spark = FakeSpark("The diode in terminal 3 was the trouble. Most mistakes were at terminal 3.")
-        text = sr.shift_report(EVENTS, ask=spark)
+        model = FakeModel("The diode in terminal 3 was the trouble. Most mistakes were at terminal 3.")
+        text = sr.shift_report(EVENTS, ask=model)
         self.assertNotIn("diode", text)
 
-    def test_spark_failing_leaves_the_numbers(self):
-        text = sr.shift_report(EVENTS, ask=FakeSpark(fail=True))
+    def test_model_failing_leaves_the_numbers(self):
+        text = sr.shift_report(EVENTS, ask=FakeModel(fail=True))
         self.assertIn("Steps done: 4", text)
         self.assertNotIn("not sure", text)
 
@@ -112,7 +112,7 @@ class ReportTests(unittest.TestCase):
         for k in range(1, 61):
             events += [{"t": k * 10, "event": "step_start", "step": k},
                        {"t": k * 10 + 5, "event": "step_done", "step": k}]
-        text = sr.shift_report(events, ask=FakeSpark("A long shift."))
+        text = sr.shift_report(events, ask=FakeModel("A long shift."))
         self.assertLessEqual(len(text.splitlines()), 30)
         self.assertIn("A long shift.", text)
 

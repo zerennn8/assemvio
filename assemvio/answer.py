@@ -1,9 +1,9 @@
-"""ANSWER mode: the worker types a question; Muse Spark explains what the camera and the verifier found.
+"""ANSWER mode: the worker types a question; the language model explains what the camera and the verifier found.
 
-The verifier decides; Spark only explains (CLAUDE.md: code decides, models judge and explain). Spark gets
+The verifier decides; the model only explains (CLAUDE.md: code decides, models judge and explain). The model gets
 the warped board crop, the plan step, what should be on the board after it (expected map), what both
 witnesses saw, and the verdict; "expected" (the plan) and "observed" (the cross-check) are separate keys,
-never merged. Spark's words are only an answer: the status line, the step's completion and what a terminal
+never merged. The model's words are only an answer: the status line, the step's completion and what a terminal
 holds are said and shown from templates over the verdict (mentor.say_instruction). Its reply goes through guard() (builder, Oct 29): every terminal the block
 has (config/terminal_block.json) may be named, but a sentence that pairs a part with a terminal must match
 the JSON, and a sentence with an unknown terminal or part is dropped whole. A sentence saying a step is
@@ -41,13 +41,13 @@ STEP_RE = re.compile(r"\bsteps?\s+(\d+)\b", re.IGNORECASE)
 
 
 def build_context(step, expected, look, verdict):
-    """What Spark may talk about, as plain JSON. expected: {slot: part} after this step."""
+    """What the model may talk about, as plain JSON. expected: {slot: part} after this step."""
     seen = lambda o: {s: x.part for s, x in sorted(o.occupied.items())}
     return {
         "step": {"id": step.id, "instruction": step.instruction, "place": {s: p.part for s, p in step.place.items()}},
         "expected": dict(expected),   # the plan: what should be on the board after this step
         # what the two witnesses saw (the cross-check), kept apart from the plan: never merged with "expected"
-        "observed": None if look is None else {"camera": seen(look.sam), "colour_check": seen(look.colour)},
+        "observed": None if look is None else {"camera": seen(look.shape), "colour_check": seen(look.colour)},
         "verdict": None if verdict is None else {"state": verdict.state, "reason": verdict.reason,
                                                  "errors": verdict.errors, "missing": verdict.missing},
     }
@@ -123,9 +123,9 @@ def messages_for(question, context):
 
 
 def answer(question, context, crop=None, ask=None):
-    """Spark's guarded answer to one typed question. ask: spark.ask (or a fake / local model)."""
+    """The model's guarded answer to one typed question. ask: local_llm.ask (or a fake / local model)."""
     if ask is None:
-        from .spark import ask
+        from .local_llm import ask
     try:
         reply = ask(messages_for(question, context), image=crop)
     except Exception as e:   # budget, HTTP, parse: the worker hears "not sure", the log says why

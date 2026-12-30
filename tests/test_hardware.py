@@ -46,10 +46,7 @@ class TerminalsTests(unittest.TestCase):
     def overlay(self, module):
         from assemvio.block import Block, BlockPose
         if module == "photo":
-            try:
-                from assemvio.vision import photo   # imports assemvio.perceive -> meta_sam_parser
-            except ImportError as e:
-                self.skipTest(f"vision.photo needs {e.name}")
+            from assemvio.vision import photo
         from assemvio.vision import mentor_view
         pose = BlockPose(array([20.0, 20.0]), array([1.0, 0.0]), array([0.0, 1.0]), 43.0, 18.0, 0.0, None)
         block = Block.load()

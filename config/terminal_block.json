@@ -1,5 +1,5 @@
 {
-  "_note": "block_depth_mm: median of the minAreaRect depth of find_block on all 17 committed test_photos frames (17.6-20.5 mm, Oct 28-29). The green pluggable terminal block (assemvio/block.py). pitch_mm: 0.2 in. hole1_mm: from the full-depth body's front corner (p0) to hole 1; minimax fit over 60 SAM wire ends with known holes in 40 frames (Oct 28, Oct 29 before and after the block moved): worst margin 1.01 mm. body_length_mm: full-depth body, no end piece, no latch (42.5-44.0 measured in every frame). latch_mm: the narrow latch tab past the body (4.5-5.7 measured). hsv/close/area: set from the 10 Oct 28 frames; tune on new light.",
+  "_note": "block_depth_mm: median of the minAreaRect depth of find_block on all 17 committed test_photos frames (17.6-20.5 mm, Oct 28-29). The green pluggable terminal block (assemvio/block.py). pitch_mm: 0.2 in. hole1_mm: from the full-depth body's front corner (p0) to hole 1; minimax fit over 60 the shape check wire ends with known holes in 40 frames (Oct 28, Oct 29 before and after the block moved): worst margin 1.01 mm. body_length_mm: full-depth body, no end piece, no latch (42.5-44.0 measured in every frame). latch_mm: the narrow latch tab past the body (4.5-5.7 measured). hsv/close/area: set from the 10 Oct 28 frames; tune on new light.",
   "pitch_mm": 5.08,
   "hole1_mm": 3.26,
   "holes": 8,
@@ -13,5 +13,5 @@
   "end_tol_mm": 2.0,
   "full_depth_frac": 0.8,
   "block_depth_mm": 18.0,
-  "sam_min_score": 0.5
+  "shape_min_score": 0.5
 }

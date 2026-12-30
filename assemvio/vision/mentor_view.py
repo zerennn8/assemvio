@@ -138,7 +138,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
     assessed or checked, n and L do nothing, and every other key (q, typing) works as usual.
 
     jobs (assemvio/jobs.Worker, the mentor's too): learn's look and compile run on it, and each frame polls it
-    first, so finished SAM / Spark / learn results are applied on this thread. Nothing here then waits on a job.
+    first, so finished the shape check / the model / learn results are applied on this thread. Nothing here then waits on a job.
 
     Keys are the only control path: voice input was removed from the submission on Nov 4.
 
@@ -208,7 +208,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
         if not lost:
             if zoom is not None:
                 zoom.update(getattr(view, "zoomed_out", False))
-            mentor.frame(frame, view)   # blocks while it speaks and SAM runs
+            mentor.frame(frame, view)   # blocks while it speaks and the shape check runs
         if typing is not None and on_typing:
             on_typing(typing)
         with TIMINGS.timed("render"):
@@ -233,7 +233,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                     text = typing
                     compile_now(text)   # blocks while the narration compiles, without jobs
                 elif typing.strip():
-                    mentor.ask(typing.strip())   # blocks while Spark answers and the answer is spoken
+                    mentor.ask(typing.strip())   # blocks while the model answers and the answer is spoken
                 typing, learning = None, False
             elif k == ESC:
                 if not (learning or answering):   # ANSWER mode: the typed question is dropped
@@ -248,7 +248,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
             elif 32 <= k <= 126:
                 typing += chr(k)
             continue
-        if k == ESC and jobs is not None and jobs.busy(("sam", "spark", "learn_look", "learn_compile")):
+        if k == ESC and jobs is not None and jobs.busy(("shape", "answer", "learn_look", "learn_compile")):
             mentor.cancel()   # Esc during a job cancels it (P4-3); Esc with nothing running quits
             if jobs.cancel_kinds(("learn_look", "learn_compile")) and learner is not None:
                 learner.cancel()
@@ -268,7 +268,7 @@ def run(cap, gate, mentor, show, key, status, on_typing=None, learner=None, jobs
                 jobs.submit("learn_look", lambda: learner.start(still, view), step_id=_step_id(mentor), on_done=looked)
                 typing, learning = "", True   # now, not when the look lands: no key in between is a command
         elif learner is not None and k in (ord("l"), ord("L")):
-            if learner.start(frame, view):   # blocks while SAM looks; speaks why if it can't be trusted
+            if learner.start(frame, view):   # blocks while the shape check looks; speaks why if it can't be trusted
                 typing, learning = "", True
         elif k in commands:
             mentor.key(commands[k])

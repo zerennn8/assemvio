@@ -1,7 +1,7 @@
 r"""Plan from geometry: the expert's recording, cut at each spoken "next", becomes plan JSON.
 
 place_k = O_k \ O_(k-1): every (slot, part) seen at mark k that wasn't there at mark k-1.
-Code decides *what* each step places; Muse Spark only writes the words (instructions stay "" here).
+Code decides *what* each step places; the language model only writes the words (instructions stay "" here).
 A step where nothing visible changed (tighten, check, seat) becomes verification "human":
 the camera can't judge it, so the worker confirms. So does a step whose part has a polarity mark the
 expert's recording didn't show: the plan can't say which way round, so the step is "human" and the

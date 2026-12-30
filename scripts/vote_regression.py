@@ -1,17 +1,16 @@
-"""Replay the saved mentor frames through the old single recheck and through the vote (cache replay, 0 SAM calls).
+"""Replay the saved mentor frames through the old single recheck and through the vote. No camera, no model.
 
     python scripts/vote_regression.py
 
-For each frames/mentor_<stamp>_step<N>.png: SAM from cache/sam (a cache miss is skipped: the budget is forced
-to 0, so nothing can be paid for), colour from the same frame, then the step-N check of config/plan_demo.json.
+For each frames/mentor_<stamp>_step<N>.png: the shape and colour checks, then the step-N check of
+config/plan_demo.json.
   old   Mentor(vote=False): the first look, and for a disagreement one recheck on the same look (still split).
-  vote  Mentor(vote=True): the same first look; if SAM and colour disagree, three fresh looks.
+  vote  Mentor(vote=True): the same first look; if shape and colour disagree, three fresh looks.
 Two sources of fresh looks for a disagreement: "same" (the same frame three times: a still scene) and "next"
 (the next three saved frames of that step within 120 s, the ones the worker's own re-presses gave).
 A frame whose old result is not a disagreement never votes, so its verdict must be identical: that is checked
 and any difference is printed. The changed disagreement cases are counted from old result to new.
 """
-import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -56,11 +55,10 @@ def step_of(path):
 
 
 def read_look(path, board, block):
-    """The Look for one saved frame, or None if SAM has no cached answer (or the block can't be placed)."""
+    """The Look for one saved frame, or None if the board or block can't be placed."""
     info = {}
     try:
-        obs, rows, norm, _, pose = perceive(cv2.imread(str(path), cv2.IMREAD_COLOR), board, ["wire"], block=block,
-                                         info=info)
+        obs, rows, norm, pose = perceive(cv2.imread(str(path), cv2.IMREAD_COLOR), board, block=block, info=info)
     except Exception:
         return None
     colour, colour_rows = colour_observation(norm, pose, block, SEG_PX_PER_MM, gains=info.get("gains"))
@@ -90,22 +88,15 @@ def run(plan, k, looks, vote):
     return states[0], states[-1], len(calls) - 1
 
 
-def replay_only():
-    """Zero the SAM budget in this process, so a cache miss is refused and nothing can be paid for."""
-    for name in ("MAX_API_CALLS", "ASSEMVIO_SAM_MAX"):
-        os.environ[name] = "0"
-
-
 def main():
-    replay_only()
     board, block = Board.load(ROOT / "config" / "board_paper.json"), Block.load()
     plan = Plan.load(ROOT / "config" / "plan_demo.json", board)
     paths = sorted((p for p in FRAMES.glob("mentor_*_step*.png")
-                    if not p.stem.endswith(("_ends", "_overlay", "_sam"))), key=stamp_of)
+                    if not p.stem.endswith(("_ends", "_overlay", "_shape", "_sam"))), key=stamp_of)
     looks = {p: read_look(p, board, block) for p in paths}
     step = lambda p: int(p.stem.rsplit("step", 1)[1])
     usable = [p for p in paths if looks[p] is not None and step(p) <= len(plan.steps)]
-    print(f"{len(paths)} saved mentor frames, {len(usable)} with a cached SAM answer and a step in the plan")
+    print(f"{len(paths)} saved mentor frames, {len(usable)} readable and with a step in the plan")
     plain, changed, same_kind = Counter(), Counter(), Counter()
     for p in usable:
         k = step(p) - 1

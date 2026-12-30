@@ -1,6 +1,6 @@
 """Per-frame colour normalization from a patch of blank paper on the board.
 
-Lamp, white balance and exposure drift, and the HSV colour thresholds (wire colours) and SAM both see the
+Lamp, white balance and exposure drift, and the HSV colour thresholds (wire colours) and the shape check both see the
 drift. The board has a blank paper patch at a fixed spot; scaling each channel so that patch reads
 (190, 190, 190) puts every frame on the same colour footing. 190, not 255, keeps headroom so bright parts
 (white labels, glare) don't clip when the gains are above 1.

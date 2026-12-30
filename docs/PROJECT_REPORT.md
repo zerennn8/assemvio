@@ -1,5 +1,8 @@
 # Assemvio: project report
 
+> **Historical record.** Written before Dec 22, 2026, when Assemvio still used hosted models that it no longer
+> depends on. For how it works now, see the [README](../README.md).
+
 Written Nov 4, 2026 (submission day), updated after the voice authorship audit, from `main` = `da218c4`
 plus this file. Every number carries its source. **UNVERIFIED** means the number is written in the repo but
 no log, cache file or command output behind it was found. No paid API call was made to write this report.

@@ -33,7 +33,7 @@ assemvio/voice/
   __init__.py     speak re-export (pyttsx3)
   tts.py          speak() via pyttsx3, a fresh engine per line (SAPI5 goes silent on a reused one)
   mic_state.py    "speaking" flag with a 0.3 s tail; set by both speak paths
-  cue.py          the short tick played during each SAM check
+  cue.py          the short tick played during each shape check
 tests/test_tts.py, tests/test_tts_piper.py, tests/test_speak_path.py, tests/test_cue.py
 ```
 

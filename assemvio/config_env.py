@@ -1,7 +1,7 @@
 """The one place the .env is loaded and ASSEMVIO_* environment variables are read.
 
-load() puts the repo's .env into os.environ once, never over a variable that is already set, so every paid
-client (SAM, Spark, voice) sees the same caps. environment(path) is the mapping a client reads its caps from.
+load() puts the repo's .env into os.environ once, never over a variable that is already set, so every
+client (the local model, voice) sees the same settings. environment(path) is the mapping a client reads its caps from.
 
 The project was named Knowforge until Oct 2026, so a machine may still set the old KNOWFORGE_* names.
 get() reads the new name first; if it isn't set, it reads the old one and logs one deprecation line.
@@ -24,7 +24,7 @@ _loaded = set()             # .env paths already read into os.environ
 
 def load(path=None):
     """Read path (default: the repo's .env) into os.environ, once per file. A variable already set (by the
-    shell, or by a caller such as spark_check that forces MAX_API_CALLS=0) is never overwritten."""
+    shell, or by a caller) is never overwritten."""
     path = Path(path or ENV_FILE).resolve()
     if path not in _loaded:
         _loaded.add(path)

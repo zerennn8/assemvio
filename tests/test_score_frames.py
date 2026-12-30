@@ -1,4 +1,4 @@
-"""scripts/score_frames.py: the P2-9 scorer on the committed frames only (colour witness, no SAM, no API)."""
+"""scripts/score_frames.py: the P2-9 scorer on the committed frames only (colour witness, no shape check, no API)."""
 import unittest
 
 from assemvio import hardware
