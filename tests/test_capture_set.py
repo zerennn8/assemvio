@@ -31,6 +31,23 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(seen), 6 * len(COLOURS))
 
 
+class FocusTests(LayoutTests):
+    """--focus green,blue: both in every layout, and each in every hole within 15."""
+
+    def setUp(self):
+        self.sets = layouts(15, 6, focus=("green", "blue"))
+
+    def test_same_list_every_time_and_no_repeats(self):
+        self.assertEqual(self.sets, layouts(15, 6, focus=("green", "blue")))
+        self.assertEqual(len({tuple(sorted(s.items())) for s in self.sets}), 15)
+
+    def test_every_colour_is_seen_in_every_hole(self):
+        for c in ("green", "blue"):
+            self.assertEqual({t for s in self.sets for t, k in s.items() if k == c}, {f"T{i}" for i in range(1, 7)})
+        self.assertTrue(all({"green", "blue"} <= set(s.values()) for s in self.sets))
+        self.assertEqual({c for s in self.sets for c in s.values()}, set(COLOURS))   # the others still turn up
+
+
 class RecordTests(unittest.TestCase):
     def test_truth_is_the_layout_asked_for_in_the_same_format_as_test_photos(self):
         with tempfile.TemporaryDirectory() as d:

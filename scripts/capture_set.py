@@ -22,11 +22,22 @@ BGR = {"red": (60, 40, 220), "blue": (220, 100, 30), "yellow": (40, 210, 240), "
 FRAMES, GAP_S, HANDS_OFF_S = 5, 0.4, 3.0
 
 
-def layouts(count, holes, seed=1):
+def layouts(count, holes, seed=1, focus=()):
     """count different {terminal: colour}, each one wire away from the last (added, moved or taken out), going for
-    the colour-and-hole pairs asked for least so far. Same arguments, same list."""
+    the colour-and-hole pairs asked for least so far. Same arguments, same list.
+    focus: colours that are in every layout and move first; every fourth change goes to another colour."""
+    if focus:   # a hole can be taken when its turn comes, so try some orders and keep the one that covers most
+        tries = [_layouts(count, holes, seed + k, focus) for k in range(100)]
+        return max(tries, key=lambda out: (len({(t, c) for s in out for t, c in s.items() if c in focus}),
+                                             len({c for s in out for c in s.values()})))
+    return _layouts(count, holes, seed, focus)
+
+
+def _layouts(count, holes, seed, focus):
     rng, slots = random.Random(seed), [f"T{i}" for i in range(1, holes + 1)]
     now, out, used = {"red": "T2"}, [], {}          # colour -> terminal
+    if focus:
+        now = {c: slots[2 * i] for i, c in enumerate(focus)}
     while True:
         out.append({t: c for c, t in sorted(now.items(), key=lambda x: x[1])})
         for pair in now.items():
@@ -37,6 +48,8 @@ def layouts(count, holes, seed=1):
         for c in COLOURS:
             for t in [None, *slots]:
                 new = {k: v for k, v in now.items() if k != c}
+                if focus and ((c in focus) == (len(out) % 4 == 0) or (t is None and c in focus)):
+                    continue
                 if t == now.get(c) or t in new.values() or (t is None and len(new) < 1):
                     continue
                 if t is not None:
@@ -79,6 +92,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="capture_set.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--cam", type=int, default=1)
     ap.add_argument("--count", type=int, default=30)
+    ap.add_argument("--focus", default="", help="colours to put in every layout, such as green,blue")
     ap.add_argument("--out", default=str(ROOT / "frames" / time.strftime("set_%Y%m%d")))
     args = ap.parse_args(argv)
     import cv2
@@ -86,13 +100,13 @@ def main(argv=None):
     from assemvio.camera import open_camera
     holes, out = len(hardware.TERMINALS), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    todo = layouts(args.count, holes)
+    todo = layouts(args.count, holes, focus=tuple(c for c in args.focus.split(",") if c))
     done = lambda i: (out / f"{i + 1:02d}_{FRAMES - 1}.png").exists()
     i = next((k for k in range(len(todo)) if not done(k)), len(todo))
     cap, win = open_camera(args.cam), "Assemvio: build this layout"
     cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
     cv2.setWindowProperty(win, cv2.WND_PROP_TOPMOST, 1)
-    start, names, said = None, [], "Build it, then press SPACE"
+    start, names, said = None, [], "Take every other wire out. Build this, press SPACE"
     try:
         while i < len(todo):
             ok, frame = cap.read()
