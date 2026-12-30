@@ -7,7 +7,18 @@ hardware.TERMINALS when they run, so a block with a different count changes all 
 import json
 from pathlib import Path
 
-TERMINAL_BLOCK_JSON = Path(__file__).resolve().parent.parent / "config" / "terminal_block.json"
+from . import config_env
+
+CONFIG = Path(__file__).resolve().parent.parent / "config"
+
+
+def block_json(environ=None):
+    """The connector's file: config/terminal_block.json (8 holes), or the one ASSEMVIO_BLOCK names (a file in config/,
+    or a full path). Read once, at import, so set it in the shell before starting; .env is not loaded yet then."""
+    return CONFIG / config_env.get("ASSEMVIO_BLOCK", "terminal_block.json", environ)
+
+
+TERMINAL_BLOCK_JSON = block_json()
 
 
 def load_terminals(path=TERMINAL_BLOCK_JSON):
