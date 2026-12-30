@@ -40,6 +40,7 @@ class Look:
     # Every wire end either witness measured, in board mm: (witness "shape" | "colour", part, (x, y)). The vote
     # compares them across looks (stability.py); None for a look that carries none.
     ends: tuple = None
+    scene: object = None   # memory.Scene: what the wires looked like, to tell later whether a hole changed
 
 
 def _colour_of(part):

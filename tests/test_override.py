@@ -13,6 +13,7 @@ from assemvio.mentor import View
 from assemvio.override import ENTER, ESC, IDLE_S, LOCK_S, MAX_WRONG, OverridePanel
 from assemvio.unit_record import PASSED_BY_LEAD
 from assemvio.verifier import Verdict
+from tests.test_memory import drawn
 from tests.test_mentor import look, split
 from tests.test_pilot_pack import FRAME, Bench
 
@@ -58,8 +59,17 @@ class Settling(Bench):
     that ends not sure takes two."""
     def check(self):
         super().check()
+        self.settle()
+
+    def settle(self):
         while self.mentor.wanted:
             self.mentor.frame(FRAME, View(True, "clear"))
+
+    def approve(self, lead="Maria"):
+        """The lead says it is right, and the fresh look that follows is taken."""
+        said = self.mentor.approve(lead, self.mentor.last)
+        self.settle()
+        return said
 
     def unsure(self, *looks):
         self.start(*looks, vote=False)
@@ -71,9 +81,9 @@ class ApproveTests(Settling):
     def test_right_passes_the_step_as_the_lead_s_not_the_camera_s(self):
         logged = []
         with mock.patch("assemvio.mentor.log_event", lambda kind, step, **p: logged.append((kind, p))):
-            self.unsure(*[SPLIT2] * 2)
+            self.unsure(*[SPLIT2] * 3)
             self.assertEqual(list(self.mentor.unsure()), ["T2"])
-            self.assertTrue(self.mentor.approve("Maria", self.mentor.last))
+            self.assertTrue(self.approve())
         self.assertEqual(self.mentor.step.id, 2)
         self.assertNotIn("PASS", [p.get("state") for kind, p in logged if kind == "verdict"])
         self.assertEqual([p["right"] for kind, p in logged if kind == "override"], [True])
@@ -85,8 +95,8 @@ class ApproveTests(Settling):
         self.assertEqual(self.screen.marks("ready")["T2"], ("led", "red"))
 
     def test_the_approval_holds_for_later_steps_and_marks_the_unit(self):
-        self.unsure(*[SPLIT2] * 2, *[SPLIT2_BLUE3] * 2)
-        self.mentor.approve("Maria", self.mentor.last)
+        self.unsure(*[SPLIT2] * 3, SPLIT2_BLUE3)
+        self.approve()
         self.check()
         self.assertTrue(self.mentor.done)
         data = self.saved()
@@ -99,22 +109,22 @@ class ApproveTests(Settling):
 
     def test_a_mistake_elsewhere_in_the_same_look_is_still_a_mistake(self):
         seen = look(T2="red wire", T7="blue wire")   # a weak read of T2 hides the blue wire in the wrong hole
-        self.unsure(replace(seen, shape=replace(seen.shape, scores={"T2": 0.0})))
+        self.unsure(*[replace(seen, shape=replace(seen.shape, scores={"T2": 0.0}))] * 2)
         self.assertEqual(self.mentor.unsure().keys(), {"T2"})
-        self.mentor.approve("Maria", self.mentor.last)
+        self.approve()
         self.assertEqual(self.mentor.last.state, "FAIL")
         self.assertEqual([e["slot"] for e in self.mentor.last.errors], ["T7"])
         self.assertEqual((self.mentor.step.id, self.state()), (1, "wrong"))
 
     def test_an_approval_works_after_a_vote_too_and_holds_through_the_next_one(self):
         now = [0.0]
-        self.start(*[SPLIT2] * 4, *[SPLIT2_BLUE3] * 4, clock=lambda: now[0])
+        self.start(*[SPLIT2] * 5, SPLIT2_BLUE3, clock=lambda: now[0])
         self.mentor.key("n")
         for _ in range(8):
             now[0] += 1.0
             self.mentor.frame(FRAME, View(True, "clear"))
         self.assertIsNone(self.mentor.voting)
-        self.assertTrue(self.mentor.approve("Maria", self.mentor.last))
+        self.assertTrue(self.approve())
         self.mentor.key("n")
         for _ in range(8):
             now[0] += 1.0
@@ -127,9 +137,9 @@ class ApproveTests(Settling):
         self.assertEqual(self.mentor.unsure(), {})
 
     def test_a_hole_that_should_be_empty_is_asked_about_as_empty(self):
-        self.unsure(*[split({"T2": "red wire", "T7": "blue wire"}, {"T2": "red wire"})] * 2)
+        self.unsure(*[split({"T2": "red wire", "T7": "blue wire"}, {"T2": "red wire"})] * 3)
         self.assertEqual(self.mentor.unsure(), {"T7": None})
-        self.mentor.approve("Maria", self.mentor.last)
+        self.approve()
         self.assertEqual(self.saved()["decisions"][0]["terminals"], {"T7": "empty"})
         self.assertEqual(self.mentor.step.id, 2)
 
@@ -138,19 +148,112 @@ class ApproveTests(Settling):
                             ("one check names a new part", split({"T2": "blue wire", "T3": "blue wire"},
                                                                  {"T3": "blue wire"}))):
             with self.subTest(name):
-                self.unsure(*[SPLIT2] * 2, *[later] * 2)
-                self.mentor.approve("Maria", self.mentor.last)
+                self.unsure(*[SPLIT2] * 3, *[later] * 2)
+                self.approve()
                 self.check()
                 self.assertFalse(self.mentor.done)
                 self.assertEqual(self.mentor.approved, {})
 
     def test_an_approval_does_not_outlive_the_unit_or_a_camera_gap(self):
         for end in (lambda m: m.load_plan(m.plan, said="Next unit."), lambda m: m.camera_lost(), lambda m: m.start()):
-            self.unsure(*[SPLIT2] * 2)
-            self.mentor.approve("Maria", self.mentor.last)
+            self.unsure(*[SPLIT2] * 3)
+            self.approve()
             self.assertTrue(self.mentor.approved)
             end(self.mentor)
             self.assertEqual(self.mentor.approved, {})
+
+    def ended(self):
+        return self.saved()["decisions"][0]["ended"][0]
+
+    def test_a_swap_the_camera_can_t_read_ends_the_approval(self):
+        before, after = drawn(T2="red"), drawn(T2="blue")
+        swapped = replace(SPLIT2_BLUE3, scene=after)   # both checks still say exactly what they said before
+        self.unsure(*[replace(SPLIT2, scene=before)] * 3, *[swapped] * 2)
+        self.approve()
+        self.check()
+        self.assertEqual((self.mentor.step.id, self.mentor.last.state), (2, "UNSURE"))
+        self.assertEqual((self.mentor.approved, list(self.mentor.unsure())), ({}, ["T2"]))
+        decision = self.saved()["decisions"][0]
+        self.assertEqual((decision["lead"], decision["decision"]), ("Maria", "right"))   # what they said stays
+        self.assertEqual(self.ended()["why"], "terminal 2 looks different")
+        self.assertEqual(self.ended()["terminal"], "T2")
+
+    def test_no_picture_of_the_hole_ends_the_approval(self):
+        with mock.patch.object(Bench, "seen", lambda bench, look: look):
+            self.unsure(*[SPLIT2] * 4)
+            self.approve()
+        self.assertEqual((self.mentor.step.id, self.mentor.approved), (1, {}))
+
+    def test_something_changed_between_the_check_and_the_lead_s_yes(self):
+        self.unsure(*[SPLIT2] * 2, *[replace(SPLIT2, scene=drawn(T2="blue"))] * 2)
+        self.approve()
+        self.assertEqual((self.mentor.step.id, self.mentor.last.state, self.mentor.approved), (1, "UNSURE", {}))
+
+    def test_the_rest_of_the_board_is_judged_on_a_look_taken_after_the_yes(self):
+        moved = split({"T2": "red wire", "T7": "blue wire"}, {"T7": "blue wire"})
+        self.unsure(*[SPLIT2] * 2, moved)
+        self.approve()
+        self.assertEqual((self.mentor.step.id, self.mentor.last.state), (1, "FAIL"))
+
+    def test_an_approved_wire_that_comes_loose_needs_a_new_look(self):
+        loose = self.doubted(SPLIT2_BLUE3, loose={"T2"})
+        self.unsure(*[SPLIT2] * 3, *[loose] * 2)
+        self.approve()
+        self.check()
+        self.assertEqual((self.mentor.step.id, self.ended()["why"]), (2, "terminal 2 is not pushed in"))
+
+    def test_an_approved_wire_the_camera_no_longer_knows_needs_a_new_look(self):
+        self.unsure(*[SPLIT2] * 3, *[self.doubted(SPLIT2_BLUE3, unknown={"T2"})] * 2)
+        self.approve()
+        self.check()
+        self.assertEqual((self.mentor.step.id, self.ended()["why"]), (2, "terminal 2 holds a wire the camera doesn't know"))
+
+    def test_a_doubt_the_lead_already_settled_doesn_t_end_the_approval(self):
+        self.unsure(*[self.doubted(SPLIT2, loose={"T2"})] * 2, self.doubted(SPLIT2_BLUE3, loose={"T2"}))
+        self.approve()
+        self.check()
+        self.assertTrue(self.mentor.done)
+
+    @staticmethod
+    def doubted(look, **doubts):
+        """look with Observation.loose or .unknown, which arrive with the branch that checks for them."""
+        shape = replace(look.shape, scores={"T2": 0.0})
+        vars(shape).update(doubts)
+        return replace(look, shape=shape)
+
+    def test_a_vote_that_rested_on_the_lead_in_any_look_says_so(self):
+        now, t3_split = [0.0], split({"T2": "red wire", "T3": "blue wire"}, {})
+        self.start(*[SPLIT2] * 5, t3_split, *[SPLIT2_BLUE3] * 2, BOTH, clock=lambda: now[0])
+
+        def look_until_done():
+            for _ in range(10):
+                now[0] += 1.0
+                self.mentor.frame(FRAME, View(True, "clear"))
+        self.mentor.key("n")
+        look_until_done()
+        self.assertTrue(self.mentor.approve("Maria", self.mentor.last))
+        look_until_done()
+        self.mentor.key("n")
+        look_until_done()
+        self.assertTrue(self.mentor.done)
+        self.assertEqual(self.saved()["steps"][1]["lead_terminals"], {"T2": "Maria"})
+
+    def test_a_vote_can_t_lean_on_an_approval_that_ended_during_it(self):
+        now, t3_split = [0.0], split({"T2": "red wire", "T3": "blue wire"}, {})
+        swapped = replace(SPLIT2_BLUE3, scene=drawn(T2="blue"))
+        self.start(*[SPLIT2] * 5, t3_split, SPLIT2_BLUE3, SPLIT2_BLUE3, swapped, clock=lambda: now[0])
+        for step in range(3):
+            self.mentor.approve("Maria", self.mentor.last) if step == 1 else self.mentor.key("n")
+            for _ in range(10):
+                now[0] += 1.0
+                self.mentor.frame(FRAME, View(True, "clear"))
+        self.assertEqual((self.mentor.step.id, self.mentor.last.state, self.mentor.approved), (2, "UNSURE", {}))
+
+    def test_an_approved_wire_is_never_remembered_as_seen(self):
+        self.unsure(*[SPLIT2] * 3)
+        self.approve()
+        wire = self.saved()["wires"]["T2"]
+        self.assertEqual((wire["now"], wire["first"]), ("lead", None))
 
     def test_a_decision_on_an_older_verdict_does_nothing(self):
         self.unsure(*[SPLIT2] * 2, RED2)
@@ -165,7 +268,7 @@ class ApproveTests(Settling):
         self.assertEqual(self.mentor.unsure(), {})
         self.check()
         self.assertEqual(self.mentor.last.state, "FAIL")
-        self.assertFalse(self.mentor.approve("Maria", self.mentor.last))
+        self.assertFalse(self.approve())
         self.assertEqual(self.mentor.step.id, 1)
 
     def test_wrong_sends_the_step_back_until_the_next_check(self):
@@ -200,7 +303,7 @@ class PanelTests(Settling):
         self.screen.panel.key(ENTER[0])
 
     def test_pin_then_yes(self):
-        self.unsure(*[SPLIT2] * 2)
+        self.unsure(*[SPLIT2] * 3)
         panel = self.panel()
         self.assertEqual(self.state(), "unsure")
         panel.open()
@@ -213,7 +316,9 @@ class PanelTests(Settling):
         panel.key(ord("n"))   # the worker's key does nothing here
         self.assertFalse(self.mentor.wanted)
         panel.key(ord("y"))
-        self.assertEqual((self.mentor.step.id, panel.active), (2, False))
+        self.assertEqual((self.mentor.step.id, panel.active), (1, False))   # a fresh look first
+        self.settle()
+        self.assertEqual(self.mentor.step.id, 2)
 
     def test_pin_then_no_and_escape(self):
         self.unsure(*[SPLIT2] * 2)
@@ -274,8 +379,8 @@ class PanelTests(Settling):
 
 class RecordFileTests(Settling):
     def test_the_event_log_and_pdf_are_written(self):
-        self.unsure(*[SPLIT2] * 2, *[SPLIT2_BLUE3] * 2)
-        self.mentor.approve("Maria <b>", self.mentor.last)   # markup in a name is text
+        self.unsure(*[SPLIT2] * 3, SPLIT2_BLUE3)
+        self.approve("Maria <b>")   # markup in a name is text
         self.check()
         folder = self.root / "Pump-panel-A/0001"
         self.assertTrue((folder / "record.pdf").read_bytes().startswith(b"%PDF"))
