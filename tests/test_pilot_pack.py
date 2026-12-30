@@ -12,6 +12,7 @@ from assemvio.plan import Plan
 from assemvio.unit_record import UNFINISHED, UnitRecords, next_unit, slug
 from assemvio.verifier import Verdict
 from assemvio.vision.worker_view import H, W, WorkerScreen, unsure_slots
+from tests.test_memory import drawn
 from tests.test_mentor import look, split
 
 READY, FRAME = View(True, "clear"), np.zeros((90, 160, 3), np.uint8)
@@ -19,6 +20,7 @@ STEPS = [{"id": 1, "instruction": "Red wire into terminal 2.", "place": [{"slot"
           "verification": "visual"},
          {"id": 2, "instruction": "Blue wire into terminal 3.", "place": [{"slot": "T3", "part": "blue wire"}],
           "verification": "visual"}]
+STILL = drawn()
 HUMAN = {"id": 3, "instruction": "Tug each wire.", "place": [], "verification": "human"}
 
 
@@ -40,8 +42,13 @@ class Bench(unittest.TestCase):
 
         self.mentor = self.screen.mentor = Mentor(
             Plan.from_dict({"steps": steps}, None), speak=lambda text: None, observe=observe,
-            perceive=lambda frame: replace(next(looks), crop=np.full((40, 60, 3), 200, np.uint8)), **mentor)
+            perceive=lambda frame: self.seen(next(looks)), **mentor)
         self.mentor.start()
+
+    def seen(self, look):
+        """A played-back look with a picture. Its scene is the same still one unless the test gives another."""
+        return replace(look, crop=np.full((40, 60, 3), 200, np.uint8),
+                       scene=STILL if look.scene is None else look.scene)
 
     def check(self):
         self.mentor.key("n")
@@ -86,7 +93,47 @@ class RecordTests(Bench):
         self.mentor.load_plan(self.mentor.plan, said="Next unit.")
         self.check()
         self.assertIn("already in place", self.saved("0002")["note"])
+        self.assertEqual({w["first"]["photo"] for w in self.saved("0002")["wires"].values()}, {"seen_1.jpg"})
         self.assertEqual(self.state(), "again")
+
+    def test_a_worker_s_step_does_not_hide_a_unit_left_on_the_bench(self):
+        built = look(T2="red wire", T3="blue wire")
+        self.start(built, steps=STEPS + [HUMAN])
+        self.check()
+        self.mentor.key("c")
+        self.assertIn("already in place", self.saved()["note"])
+        self.assertEqual(self.state(), "again")
+
+    def test_the_record_keeps_when_each_wire_was_first_and_last_seen(self):
+        t3_split = split({"T2": "red wire", "T3": "blue wire"}, {"T3": "blue wire"})
+        self.start(look(T2="red wire"), t3_split, t3_split, vote=False)
+        self.check()
+        self.check()
+        self.mentor.frame(FRAME, READY)
+        wire = self.saved()["wires"]["T2"]
+        self.assertEqual((wire["part"], wire["now"]), ("red wire", "remembered"))
+        self.assertEqual((wire["first"]["step"], wire["last"]["step"], wire["first"]["photo"]), (1, 1, "seen_1.jpg"))
+        self.assertTrue((self.root / "Pump-panel-A/0001/seen_1.jpg").is_file())
+        self.assertEqual(self.saved()["wires"]["T3"]["now"], "seen")
+
+    def test_a_remembered_wire_never_passes_a_step(self):
+        t2_unread = split({"T2": "red wire", "T3": "blue wire"}, {"T3": "blue wire"})
+        self.start(look(T2="red wire"), t2_unread, t2_unread, vote=False)
+        self.check()
+        self.check()
+        self.mentor.frame(FRAME, READY)
+        self.assertEqual(self.mentor.memory.wires["T2"].now, "remembered")
+        self.assertEqual((self.mentor.step.id, self.mentor.last.state), (2, "UNSURE"))
+        self.assertIn("right at step 1", self.screen.card(READY)[2])
+
+    def test_a_disturbed_wire_says_so_on_the_not_sure_card(self):
+        t2_unread = replace(split({"T2": "red wire", "T3": "blue wire"}, {"T3": "blue wire"}), scene=drawn(T2="blue"))
+        self.start(look(T2="red wire"), t2_unread, t2_unread, vote=False)
+        self.check()
+        self.check()
+        self.mentor.frame(FRAME, READY)
+        self.assertEqual(self.mentor.memory.wires["T2"].now, "recheck")
+        self.assertIn("changed since step 1", self.screen.card(READY)[2])
 
     def test_a_repeated_serial_never_overwrites_the_first_record(self):
         for _ in range(2):

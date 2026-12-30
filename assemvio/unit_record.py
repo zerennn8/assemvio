@@ -17,6 +17,7 @@ from pathlib import Path
 
 import cv2
 
+from .memory import LEAD, RECHECK, REMEMBERED, SEEN, UNREAD, WRONG
 from .mentor import _terminal, say_instruction
 
 log = logging.getLogger("assemvio.unit_record")
@@ -38,6 +39,12 @@ def next_unit(folder):
     """The next serial after the highest all-digit folder name, as at least four digits."""
     taken = [int(p.name) for p in Path(folder).glob("*") if p.is_dir() and re.fullmatch(r"[0-9]+", p.name)]
     return f"{max(taken, default=0) + 1:04d}"
+
+
+def already_built(done, steps):
+    """True if one look settled every step the camera checks (done: the steps it settled, steps: the plan's)."""
+    checked = [s.id for s in steps if s.verification != "human"]
+    return len(done) > 1 and [s.id for s in done] == checked
 
 
 def _problem(step, verdict):
@@ -73,10 +80,10 @@ class UnitRecords:
             except FileExistsError:   # the same serial again (a rebuild): never overwrite the earlier record
                 n += 1
                 folder = parent / f"{slug(unit)}_{n}"
-        self.folder = folder
+        self.folder, self.steps, self._seen = folder, plan.steps, (None, None)
         self.data = {"job": self.job, "unit": unit, "attempt": n, "result": UNFINISHED, "started": self._stamp(),
                      "finished": None, "note": None, "limits": LIMITS,
-                     "decisions": [],
+                     "decisions": [], "wires": {},
                      "steps": [{"id": s.id, "instruction": s.instruction, "result": "NOT DONE", "by": None,
                                 "at": None, "checks": 0, "problems": [], "photo": None, "seen_with": [],
                                 "lead_terminals": {}}
@@ -115,8 +122,31 @@ class UnitRecords:
                 f"Wrong: found by {lead} at {', '.join(_terminal(s) for s in slots)}")
         self._save()
 
+    def _lead_ended(self, step, slot, lead, why):
+        """The approval stays in the record, with when and why it stopped counting."""
+        for d in reversed(self.data["decisions"]):
+            if d["lead"] == lead and d["decision"] == "right" and slot in d["terminals"]:
+                d.setdefault("ended", []).append({"terminal": slot, "step": step.id, "at": self._stamp(), "why": why})
+                break
+        self._save()
+
+    def _wires(self, wires, look):
+        """What was seen of each wire, and when (memory.Wire), with the photo it was first read right in."""
+        old = self.data["wires"]
+        for slot, w in sorted(wires.items()):
+            first = dict(w.first) if w.first else None
+            if first:
+                first["photo"] = ((old.get(slot) or {}).get("first") or {}).get("photo")
+                if first["photo"] is None and w.now == SEEN:
+                    if self._seen[0] is not look:   # one photo per look, however many wires it showed first
+                        n = len({x["first"]["photo"] for x in old.values() if x["first"] and x["first"]["photo"]}) + 1
+                        self._seen = look, self._photo(f"seen_{n}.jpg", look)
+                    first["photo"] = self._seen[1]
+            old[slot] = {"part": w.part, "now": w.now, "first": first, "last": w.last, "history": list(w.history)}
+        self._save()
+
     def _done(self, steps, how, look, taken):
-        if len(steps) > 1 and len(steps) == len(self.data["steps"]):
+        if already_built(steps, self.steps):
             self.data["note"] = ALREADY_BUILT
         photo = self._photo(f"step_{steps[0].id}.jpg", look)
         for s in steps:
@@ -140,6 +170,12 @@ class UnitRecords:
         temp = self.folder / "record.json.tmp"
         temp.write_text(json.dumps(self.data, indent=1, ensure_ascii=False), encoding="utf-8")
         os.replace(temp, self.folder / "record.json")
+
+
+WIRE_WORDS = {SEEN: "Read right by the camera",
+              REMEMBERED: "Not readable then. Seen earlier, looks unchanged",
+              RECHECK: "Not readable then. Changed since it was last read",
+              LEAD: "A lead's word, not the camera's", WRONG: "Wrong or missing", UNREAD: "Never read"}
 
 
 def summary(data):
@@ -194,12 +230,23 @@ def write_pdf(data, folder):
     table.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                                ("BACKGROUND", (0, 0), (-1, 0), colors.whitesmoke)]))
     story += [table, Spacer(1, 10)]
+    if data["wires"]:
+        rows = [[text(h, "Heading5") for h in ("Terminal", "Wire", "First read right", "Last read right", "At the last check")]]
+        for slot, w in sorted(data["wires"].items(), key=lambda x: (len(x[0]), x[0])):
+            when = [f"Step {s['step']}, {s['at'].replace('T', ' ')}" if s else "Never" for s in (w["first"], w["last"])]
+            rows.append([text(x) for x in (slot[1:], w["part"], *when, WIRE_WORDS[w["now"]])])
+        table = Table(rows, colWidths=[0.75 * inch, 1.1 * inch, 1.6 * inch, 1.6 * inch, 2.15 * inch], repeatRows=1)
+        table.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                   ("BACKGROUND", (0, 0), (-1, 0), colors.whitesmoke)]))
+        story += [text("Each wire", "Heading3"), table, Spacer(1, 10)]
     if data["decisions"]:
         story.append(text("Decided by a person, where the camera was not sure", "Heading3"))
     for d in data["decisions"]:
         holes = ", ".join(f"{_terminal(s)} ({part})" for s, part in d["terminals"].items())
         block = [text(f"Step {d['step']}, {d['at'].replace('T', ' ')}: {d['lead']} looked at {holes} and said it is "
                       f"{d['decision']}.")]
+        block += [text(f"That approval stopped counting at step {e['step']}, {e['at'].replace('T', ' ')}: {e['why']}.")
+                  for e in d.get("ended", [])]
         if d["photo"]:
             photo = Image(str(Path(folder) / d["photo"]))
             photo._restrictSize(6.5 * inch, 2.6 * inch)

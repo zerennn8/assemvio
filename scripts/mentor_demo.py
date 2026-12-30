@@ -36,7 +36,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from assemvio import bayes, config_env, events, hardware, leads, wire_list  # noqa: E402
+from assemvio import bayes, config_env, events, hardware, leads, memory, wire_list  # noqa: E402
 from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
@@ -135,7 +135,8 @@ def main(argv=None):
                                                    for t, s in sorted(obs.occupied.items())) or "no wires")
         log.info("  saved frames/%s.png and debug/%s_ends.png", stem, stem)
         return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM),
-                    ends=wire_ends(rows, colour_rows))   # the vote's scene guard compares them
+                    ends=wire_ends(rows, colour_rows),   # the vote's scene guard compares them
+                    scene=memory.take(norm, pose, block, SEG_PX_PER_MM))   # to tell later whether a hole changed
 
     check = lambda frame: look_at(frame, f"mentor_{time.strftime('%Y%m%d-%H%M%S')}_step{mentor.step.id}")
     learn_look = lambda frame: look_at(frame, f"learn_{time.strftime('%Y%m%d-%H%M%S')}")

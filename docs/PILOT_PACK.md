@@ -27,9 +27,11 @@ lead's panel: PIN, then `y` (it is right) or `x` (it is wrong, back to the worke
 - It is never shown or stored as a camera pass. The hole gets an L, the step and the unit turn purple, and the unit's
   result is `PASSED WITH LEAD APPROVAL`. The record keeps the lead's name, the time, what the camera said and the
   photo, for "wrong" as well as "right".
-- The approval holds for the unit's later steps, or the lead would be called again at every one. It ends when both
-  checks agree the terminal is wrong or empty, either check names a new part there, the plan changes what belongs
-  there, the camera drops out, or the next unit starts. A swap the camera still can't read at all is not noticed.
+- Nothing passes on the key press. A fresh look follows, and the rest of the board is judged on that one.
+- The approval holds for the unit's later steps, or the lead would be called again at every one, but only while the
+  hole looks as it did when they approved it ([WIRE_MEMORY.md](WIRE_MEMORY.md)). It also ends when both checks agree the
+  terminal is wrong or empty, either check names a new part or a new doubt there, the plan changes what belongs there,
+  the camera drops out, or the next unit starts. The record keeps the approval, with when and why it ended.
 - Not offered when something moved during the check, or when the camera can't find the connector: check again instead.
 - Only typed keys reach the panel. Voice must never call `Mentor.approve` or `Mentor.reject`.
 - The PIN keeps people honest. It is not security: whoever can open `config/leads.json` can work it out.
