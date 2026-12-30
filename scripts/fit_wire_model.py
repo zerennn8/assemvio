@@ -33,7 +33,7 @@ def layout_of(name):
 
 
 def read(path):
-    """(name, (shape Observation, colour Observation, strips)) for one photo, or (name, why it can't be used)."""
+    """(name, (shape Observation, colour Observation, strips, plug_area)) for one photo, or (name, why it can't be used)."""
     from assemvio.block import Block
     from assemvio.board import Board
     from assemvio.colour import colour_observation
@@ -48,13 +48,13 @@ def read(path):
     colour, _ = colour_observation(norm, pose, block, PX_PER_MM, gains=info["gains"])
     strips = [{"terminal": r["terminal"], "score": r["score"], "x": x}
               for r, x in zip(rows, bayes.features(norm, pose, rows, PX_PER_MM))]
-    return f"{path.parent.name}/{path.name}", (obs, colour, strips)
+    return f"{path.parent.name}/{path.name}", (obs, colour, strips, bayes.plug_area(norm, pose, block, PX_PER_MM))
 
 
 def examples(looks, truth):
     """bayes.fit's input: {class: {(layout, terminal): [features per photo]}}, the strongest strip per terminal."""
     out = defaultdict(lambda: defaultdict(list))
-    for name, (_, _, strips) in looks.items():
+    for name, (_, _, strips, _) in looks.items():
         best = {}
         for s in strips:
             if s["terminal"] and (s["terminal"] not in best or s["score"] > best[s["terminal"]]["score"]):
@@ -62,6 +62,15 @@ def examples(looks, truth):
         for t, s in best.items():
             out[truth[name].get(t, bayes.NOT_A_WIRE)][layout_of(name), t].append(s["x"])
     return out
+
+
+def fitted(looks, truth):
+    """The whole model from these photos: both measurements, and how light bare paper is (bayes.paper_level)."""
+    plugs = defaultdict(list)
+    for name, (_, _, _, dark) in looks.items():
+        for t in truth[name]:
+            plugs[layout_of(name), t].append(dark[t])
+    return {**bayes.fit_looks(examples(looks, truth)), "paper": bayes.paper_level(plugs)}
 
 
 def reading(shape, colour):
@@ -81,12 +90,12 @@ def held_out(looks, truth, model=None):
     score, misses = {"today": Counter(), "bayes": Counter()}, Counter()
     for i in range(0, len(layouts), FOLD_SIZE):
         held = set(layouts[i:i + FOLD_SIZE])
-        used = model or bayes.fit_looks(examples({n: v for n, v in looks.items() if layout_of(n) not in held}, truth))
-        for name, (shape, colour, strips) in looks.items():
+        used = model or fitted({n: v for n, v in looks.items() if layout_of(n) not in held}, truth)
+        for name, (shape, colour, strips, dark) in looks.items():
             if layout_of(name) not in held:
                 continue
             for who, got in (("today", reading(shape, colour)),
-                             ("bayes", reading(*bayes.fuse(shape, colour, strips, used)))):
+                             ("bayes", reading(*bayes.fuse(shape, colour, strips, used, dark)))):
                 for t, saw in got.items():
                     want = truth[name].get(t, "-")
                     result = "not sure" if saw == "?" else "right" if saw == want else "wrong"
@@ -128,7 +137,7 @@ def main(argv=None):
     report(f"{len(looks)} photos of {len({layout_of(n) for n in looks})} layouts, each scored by a model that never "
            "saw it", score, misses)
     if args.out:
-        args.out.write_text(json.dumps(bayes.fit_looks(examples(looks, truth)), indent=1) + "\n")
+        args.out.write_text(json.dumps(fitted(looks, truth), indent=1) + "\n")
         print(f"saved {args.out}")
     return 0
 

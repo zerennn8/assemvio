@@ -158,13 +158,61 @@ class AcrossTests(unittest.TestCase):
         self.assertGreater(x[0], alone[0] - 0.35)   # blue light is hardly taken: the shadow may only make it bluer
 
 
+class EmptyTests(unittest.TestCase):
+    """A hole is empty only where bare paper shows in front of it: beside a dark shadow a real plug was not traced."""
+    MODEL = {**PAIR, "paper": 0.3}
+
+    def low(self, shape, t):
+        return t in shape.occupied and shape.scores[t] < hardware.SHAPE_MIN_SCORE
+
+    def test_nothing_traced_but_dark_is_not_sure_and_paper_is_empty(self):
+        s, _ = bayes.fuse(obs({}), obs({}), [], self.MODEL, {"T5": 0.9, "T6": 0.1})
+        self.assertTrue(self.low(s, "T6"))
+        self.assertNotIn("T5", s.occupied)
+
+    def test_a_strip_read_as_shadow_on_a_dark_hole_is_not_sure(self):
+        s, _ = bayes.fuse(obs({"T3": "wire"}), obs({}), [strip("T3", CENTRES["-"])], self.MODEL, {"T3": 0.2})
+        self.assertTrue(self.low(s, "T3"))
+
+    def test_a_traced_wire_keeps_its_reading(self):
+        s, _ = bayes.fuse(obs({"T3": "blue wire"}), obs({}), [strip("T3", CENTRES["green wire"])], self.MODEL, {"T3": 0.1})
+        self.assertEqual((s.occupied["T3"].part, s.scores["T3"]), ("green wire", 1.0))
+
+    def test_the_step_check_says_not_sure_about_it(self):
+        from assemvio.plan import Plan
+        plan = Plan.from_dict({"steps": [{"id": 1, "instruction": "", "verification": "visual",
+                                          "place": [{"slot": "T6", "part": "red wire"}]}]}, None)
+        s, c = bayes.fuse(obs({}), obs({}), [], self.MODEL, {"T6": 0.1})
+        self.assertEqual(CrossCheckVerifier(plan, 0).update(Look(s, c)).state, "UNSURE")
+
+    def test_a_model_without_the_level_works_as_before(self):
+        s, _ = bayes.fuse(obs({}), obs({}), [], PAIR, {"T6": 0.1})
+        self.assertFalse(s.occupied)
+
+    def test_a_plug_is_dark_and_paper_is_not(self):
+        img = drawn.paper()
+        drawn.lead(img, 2, drawn.RED)
+        d = bayes.plug_area(img, drawn.POSE, drawn.BLOCK, drawn.PX)
+        self.assertLess(d["T2"], 0.3)
+        self.assertGreater(d["T6"], 0.8)
+
+    def test_an_empty_row_in_the_dark_is_not_sure_even_with_no_strips_at_all(self):
+        dark = (drawn.paper() * 0.1).astype(np.uint8)
+        s, _ = bayes.apply(obs({}), obs({}), [], dark, drawn.POSE, drawn.PX, self.MODEL, drawn.BLOCK)
+        self.assertTrue(self.low(s, "T1"))
+
+    def test_the_level_is_what_nearly_all_plugs_are_darker_than(self):
+        level = bayes.paper_level({i: [0.1 + i / 1000] * 5 for i in range(100)})
+        self.assertAlmostEqual(level, 0.198, places=3)
+
+
 class ApplyTests(unittest.TestCase):
     def look(self, model):
         img = drawn.paper()
         drawn.lead(img, 2, drawn.RED)
         rows = find_wires(img, drawn.POSE, drawn.BLOCK, drawn.PX)
         shape, colour = obs({"T2": "wire"}), obs({})
-        return (shape, colour), bayes.apply(shape, colour, rows, img, drawn.POSE, drawn.PX, model)
+        return (shape, colour), bayes.apply(shape, colour, rows, img, drawn.POSE, drawn.PX, model, drawn.BLOCK)
 
     def test_without_a_model_both_checks_are_untouched(self):
         before, after = self.look(None)
@@ -185,6 +233,7 @@ class ConfigTests(unittest.TestCase):
         for look in ("edge", "across"):
             self.assertEqual(set(model["looks"][look]["classes"]), set(CENTRES))
         self.assertEqual(model["sure"], 0.95)
+        self.assertTrue(0.05 < model["paper"] < 0.5)
 
 
 if __name__ == "__main__":
