@@ -3,7 +3,8 @@
 Two mistakes made up nearly all the errors on the J1702C webcam (Dec 29, 30 layouts): green read as blue, and a
 shadow read as a wire. Both checks use fixed cutoffs, so neither can say how close the call was. Here the strip is
 measured in two ways, each compared with labelled examples, and both must give the same answer. "edge":
-  log G/B, log R/G   of the insulation's most coloured pixels (a ratio, so brightness cancels)
+  G - B, R - G       of the insulation's most coloured pixels, as a share of paper-white. Not ratios: a wire is
+                     almost black in one channel, where a few grey levels swing a ratio, and green ran into blue
   chroma             how coloured the insulation is
   plug darkness      the brightest the strip gets across the plug: a real plug is black, a shadow only grey
 "across": the light the wire takes away, against the white paper either side of it (_across), and plug darkness.
@@ -53,7 +54,7 @@ def _pixels(row, pose):
 
 
 def _edge(front, pose, rows):
-    """[log G/B, log R/G, chroma, plug darkness]. Paper-white is ~190. It drifts to the wire's edge, where a dark wire
+    """[G - B, R - G, chroma, plug darkness], shares of paper-white. Paper-white is ~190. It drifts to the wire's edge, where a dark wire
     still shows its colour but a shadow can mix in."""
     contrast = _edge_contrast(front)[0]
     out = []
@@ -73,8 +74,8 @@ def _edge(front, pose, rows):
         bgr = np.concatenate(pixels).astype(float)
         chroma = bgr.max(1) - bgr.min(1)
         vivid = chroma >= np.percentile(chroma, 60)     # the wire's own pixels, not the paper beside it
-        b, g, red = np.maximum(bgr[vivid].mean(0), 4)
-        out.append([float(np.log(g / b)), float(np.log(red / g)), float(chroma[vivid].mean() / 190),
+        b, g, red = bgr[vivid].mean(0) / 190
+        out.append([float(g - b), float(red - g), float(chroma[vivid].mean() / 190),
                     float(np.median(plug) / 190)])
     return out
 

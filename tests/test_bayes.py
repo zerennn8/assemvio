@@ -172,6 +172,17 @@ class FeatureTests(unittest.TestCase):
         self.assertLess(x["T5"][0], -0.4)        # blue: B well over G
         self.assertLess(max(x["T2"][3], x["T5"][3]), 0.3)   # both have a black plug
 
+    def test_a_nearly_black_channel_hardly_moves_it(self):
+        """Red is almost 0 on a green wire: as a ratio, a few grey levels there moved green onto blue (Dec 30)."""
+        x = []
+        for red in (4, 16):
+            img = drawn.paper()
+            drawn.lead(img, 3, (90, 110, red))
+            rows = find_wires(img, drawn.POSE, drawn.BLOCK, drawn.PX)
+            x += [f["edge"] for r, f in zip(rows, bayes.features(img, drawn.POSE, rows, drawn.PX)) if r["terminal"] == "T3"]
+        self.assertEqual(len(x), 2)
+        np.testing.assert_allclose(x[0], x[1], atol=0.1)
+
 
 class AcrossTests(unittest.TestCase):
     """The second measurement: the light a wire takes away across its width, against the paper either side of it."""
@@ -278,6 +289,13 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(set(model["looks"][look]["classes"]), set(CENTRES))
         self.assertEqual(model["sure"], 0.95)
         self.assertTrue(0.05 < model["paper"] < 0.5)
+
+    def test_the_saved_model_is_sure_of_its_own_average_wire(self):
+        model = bayes.load(hardware.wire_model_json(hardware.CONFIG / "terminal_block_6.json"))
+        for look, fitted in model["looks"].items():
+            for name, c in fitted["classes"].items():
+                with self.subTest(look=look, wire=name):
+                    self.assertGreaterEqual(bayes.posterior(c["mean"], fitted)[name], model["sure"])
 
 
 if __name__ == "__main__":
