@@ -23,6 +23,7 @@ PROPS = {"auto_exposure": cv2.CAP_PROP_AUTO_EXPOSURE, "auto_wb": cv2.CAP_PROP_AU
          "saturation": cv2.CAP_PROP_SATURATION, "sharpness": cv2.CAP_PROP_SHARPNESS,
          "zoom": cv2.CAP_PROP_ZOOM, "pan": cv2.CAP_PROP_PAN, "tilt": cv2.CAP_PROP_TILT}
 ZOOM_SETTLE_S = 3.0        # camera 1's zoom ramps for ~2-3 s after a change; no readings meanwhile
+FOCUS_SETTLE_S = 4.0       # for autofocus to find the board before it is locked; a guess, not measured
 BASELINE_FRAMES = 15
 TOLERANCE = 0.01   # read-back may differ from the set value by float noise only
 
@@ -60,6 +61,36 @@ def set_zoom(cap, value):
     else:
         print(f"zoom {got:g}")
     return got
+
+
+def apply_focus(cap, value):
+    """Turn autofocus off and hold the lens at `value`. False, with a warning, if the driver keeps autofocus on.
+
+    On DSHOW, AUTOFOCUS reads back a flag, not what was set: 1 auto, 2 manual, -1 no focus control."""
+    cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)
+    cap.set(cv2.CAP_PROP_FOCUS, float(value))
+    if cap.get(cv2.CAP_PROP_AUTOFOCUS) == 1:
+        print("WARNING: autofocus stayed on; turn it off in the camera's own app")
+        return False
+    got = float(cap.get(cv2.CAP_PROP_FOCUS))
+    if abs(got - value) > TOLERANCE:
+        print(f"WARNING: focus: set {value:g}, driver reads back {got:g}")
+    else:
+        print(f"focus locked at {got:g}")
+    return True
+
+
+def lock_focus(cap, settle_s=FOCUS_SETTLE_S, clock=time.monotonic):
+    """Let autofocus settle on what is in view (the board, no hands), then hold it there. Returns the focus
+    value, or None if the camera has no focus control or won't leave autofocus."""
+    if not cap.set(cv2.CAP_PROP_AUTOFOCUS, 1):
+        print("no focus control on this camera (fixed focus?): nothing to lock")
+        return None
+    deadline = clock() + settle_s
+    while clock() < deadline:     # autofocus only works while frames are being read
+        cap.read()
+    value = float(cap.get(cv2.CAP_PROP_FOCUS))
+    return value if apply_focus(cap, value) else None
 
 
 def load_camera_json(path):
@@ -115,24 +146,33 @@ def apply_config(cap, path):
     if "zoom" in props and not data.get("zoom_explicit"):
         del props["zoom"]
         print(f"camera.json zoom not applied (not set with --zoom); zoom stays at {float(cap.get(PROPS['zoom'])):g}")
-    return apply_settings(cap, props)
+    bad = apply_settings(cap, props)
+    if "focus" in data and not apply_focus(cap, data["focus"]):
+        bad.append("focus")
+    return bad
 
 
-def save(index=1, size=DEFAULT_SIZE, path=CAMERA_CONFIG, factory=cv2.VideoCapture, zoom=None):
+def save(index=1, size=DEFAULT_SIZE, path=CAMERA_CONFIG, factory=cv2.VideoCapture, zoom=None, focus_lock=False,
+         clock=time.monotonic):
     # settings_path=None: read the camera as it is, don't re-apply an older file first
     cap = open_camera(index, factory, size=size, settings_path=None)
     try:
         if zoom is not None:
             set_zoom(cap, zoom)
+        focus = lock_focus(cap, clock=clock) if focus_lock else None
         props = read_settings(cap)
         data = {"camera": index, "backend": "DSHOW", "size": list(size), "props": props}
         if zoom is None:
             del props["zoom"]             # read back, not chosen: don't let a later open reset it
         else:
             data["zoom_explicit"] = True  # props["zoom"] is the read-back value of the --zoom asked for
+        if focus is not None:
+            data["focus"] = focus
     finally:
         cap.release()
     path = Path(path)
+    if "focus" in load_camera_json(path) and not focus_lock:
+        print("the old focus lock is not kept; add --lock-focus to lock this camera's focus")
     if "edge_w_1x" in load_camera_json(path):     # measured separately (baseline-w); a re-save keeps it
         data["edge_w_1x"] = load_camera_json(path)["edge_w_1x"]
     path.parent.mkdir(parents=True, exist_ok=True)

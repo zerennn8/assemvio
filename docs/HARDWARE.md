@@ -113,6 +113,21 @@ zoom is right, so it left no headroom.
   one terminal over (`oct29_144845`, `oct29_145611`). The shape check disagrees there, so the step ends "not sure", not PASS.
 - Marker blacks look grey in the frame; contrast is enough for detection and the edge metric.
 
+## A new webcam
+
+`config/camera.json` belongs to one camera. For a new one, put the board in view with hands out, then (N from
+`--list`; 100 is no zoom on Logitech cameras):
+
+```
+python scripts/check_rig.py --list
+python scripts/camera_settings.py save --cam N --zoom 100 --lock-focus
+python scripts/camera_settings.py baseline-w --cam N
+python scripts/check_rig.py --live --cam N
+```
+
+`--lock-focus` stops an autofocus lens from hunting when a hand comes in; a fixed-focus camera just says there is
+nothing to lock. Tested with a simulated camera only (Dec 22), not yet on a real webcam.
+
 ## Re-run
 
 ```
