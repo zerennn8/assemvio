@@ -36,6 +36,8 @@ ACROSS_PX = 10              # half the width summed over: the wire and its blurr
 PAPER_PX = (12, 16)         # where the paper beside it is read, from the wire's middle
 PLUG_HALF_MM = 2.0          # how far to the side of its hole a plug's darkest column can be
 PLUG_SHARE = 99             # % of training plugs that must be darker than "bare paper"
+STAND_IN = "? "             # starts the name of a class made from recoloured photos: a colour nobody taught
+RARE = 0.001                # a strip this far out in its class's tail isn't that class: 1 in 1,000 real ones would be
 PRIOR_SPREAD = 0.1          # prior variance of a class, as a fraction of the variance over all classes
 PRIOR_MEAN_WEIGHT = 0.05    # the prior mean counts as this many examples
 
@@ -189,6 +191,31 @@ def posterior(x, model):
     return {c: float(v / total) for c, v in p.items()}
 
 
+def tail(x, c):
+    """The share of class c (one of a model's "classes") that lies further out than x: the Student-t's own Mahalanobis
+    distance, turned into a probability. The number of features must be even, which gives it in closed form."""
+    off, half, k = np.asarray(x) - c["mean"], c["df"] / 2, len(x) // 2
+    if len(x) % 2:
+        raise ValueError(f"tail() needs an even number of features, got {len(x)}")
+    far = float(off @ np.linalg.solve(np.array(c["scale"]), off)) / c["df"]
+    inside, term, total = far / (1 + far), 1.0, 1.0
+    for j in range(1, k):
+        term *= (half + j - 1) / j * inside
+        total += term
+    return (1 + far) ** -half * total
+
+
+def unfamiliar(x, model, looks):
+    """True if a strip looks like no class the model was taught: more like a stand-in for an untaught colour than like
+    any of them, or too far out (RARE) in the class it is nearest to, in either measurement. looks: its posteriors."""
+    total = {c: sum(p[c] for p in looks) for c in looks[0]}
+    taught = max(v for c, v in total.items() if not c.startswith(STAND_IN))
+    if sum(v for c, v in total.items() if c.startswith(STAND_IN)) > taught:
+        return True
+    return any(tail(x[look], fitted["classes"][max(p, key=p.get)]) < RARE
+               for p, (look, fitted) in zip(looks, model["looks"].items()))
+
+
 def fuse(shape, colour, strips, model, dark=None, seat_gap=hardware.SEAT_GAP_MM):
     """(shape, colour) Observations with each strip's class in place of both witnesses' reading at its terminal.
 
@@ -200,8 +227,10 @@ def fuse(shape, colour, strips, model, dark=None, seat_gap=hardware.SEAT_GAP_MM)
     dark: plug_area(). A terminal that would come out empty but isn't clearly bare paper (model["paper"]) is not sure
     instead: on Dec 30 a plug beside a dark shadow was never traced, and the hole passed as empty.
     seat_gap: a wire with at least this much paper between the block and its plug ("gap") is not sure too, and is
-    listed in the shape Observation's loose, so the worker is told to push it in."""
-    loose = set()
+    listed in the shape Observation's loose, so the worker is told to push it in.
+    A strip unlike every taught class (unfamiliar) is not sure as well, and listed in unknown: never "empty", never a
+    colour, and never told to be pushed in."""
+    loose, unknown = set(), set()
     seen, scores, other = dict(shape.occupied), dict(shape.scores), dict(colour.occupied)
     best = {}
     for s in strips:
@@ -213,16 +242,19 @@ def fuse(shape, colour, strips, model, dark=None, seat_gap=hardware.SEAT_GAP_MM)
         names = {max(p, key=p.get) for p in looks}
         weakest = min(max(p.values()) for p in looks)
         name = names.pop()
-        sure = not names and weakest >= model["sure"]
+        strange = unfamiliar(s["x"], model, looks)
+        sure = not names and weakest >= model["sure"] and not strange
         if sure and name == NOT_A_WIRE:
             del seen[t]
             scores.pop(t, None)
             other.pop(t, None)
             continue
         if not sure:
-            name = max((c for c in looks[0] if c != NOT_A_WIRE), key=lambda c: sum(p[c] for p in looks))
+            name = max((c for c in looks[0] if c != NOT_A_WIRE and not c.startswith(STAND_IN)), key=lambda c: sum(p[c] for p in looks))
             scores[t] = min(scores.get(t, 1.0), weakest * hardware.SHAPE_MIN_SCORE)   # always under it
-        if seat_gap is not None and s.get("gap", 0) >= seat_gap:
+        if strange:
+            unknown.add(t)
+        elif seat_gap is not None and s.get("gap", 0) >= seat_gap:
             loose.add(t)
             scores[t] = min(scores.get(t, 1.0), 0.9 * hardware.SHAPE_MIN_SCORE)   # under it, so it can't pass
         seen[t] = Seen(name, seen[t].theta_deg, seen[t].direction_deg)
@@ -231,7 +263,7 @@ def fuse(shape, colour, strips, model, dark=None, seat_gap=hardware.SEAT_GAP_MM)
         if t not in seen and level <= model.get("paper", -1):
             seen[t] = other[t] = Seen("wire", 0.0)
             scores[t] = level * hardware.SHAPE_MIN_SCORE   # always under it: level is well below 1
-    return (Observation(seen, set(shape.occluded), scores, loose),
+    return (Observation(seen, set(shape.occluded), scores, loose, unknown),
             Observation(other, set(colour.occluded), dict(colour.scores)))
 
 

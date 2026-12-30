@@ -13,15 +13,42 @@ No code changes. Photograph it, then refit on every set:
 The fit prints right / not sure / wrong per colour on layouts it wasn't fitted on. It won't save a model that gives more
 wrong answers on the colours it already knew. Check it on a second, fresh set with `--score` before trusting it.
 
-**Until a colour is taught, don't use wires of it.** Usually the checker says "not sure", but not always. Fitted without
-one of the four colours and shown it, on real photos: a sure wrong answer on 0 of 265 red, 0 of 243 blue, 8 of 240 yellow,
-2 of 251 green. Yellow wires recoloured to a yellowish orange passed as yellow on 33 of 48 simulated photos; a mid orange
-on 1 of 48. A rule that refuses colours unlike any it knows was tried and dropped: the settings that caught most of these
-also turned 240 to 340 of 1,324 right answers into "not sure".
+The scores below use the colour measurement of Dec 30 (8aa1855).
 
-With recoloured photos as stand-ins for training, orange, black or grey, each added alone, gave no wrong answers and
-cost at most 18 more "not sure" of 1,740 on the known colours. Black and grey taught together were mostly "not sure" about each other, so
-teach orange and black first. The stand-in black and grey have a brown tint, so only real photos settle those two.
+## A wire nobody taught
+
+"I don't recognise the wire at terminal 3." The hole is "not sure": it can't pass, and it is never called empty. Two rules
+(`bayes.unfamiliar`), either is enough:
+
+- **Stand-ins.** The fit recolours the yellow wires in the training photos to orange and brown and learns those as colours
+  nobody taught. A strip more like one of them than like any taught colour is unknown. Once a colour has real photos, its
+  stand-in is dropped.
+- **Too far out.** Under 1 in 1,000 real wires of the nearest class would look this unusual, by the Student-t's own tail.
+
+| Untaught wire | Sure and wrong before | Now |
+|---|---|---|
+| Orange (recoloured photos) | 27 of 48 | 0 |
+| Yellowish orange (recoloured) | 41 | 2 |
+| Reddish orange (recoloured) | 3 | 0 |
+| Brown (recoloured) | 21 | 0 |
+| Black (recoloured) | 1 | 0 |
+| Purple (recoloured) | 9 | 9, read as red |
+| Real red, blue, yellow, green, each left out of the fit in turn | 9 of 1,005 (7 as "empty") | 1 |
+
+What it costs, on layouts the model wasn't fitted on: right answers on taught wires go from 717 to 675 of 1,005 (yellow
+198 to 162), and on empty holes from 693 to 687 of 735. No wrong answers before or after. 34 of the 1,005 taught wires are
+told "I don't recognise". Trained on two lights and scored on the third, right answers go from 727 to 699 of 870, 326 to
+326 of 420, and 306 to 286 of 450.
+
+**Mahalanobis distance or Student-t tail?** Nearly the same rule: the tail is that distance turned into a probability that
+allows for how few examples a class has. Set to refuse 1, 2 and 5% of right answers, plain Mahalanobis left 71, 56 and 40
+of 216 wrong answers on untaught wires and the tail left 79, 69 and 49. In a light it hadn't seen, Mahalanobis refused
+3.3, 8.3 and 23.9% of right answers and the tail 3.1, 6.2 and 14.8%. Neither is enough alone, because orange is not far from yellow. The
+stand-ins do most of the work.
+
+Limits: the orange and brown tests use the same recolouring as the stand-ins, so they are the easy case; yellowish orange
+and purple are fairer. Rules and cutoffs were picked on these photos. A purple stand-in fixed purple in a trial but cost
+about 40 more right answers; nobody here has a purple wire yet. Real orange and brown wires have not been tried.
 
 ## Pushed in
 
@@ -36,7 +63,7 @@ A wire standing off the block shows paper between the block and its black plug (
 | 2 mm | 120 | 0 | 199 |
 | 3 mm | 104 | 0 | 196 |
 
-On all 290 usable photos as taken (1,740 holes, layouts held out): 1,324 right / 416 not sure / 0 wrong before, 1,320 /
+Measured before 8aa1855. On all 290 usable photos as taken (1,740 holes, layouts held out): 1,324 right / 416 not sure / 0 wrong before, 1,320 /
 420 / 0 with it. The moved rows score one photo of each of 58 layouts with the shipped model, which was fitted on them.
 
 The moved wires are simulated: the photo's wires are shifted away from the block, the gap filled

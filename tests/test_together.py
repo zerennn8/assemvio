@@ -6,6 +6,7 @@ from unittest import mock
 from assemvio import hardware, learn, wire_list
 from assemvio.answer import NOT_SURE, guard
 from assemvio.mentor import View
+from assemvio.plan import allowed_colours
 from assemvio.verifier import Verdict
 from assemvio.vision import worker_view
 from assemvio.voice.control import VoiceControl
@@ -38,6 +39,23 @@ class LooseWireTests(Bench):
         self.check()
         self.screen.panel = mock.Mock(active=True, stage="decide", lead="Maria", verdict=self.mentor.last)
         self.assertIn("pushed fully in", self.screen.card(READY)[2])
+
+
+class UnknownWireTests(Bench):
+    def test_the_screen_and_the_voice_say_the_same_about_an_unknown_wire(self):
+        seen = look(T2="red wire")
+        self.start(replace(seen, shape=replace(seen.shape, scores={"T2": 0.1}, unknown={"T2"})))
+        self.check()
+        state, title, detail = self.screen.card(READY)
+        self.assertEqual((state, title), ("unsure", "Unknown wire"))
+        self.assertTrue(detail.startswith(self.mentor.message))
+        self.assertIn("don't recognise the wire at terminal 2", detail)
+        self.assertEqual((self.mentor.step.id, self.state()), (1, "unsure"))
+
+    def test_a_stand_in_colour_is_never_offered(self):
+        path = hardware.wire_model_json(hardware.CONFIG / "terminal_block_6.json")
+        with mock.patch.object(hardware, "wire_model_json", lambda: path):
+            self.assertEqual(allowed_colours(), WITH_GREEN)
 
 
 class ColourTests(unittest.TestCase):

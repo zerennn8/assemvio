@@ -29,6 +29,7 @@ class Observation:
     occluded: set         # slots we cannot judge (hand over it, or a low-confidence mask)
     scores: dict = field(default_factory=dict)   # slot -> the shape check's score of the strip that filled it (shape looks only)
     loose: set = field(default_factory=set)      # slots whose wire is there but not pushed in all the way (shape.seat_gaps)
+    unknown: set = field(default_factory=set)    # slots holding a wire unlike every colour the model was taught (bayes.unfamiliar)
 
 
 def orientation_deg(mask):

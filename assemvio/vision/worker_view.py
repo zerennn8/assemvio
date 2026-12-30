@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from .. import hardware
-from ..crosscheck import NOT_SEATED, disagreements
+from ..crosscheck import NOT_RECOGNISED, NOT_SEATED, disagreements
 from ..geometry import board_to_image
 from ..mentor import unsure_slots
 from ..voice.control import say_check
@@ -191,6 +191,8 @@ class WorkerScreen:
             lead = " Still not sure? Get a lead." if self.panel is not None and m.unsure() else ""
             if NOT_SEATED in v.reason:   # the same words as the voice: there is nothing to straighten
                 return "unsure", "Not pushed in", f"{m.say(m.step, v)} Then press N.{lead}"
+            if NOT_RECOGNISED in v.reason:
+                return "unsure", "Unknown wire", f"{m.say(m.step, v)} Is it the right one? Fix it, then press N.{lead}"
             slots = unsure_slots(v.reason)
             where = f"terminal {slots[0][1:]}" if slots else "the wires"
             return "unsure", "Not sure", f"Can't read {where}. Look closely, straighten the wire, press N.{lead}"
