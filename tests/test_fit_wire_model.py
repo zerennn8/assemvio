@@ -2,6 +2,8 @@
 import unittest
 from unittest import mock
 
+import numpy as np
+
 from assemvio import bayes, hardware
 from assemvio.observe import Observation, Seen
 from scripts import fit_wire_model as fwm
@@ -55,6 +57,34 @@ class HeldOutTests(unittest.TestCase):
         score, _ = fwm.held_out(self.looks, self.truth)
         for c in score.values():
             self.assertEqual(sum(c.values()), len(self.looks) * len(hardware.TERMINALS))
+
+
+class StandInTests(HeldOutTests):
+    """Recoloured photos stand in for colours nobody taught."""
+
+    def setUp(self):
+        super().setUp()
+        self.extra = {n: {"orange": v[2][0]["x"]} for n, v in self.looks.items()}
+
+    def classes(self, looks, truth):
+        return set(fwm.fitted(looks, truth, self.extra)["looks"]["edge"]["classes"])
+
+    def test_they_are_their_own_class_until_the_colour_is_taught(self):
+        self.assertIn("? orange", self.classes(self.looks, self.truth))
+        self.assertNotIn("? orange", self.classes(self.looks, {**self.truth, "a/01_0.png": {"T1": "orange wire"}}))
+
+    def test_a_held_out_layout_lends_no_stand_ins(self):
+        some = {n: v for n, v in self.looks.items() if fwm.layout_of(n)[1] <= 4}
+        m = fwm.fitted(some, self.truth, self.extra)
+        self.assertEqual(m["looks"]["edge"]["classes"]["? orange"]["n"], 4)
+
+    def test_recolouring_changes_yellow_and_nothing_else(self):
+        img = np.full((2, 4, 3), 190, np.uint8)
+        img[:, 1], img[:, 2], img[:, 3] = (40, 180, 185), (40, 40, 180), (150, 70, 30)   # yellow, red, blue
+        out = fwm.recolour(img, fwm.STAND_INS["orange"]).astype(int)
+        self.assertLess(out[0, 1, 1], 130)            # green light now taken too
+        self.assertGreater(out[0, 1, 2], 160)
+        np.testing.assert_allclose(out[:, [0, 2, 3]], img[:, [0, 2, 3]], atol=1)
 
 
 class NewColourTests(unittest.TestCase):
