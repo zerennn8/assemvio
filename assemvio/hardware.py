@@ -32,5 +32,11 @@ def load_shape_min_score(path=TERMINAL_BLOCK_JSON):
     return float(json.loads(Path(path).read_text()).get("shape_min_score", 0.5))
 
 
+def wire_model_json(path=TERMINAL_BLOCK_JSON):
+    """The connector's fitted wire model (bayes.py), a file in config/; None if its config names none."""
+    name = json.loads(Path(path).read_text()).get("wire_model")
+    return CONFIG / name if name else None
+
+
 TERMINALS = load_terminals()
 SHAPE_MIN_SCORE = load_shape_min_score()

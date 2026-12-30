@@ -26,7 +26,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from assemvio import config_env, events  # noqa: E402
+from assemvio import bayes, config_env, events, hardware  # noqa: E402
 from assemvio.block import Block  # noqa: E402
 from assemvio.colour import colour_observation  # noqa: E402
 from assemvio.crosscheck import Look  # noqa: E402
@@ -62,6 +62,8 @@ def main(argv=None):
     status = lambda: "checks run on this computer"
     board, block = Board.load(args.config), Block.load()
     plan = Plan.load(args.plan, board)
+    wire_model = hardware.wire_model_json()   # None: this connector has no fitted model, both checks as they are
+    wire_model = wire_model and bayes.load(wire_model)
     cam = args.cam if args.cam is not None else load_camera_json(CAMERA_CONFIG).get("camera", 0)
     from assemvio.tts_piper import speak   # Piper if voices/ has a model, else the pyttsx3 voice
     from assemvio.voice.cue import prewarm, tick
@@ -84,6 +86,10 @@ def main(argv=None):
         for r in colour_rows:
             log.info("  colour: %s -> terminal %s, %.1f mm in front, %.0f mm2", r["part"], r["terminal"] or "none",
                      r["dist_mm"], r["area_mm2"])
+        obs, colour = bayes.apply(obs, colour, rows, norm, pose, SEG_PX_PER_MM, wire_model)
+        if wire_model:
+            log.info("  wire model: %s", ", ".join(f"{t} {s.part} ({obs.scores.get(t, 1.0):.2f})"
+                                                   for t, s in sorted(obs.occupied.items())) or "no wires")
         log.info("  saved frames/%s.png and debug/%s_ends.png", stem, stem)
         return Look(obs, colour, answer_crop(norm, pose, block, SEG_PX_PER_MM),
                     ends=wire_ends(rows, colour_rows))   # the vote's scene guard compares them

@@ -25,5 +25,6 @@
   "full_depth_frac": 0.8,
   "block_depth_mm": 20.0,
   "shape_min_score": 0.5,
-  "holes_along": "sheet"
+  "holes_along": "sheet",
+  "wire_model": "wire_model_6.json"
 }

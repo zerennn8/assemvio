@@ -23,11 +23,12 @@ PALETTE = [(0, 200, 255), (255, 0, 200), (0, 255, 0), (255, 128, 0), (128, 0, 25
 END_DOT, OTHER_DOT = (255, 0, 255), (160, 160, 160)   # debug image: the end that picks the terminal / the far end
 
 
-def perceive(image, board, px_per_mm=SEG_PX_PER_MM, block=None, info=None):
+def perceive(image, board, px_per_mm=SEG_PX_PER_MM, block=None, info=None, min_markers=None):
     """(Observation, rows, normalized board, block pose). rows: shape.find_wires' dicts, one per plugged lead.
-    info: a dict to fill with what else this frame knew ("gains": the paper-normalization gains)."""
+    info: a dict to fill with what else this frame knew ("gains": the paper-normalization gains).
+    min_markers: see rig._fit; None wants every marker."""
     block = block or Block.load()
-    _, H_board2img = _fit(_gray(image), board)
+    _, H_board2img = _fit(_gray(image), board, min_markers)
     norm, gains, why = normalize_paper(warp_board(image, H_board2img, board, px_per_mm), px_per_mm)
     if norm is None:
         raise RigError(f"paper normalization skipped this photo: {why}")
